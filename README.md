@@ -63,13 +63,7 @@ rejects edges the ontology doesn't allow (e.g. Resource → USES_RESOURCE → Ca
 Choose the embedding model later (1024-dim fits bge-m3 / multilingual-e5-large for Chinese).
 
 ## Tests
-```bash
-pip install -r requirements-dev.txt      # pytest
-npm install && npx playwright install chromium   # browser test
-./scripts/test.sh                        # all tests
-```
-Database tests only run when `KG_TEST_DSN` points at a **throw-away** database (they delete its graph data):
-`KG_TEST_DSN=postgresql://kg:kg@localhost:5432/kg_test ./scripts/test.sh`
+Run `./scripts/test.sh`. Setup, the database test and the manual Safari check are described in [docs/development.md](docs/development.md).
 
 ## Moving to Neo4j
 ```bash

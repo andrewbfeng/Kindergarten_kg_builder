@@ -1,0 +1,33 @@
+# Development notes
+
+What we know about this repository: how it fits together, how to test it, and the traps we already hit.
+General working rules are in [`CLAUDE.md`](../CLAUDE.md); user-facing instructions are in the [README](../README.md).
+
+## Source of truth
+- `ontology/ontology.json` defines node labels, subtypes, properties and relationships. Change the model there, never only in code.
+- After editing `ontology/ontology.json` or `data/sample_graph.json`, run `python scripts/sync_builder.py`: the builder embeds both. `tests/test_sync.py` fails if you forget.
+- `builder/index.html` must stay one self-contained file that works offline when double-clicked (no CDN, no build step).
+
+## Tests
+Run everything with `./scripts/test.sh`.
+
+| Test | Covers | Needs |
+|---|---|---|
+| `tests/test_kg.py` | ontology validation, Cypher export | Python, pytest |
+| `tests/test_sync.py` | builder embeds the current ontology and sample data | Python, pytest |
+| `tests/test_db.py` | schema, loader, edge trigger, export round-trip, gap view, example queries | Postgres + pgvector, `KG_TEST_DSN` |
+| `tests/builder.test.mjs` | builder smoke test in Chromium, export without dialog | Node 22, Playwright + Chromium |
+
+Setup:
+```bash
+pip install -r requirements-dev.txt
+npm install && npx playwright install chromium
+```
+- DB tests only run when `KG_TEST_DSN` points at a **throw-away** database. They delete all graph data there:
+  `KG_TEST_DSN=postgresql://kg:kg@localhost:5432/kg_test ./scripts/test.sh`
+- Chromium can't reproduce Safari-only behaviour. Changes to export or download code also need a manual check in Safari on macOS: export JSON, and confirm a `.json` (not `.download`) appears in Downloads.
+
+## Known constraints
+- **Safari + a page opened from disk (`file://`):** downloads must use `data:` URLs. A `blob:` URL from such a page is not reliably fetched by Safari and leaves a stuck `.download` file. See the comment above `saveBlob` in `builder/index.html`.
+- **macOS quarantine:** exported files get the "downloaded from the internet" mark; double-clicking one with an editor as default app shows a Gatekeeper warning. Expected; see the README section "Opening exported files on macOS" (issue #1).
+- **Builder data is per file location:** the builder autosaves to the browser's localStorage, keyed by the page's address. A copy of `index.html` in another folder, or served from `localhost`, starts with its own data.

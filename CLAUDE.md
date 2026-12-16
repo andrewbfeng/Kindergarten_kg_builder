@@ -60,27 +60,17 @@ For multi-step tasks, state a brief plan:
 
 Strong success criteria let you loop independently. Weak criteria ("make it work") require constant clarification.
 
+## 5. Test Every Change
+
+**No change is done until the tests pass.**
+
+- Run `./scripts/test.sh` before every commit.
+- A bug fix starts with a test that reproduces the bug; a new feature comes with its tests.
+- Never skip, delete or weaken a test to get green.
+- If something can't be tested automatically, say so and give the manual check.
+
+Project specifics (source of truth, how to run each test, known constraints): `docs/development.md`.
+
 ---
 
 **These guidelines are working if:** fewer unnecessary changes in diffs, fewer rewrites due to overcomplication, and clarifying questions come before implementation rather than after mistakes.
-
----
-
-# Project: Kindergarten KG Builder
-
-## Source of truth
-- `ontology/ontology.json` defines node labels, subtypes, properties and relationships. Change the model there, never only in code.
-- After editing `ontology/ontology.json` or `data/sample_graph.json`, run `python scripts/sync_builder.py`: the builder embeds both.
-- `builder/index.html` must stay one self-contained file that works offline when double-clicked (no CDN, no build step).
-
-## Tests: required for every change
-- Run all tests before every commit: `./scripts/test.sh`
-  - Python (`tests/test_*.py`, pytest): ontology validation, Cypher export, builder/ontology sync.
-  - DB (`tests/test_db.py`): only runs with `KG_TEST_DSN` set to a **throw-away** database; it deletes all graph data there.
-  - Browser (`tests/builder.test.mjs`, node:test + Playwright Chromium): builder smoke test and export.
-- A bug fix starts with a test that reproduces the bug; a new feature comes with tests. Don't skip, delete or weaken a test to get green.
-- Chromium can't reproduce Safari-only behaviour. Changes to export or download code also need a manual check in Safari on macOS (export JSON, confirm a `.json` appears in Downloads, not `.download`).
-
-## Known constraints
-- Safari + a page opened from disk (`file://`): downloads must use `data:` URLs (see the comment above `saveBlob` in `builder/index.html`). Don't switch back to `blob:` URLs there.
-- Exported files get the macOS quarantine mark; that is expected (see README, "Opening exported files on macOS").
