@@ -87,3 +87,43 @@ test('header shows the app version', async () => {
     await browser.close();
   }
 });
+
+test('import asks merge / replace / cancel in its own dialog (issue #11)', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const nativeDialogs = [];
+    page.on('dialog', d => { nativeDialogs.push(d.message()); d.dismiss(); });
+    await page.goto(URL_);
+    const before = await page.evaluate(() => JSON.parse(JSON.stringify(graph)));
+    assert.ok(before.nodes.length > 0, 'starts with data');
+    const first = before.nodes[0];
+    const incoming = { nodes: [{ ...first, props: { ...first.props, name: '已更新' } },
+                               { id: 'imported-1', label: first.label, props: { name: '导入的节点' } }], edges: [] };
+    const importText = async () => {
+      await page.click('#btn-import');
+      await page.fill('#i-text', JSON.stringify(incoming));
+      await page.click('#i-paste');
+      for (const id of ['#imp-merge', '#imp-replace', '#imp-cancel']) assert.ok(await page.isVisible(id), `${id} shown`);
+    };
+
+    await importText();
+    await page.click('#imp-cancel');
+    assert.equal(await page.isVisible('#modal-bg'), false);
+    assert.deepEqual(await page.evaluate(() => graph), before, 'cancel keeps the graph unchanged');
+
+    await importText();
+    await page.click('#imp-merge');
+    const merged = await page.evaluate(() => graph);
+    assert.equal(merged.nodes.length, before.nodes.length + 1);
+    assert.equal(merged.edges.length, before.edges.length);
+    assert.equal(merged.nodes.find(n => n.id === first.id).props.name, '已更新', 'same id is overwritten');
+
+    await importText();
+    await page.click('#imp-replace');
+    assert.deepEqual(await page.evaluate(() => graph.nodes.map(n => n.id)), [first.id, 'imported-1']);
+    assert.deepEqual(nativeDialogs, [], 'no browser-native dialog');
+  } finally {
+    await browser.close();
+  }
+});
