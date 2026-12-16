@@ -8,6 +8,7 @@ It is stored in **PostgreSQL + pgvector** today and modelled as a property graph
 
 ## Quick start: build the graph with a teacher (no install)
 Open **`builder/index.html`** in Chrome or Edge. It is one offline file.
+On **Safari**, double-click **`start-builder.command`** instead: Safari can't download from a page opened as a local file.
 - **＋ 新建节点**: add a case, resource, philosophy, theory or guiding principle, using forms generated from the ontology
 - Select a case to see the four link groups (资源 / 指导原则 / 理念 / 理论). Use **＋ 添加** to link to an existing node or create a new one
 - Neo4j-style force graph: drag, zoom, click to highlight neighbours, search, and filter by type or relationship

@@ -8,7 +8,10 @@ Goal for the session: capture **3–5 complete cases**, each linked to resources
    *Or keep the sample nodes such as 3-6岁指南 and delete only the sample cases.*
 3. Bring, if you can: the principal's philosophy statements, the kindergarten's internal rules, and the list of rooms and equipment.
 
-> **Safari:** when exporting, Safari asks "允许“”上的下载吗？" — click **允许**. The export dialog also shows the full text with a **复制全部** button; if the file in Downloads ends in `.download`, use that button and save the text with TextEdit (plain text), or paste it into **导入 JSON → 粘贴文本** later. Chrome/Edge do not need this.
+> **Safari:** Safari cannot download from a page opened by double-clicking `index.html` (file://); it leaves an undeletable `*.download` file. Either
+> - double-click **`start-builder.command`** (first time: right-click → 打开). It opens the builder at `http://localhost:8765`, where exports download normally. Keep its Terminal window open. Data entered at a different address is stored separately: move it with 导出 → 复制全部 and 导入 JSON → 粘贴文本; or
+> - keep the local file: exports then open a dialog with **复制全部**; paste into TextEdit (格式 → 制作纯文本) and save as `.json`; or
+> - use Chrome / Edge.
 
 > Data is autosaved in this browser on this computer. Use the **same browser on the same machine** for the whole session, and click **导出 JSON** at the end and every 30 minutes as a backup.
 
