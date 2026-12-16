@@ -8,7 +8,9 @@ Goal for the session: capture **3–5 complete cases**, each linked to resources
    *Or keep the sample nodes such as 3-6岁指南 and delete only the sample cases.*
 3. Bring, if you can: the principal's philosophy statements, the kindergarten's internal rules, and the list of rooms and equipment.
 
-> **Safari:** works with a double-click too. Each export asks "允许“”上的下载吗？" — click **允许**. Downloaded `.json` files may show "Apple无法验证…" when double-clicked; that is only the macOS download check. You don't need to open them: use **导入 JSON** to load them back. To read one, right-click → 打开方式 → 文本编辑.
+> **Safari:** works with a double-click too. Each export asks "允许“”上的下载吗？" — click **允许**.
+
+> **"Apple无法验证…是否包含…恶意软件" when opening an exported `.json`:** see [Opening exported files on macOS](../README.md#opening-exported-files-on-macos).
 
 > Data is autosaved in this browser on this computer. Use the **same browser on the same machine** for the whole session, and click **导出 JSON** at the end and every 30 minutes as a backup.
 
