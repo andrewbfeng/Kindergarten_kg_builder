@@ -16,6 +16,7 @@ Run everything with `./scripts/test.sh`.
 | `tests/test_kg.py` | ontology validation, Cypher export | Python, pytest |
 | `tests/test_sync.py` | builder embeds the current ontology and sample data | Python, pytest |
 | `tests/test_deploy.py` | compose binds to localhost and reads the password from `.env`; `deploy/up.sh` refuses weak passwords; `deploy/backup.sh` writes and prunes dumps (fake `docker`); shellcheck | Python, pytest, `shellcheck-py` |
+| `tests/test_embed.py` | `kg.py embed`/`search` with a stub model: fills missing vectors, skips unchanged ones, query instruction format, vector size | pytest; DB parts need `KG_TEST_DSN` |
 | `tests/test_db.py` | schema, loader, edge trigger, export round-trip, gap view, example queries | Postgres + pgvector, `KG_TEST_DSN` |
 | `tests/builder.test.mjs` | builder smoke test in Chromium, export without dialog | Node 22, Playwright + Chromium |
 
@@ -29,6 +30,14 @@ npm install && npx playwright install chromium
 - **CI:** `.github/workflows/test.yml` runs the same tests on every push to `main` or a `claude/**` branch and on every pull request (Postgres + pgvector as a service, so the DB tests always run there).
 - `deploy/` is tested with a fake `docker` only. Changes there also need a manual run on a real server (see `docs/deploy-tencent.md`, take a snapshot first).
 - Chromium can't reproduce Safari-only behaviour. Changes to export or download code also need a manual check in Safari on macOS: export JSON, and confirm a `.json` (not `.download`) appears in Downloads.
+
+## Embeddings
+- Model: **Qwen3-Embedding-0.6B**, 1024 dimensions, loaded in bfloat16 on CPU (about 1.2 GB). All vectors in the database come from this model. Vectors from different models can't be compared: if you change the model, clear them all (`UPDATE kg_node SET embedding = NULL`) and run `embed` again.
+- `kg.py embed` fills `kg_node.embedding` where it is NULL. `kg.py load` clears a node's vector when its text changes, so re-running `embed` only redoes those.
+- Documents are embedded as their `content` with no instruction; questions use `Instruct: …\nQuery:…` (`query_text` in `scripts/kg.py`).
+- Libraries are in `requirements-embed.txt`, kept out of CI; tests use a stub model. Server setup: `docs/deploy-tencent.md`, "Semantic search".
+- Not done yet: splitting long texts into `kg_chunk` (decided: later).
+- Not covered by automated tests: the real model. Manual check: run `embed`, then `search "帮助孩子午睡入睡"` should list nap-related nodes first.
 
 ## Known constraints
 - **Safari + a page opened from disk (`file://`):** downloads must use `data:` URLs. A `blob:` URL from such a page is not reliably fetched by Safari and leaves a stuck `.download` file. See the comment above `saveBlob` in `builder/index.html`.

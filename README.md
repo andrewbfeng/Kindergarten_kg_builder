@@ -63,7 +63,7 @@ Set `KG_DSN` to use another database. To run it on a server, see [docs/deploy-te
 `kg_edge(id, type, src, dst, props jsonb)`. The registry tables `kg_label` and `kg_rel_type` hold the ontology, and a trigger
 rejects edges the ontology doesn't allow (e.g. Resource → USES_RESOURCE → Case). `kg_chunk` stores long texts
 (policies, papers) split into chunks for vector search. `content` is a flattened text of each node, ready to embed.
-Choose the embedding model later (1024-dim fits bge-m3 / multilingual-e5-large for Chinese).
+Embeddings: Qwen3-Embedding-0.6B via `kg.py embed`, then `kg.py search "…"` (optional `requirements-embed.txt`; see [docs/development.md](docs/development.md#embeddings)).
 
 ## Tests
 Run `./scripts/test.sh`. Setup, the database test and the manual Safari check are described in [docs/development.md](docs/development.md).

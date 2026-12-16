@@ -104,6 +104,36 @@ sudo ./deploy/status.sh
 It shows the container, whether Postgres is ready, node and edge counts, and the
 latest backups.
 
+## Semantic search (embeddings)
+
+This runs the Qwen3-Embedding-0.6B model on the server's processor, only while the
+command runs (about 1.5 GB of memory). Do it after step 6. **server**, in
+`Kindergarten_kg_builder`, one time:
+```bash
+sudo apt-get install -y python3-venv
+```
+```bash
+python3 -m venv ~/.venvs/kg && ~/.venvs/kg/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
+```
+```bash
+~/.venvs/kg/bin/pip install -r requirements-embed.txt
+```
+```bash
+~/.venvs/kg/bin/modelscope download --model Qwen/Qwen3-Embedding-0.6B --local_dir ~/models/Qwen3-Embedding-0.6B
+```
+
+Each time (after loading new data):
+```bash
+export KG_EMBED_MODEL=$HOME/models/Qwen3-Embedding-0.6B KG_DSN="postgresql://kg:$(sed -n 's/^POSTGRES_PASSWORD=//p' .env)@localhost:5432/kg"
+```
+```bash
+~/.venvs/kg/bin/python scripts/kg.py embed
+```
+```bash
+~/.venvs/kg/bin/python scripts/kg.py search "帮助孩子午睡入睡"
+```
+`embed` only computes nodes that are new or changed, so running it again is quick.
+
 ## Backups and restore
 
 Backups are in `/var/backups/kg/kg-YYYYmmdd-HHMMSS.sql.gz` and kept 14 days. Make

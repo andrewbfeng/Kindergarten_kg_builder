@@ -35,8 +35,8 @@ CREATE TABLE IF NOT EXISTS kg_rel_type (
 );
 
 -- ---------- Nodes -----------------------------------------------------
--- Embedding dimension 1024 fits bge-m3 / multilingual-e5-large (good for
--- Chinese). Change it in one place if you pick another model.
+-- Embedding dimension 1024 = Qwen3-Embedding-0.6B (kg.py embed, EMBED_DIM).
+-- Change both if you pick another model.
 CREATE TABLE IF NOT EXISTS kg_node (
     id           text PRIMARY KEY,               -- stable id, e.g. 'cs-nap'
     label        text NOT NULL REFERENCES kg_label(label),
