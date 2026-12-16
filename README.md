@@ -19,11 +19,12 @@ Open **`builder/index.html`** in Chrome, Edge or Safari. It is one offline file.
 See [docs/session_guide.md](docs/session_guide.md) for the interview script and [docs/ontology.md](docs/ontology.md) for every class, property and relationship.
 
 ## Opening exported files on macOS
-Every file a browser downloads gets the macOS "downloaded from the internet" mark. Opening such a file from **Finder**
-(double-click, or 打开方式 → Sublime Text) makes macOS show
+Every file a browser downloads gets the macOS "downloaded from the internet" mark. Double-clicking such a file in **Finder** when the default app for `.json` is an
+editor (e.g. Sublime Text) makes macOS show
 "Apple无法验证“kg-….json”是否包含可能危害Mac安全或泄漏隐私的恶意软件" with only 移到废纸篓 / 完成.
 The file is fine — it is plain text. Either:
 
+- **Right-click → 打开方式 → Sublime Text** (a one-off "Open With" works; the warning appears when Sublime is the *default* app), or
 - **Open it from inside the editor:** in Sublime Text use **File → Open…** (or drag the file onto the Sublime window), or
 - **Remove the mark** once per batch of exports, in Terminal:
   ```bash
