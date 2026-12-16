@@ -74,3 +74,16 @@ test('export does not open a dialog (issue #2)', async () => {
     await browser.close();
   }
 });
+
+test('header shows the app version', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.goto(URL_);
+    const version = await page.evaluate(() => typeof APP_VERSION === 'string' ? APP_VERSION : null);
+    assert.match(version ?? '', /^\d+\.\d+\.\d+$/, 'APP_VERSION should be MAJOR.MINOR.PATCH');
+    assert.equal((await page.textContent('#app-version')).trim(), `v${version}`);
+  } finally {
+    await browser.close();
+  }
+});
