@@ -25,6 +25,7 @@ npm install && npx playwright install chromium
 ```
 - DB tests only run when `KG_TEST_DSN` points at a **throw-away** database. They delete all graph data there:
   `KG_TEST_DSN=postgresql://kg:kg@localhost:5432/kg_test ./scripts/test.sh`
+- **CI:** `.github/workflows/test.yml` runs the same tests on every push to `main` or a `claude/**` branch and on every pull request (Postgres + pgvector as a service, so the DB tests always run there).
 - Chromium can't reproduce Safari-only behaviour. Changes to export or download code also need a manual check in Safari on macOS: export JSON, and confirm a `.json` (not `.download`) appears in Downloads.
 
 ## Known constraints
