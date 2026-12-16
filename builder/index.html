@@ -79,14 +79,42 @@
   .err { color: var(--danger); font-size: 13px; margin-top: 6px; }
   .def { font-size: 12px; color: var(--muted); background: var(--bg); padding: 6px 8px; border-radius: 6px; margin-bottom: 12px; }
   @media (max-width: 1000px) { #app { grid-template-columns: 0 1fr 340px; } #left { display: none; } }
+  [data-cloud]:not([data-account="DEMO"]) :is(#btn-sample,#btn-import),
+  [data-cloud]:not([data-account="DEMO"],[data-account="OWNER"]) #btn-clear,
+  body:not([data-cloud]) .cloud-only { display:none }
+  #account { white-space:nowrap; border-radius:6px; font-size:13px; padding:4px 8px; color:#126b56; background:#e8f6ee }
+  [data-account="DEMO"] #account { color:#8b4e00; background:#fff0ce }
+  [data-cloud] header h1 span { display:none }
+  #sync { white-space:nowrap; color:#126b56; font-size:13px; }
+  #sync[data-error] { color:#ab321d; font-weight:600; }
+  [data-cloud] header { flex-wrap:wrap; padding:9px 14px; }
+  [data-cloud] button:disabled { opacity:.55; cursor:wait }
+  #empty-cloud { position:absolute; top:45%; left:50%; transform:translate(-50%,-50%); text-align:center; width:min(80%,360px); color:#526c65 }
+  #empty-cloud strong { display:block; font-size:20px; color:#173f38; margin:0 0 8px }
+  #empty-cloud button { display:block; margin:18px auto 0 }
+  [data-cloud] canvas { touch-action:none }
+  [data-cloud] #app { grid-template-rows:auto minmax(0,1fr); height:100dvh }
+  @media(max-width:1000px) {
+    [data-cloud] #app { grid-template-columns:minmax(0,1fr) 320px }
+  }
+  @media(max-width:700px) {
+    [data-cloud] #app { grid-template-columns:100%; grid-template-rows:auto minmax(0,1fr) 39dvh }
+    [data-cloud] :is(#hint,#btn-cypher,#btn-png,header h1) { display:none }
+    [data-cloud] header { gap:6px; padding:8px }
+    [data-cloud] button { padding:6px 8px; font-size:13px }
+    [data-cloud] input,[data-cloud] textarea,[data-cloud] select { font-size:16px }
+  }
 </style>
 </head>
 <body>
 <div id="app">
   <header>
     <h1>🌱 幼儿园知识图谱 <span style="font-weight:400;color:var(--muted)">KG Builder <span id="app-version"></span></span></h1>
-    <button class="primary" id="btn-add-node">＋ 新建节点</button>
-    <button id="btn-schema" title="Show the ontology (classes and relationships)">本体结构 Schema</button>
+    <span class="cloud-only" id="account"></span>
+    <span class="cloud-only" id="sync" role="status">正在读取云端图谱…</span>
+    <button class="cloud-only" id="retry" hidden>重试</button>
+    <button class="primary" id="btn-add-node" disabled>＋ 新建节点</button>
+    <button id="btn-schema" disabled title="Show the ontology (classes and relationships)">本体结构 Schema</button>
     <span class="spacer"></span>
     <button id="btn-import">导入 JSON</button>
     <button id="btn-export">导出 JSON</button>
@@ -94,6 +122,7 @@
     <button id="btn-png">导出图片</button>
     <button id="btn-sample">载入示例</button>
     <button id="btn-clear" class="danger">清空</button>
+    <form class="cloud-only" method="post" action="/logout"><button>退出</button></form>
     <input type="file" id="file" accept=".json,application/json" hidden>
   </header>
 
@@ -110,6 +139,11 @@
 
   <main id="stage">
     <canvas id="canvas"></canvas>
+    <div id="empty-cloud" hidden>
+      <strong>一起建立第一条教学案例</strong>
+      可以先写下案例名称和目的，稍后再补充资源和关系。
+      <button class="primary" id="first-case">＋ 新建案例</button>
+    </div>
     <div id="banner"></div>
     <div id="hint">单击选中 · 双击编辑 · 拖动节点/画布 · 滚轮缩放</div>
     <div id="zoom">
@@ -145,7 +179,11 @@ const CASE_CHECKS = [
 ];
 
 /* ------------------------------------------------------------ state */
-let graph = loadGraph();
+const cloud = document.body.dataset.cloud === 'true';
+const account = document.body.dataset.account;
+const demo = account === 'DEMO';
+const accountHeaders = {'X-KG-Account': account};
+let graph = cloud ? {nodes:[], edges:[]} : loadGraph();
 let selectedId = null, searchTerm = '', hiddenLabels = new Set(), hiddenRels = new Set();
 let schemaMode = false;
 
@@ -153,7 +191,78 @@ function loadGraph() {
   try { const g = JSON.parse(localStorage.getItem(STORE_KEY)); if (g && g.nodes) return g; } catch (e) {}
   return structuredClone(SAMPLE);
 }
-function save() { if (!schemaMode) localStorage.setItem(STORE_KEY, JSON.stringify(graph)); }
+function save() {
+  if (schemaMode) return;
+  if (!cloud) return localStorage.setItem(STORE_KEY, JSON.stringify(graph));
+  dirty = true;
+  saveCloud();
+}
+
+const syncStatus = document.getElementById('sync'), retry = document.getElementById('retry');
+let revision = '', dirty = false, saving = false, reading = false;
+function syncNote(text, action) {
+  syncStatus.textContent = text;
+  syncStatus.toggleAttribute('data-error', !!action);
+  retry.hidden = !action;
+  retry.textContent = action === saveCloud ? '重试保存' : '重新载入';
+  retry.onclick = action;
+}
+function reloadCloud() { location.replace('/'); }
+function syncFailed(code) {
+  if (code === 401 && !dirty) return reloadCloud();
+  if (code === 401 || code === 409) {
+    syncNote(code === 409 ? '有其他老师的更新，未保存' : '登录过期，未保存', reloadCloud);
+    alert('本次改动尚未保存，请先导出 JSON 保留副本，再重新载入云端图谱。');
+  } else if (dirty) {
+    syncNote(code === 413 ? '图谱过大，未保存' : '云端保存失败', saveCloud);
+  } else syncNote('读取失败，请检查网络', reloadCloud);
+}
+async function saveCloud() {
+  if (saving || !revision) return;
+  saving = true;
+  try {
+    while (dirty) {
+      syncNote('正在保存…');
+      const snapshot = JSON.stringify(graph);
+      const res = await fetch('/api/graph', {
+        method:'PUT', headers:{...accountHeaders, 'Content-Type':'application/json'},
+        body:JSON.stringify({version:revision, graph}), signal:AbortSignal.timeout(20000)
+      });
+      if (!res.ok) return syncFailed(res.status);
+      revision = (await res.json()).version;
+      dirty = JSON.stringify(graph) !== snapshot;
+    }
+    syncNote('已保存到云端');
+  } catch { syncFailed(0); }
+  finally { saving = false; }
+}
+function setGraphActionsDisabled(disabled) {
+  // Keep retry and logout available even when the initial read fails.
+  for (const button of document.querySelectorAll('header button[id^="btn-"]')) button.disabled = disabled;
+}
+async function readCloud() {
+  const before = revision;
+  const busy = () => dirty || saving || modalBg.style.display === 'flex' || revision !== before;
+  if (reading || busy()) return;
+  reading = true;
+  try {
+    const res = await fetch('/api/graph', {
+      headers: before ? {...accountHeaders, 'If-None-Match':'"' + before + '"'} : accountHeaders, signal:AbortSignal.timeout(15000)
+    });
+    if (busy()) return;
+    if (res.status === 304) return syncNote('已同步到云端');
+    if (!res.ok) return syncFailed(res.status);
+    const data = await res.json();
+    if (busy()) return;
+    revision = data.version;
+    graph = data.graph;
+    if (!before) setGraphActionsDisabled(false);
+    syncNote('已同步到云端');
+    resize(); ensurePositions(); reheat(0.6); refresh();
+    if (!before) { for (let i=0; i<300; i++) tick(); fit(); }
+  } catch { if (!busy()) syncFailed(0); }
+  finally { reading = false; }
+}
 function uid(prefix) { return prefix + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
 const PREFIX = { Case: 'cs', Resource: 'rs', Philosophy: 'ph', TheorySupport: 'th', GuidingPrinciple: 'gp' };
 const nodeById = id => graph.nodes.find(n => n.id === id);
@@ -413,7 +522,7 @@ function renderLegend() {
   document.getElementById('gaps').innerHTML = gaps.length ? gaps.map(([n, g]) => `
     <div class="gap" data-goto="${n.id}"><div>${esc(nameOf(n))}</div>
     <div class="chips">${g.map(([, , zh]) => `<span class="chip">缺${zh.replace('的', '')}</span>`).join('')}</div></div>`).join('')
-    : `<div style="color:var(--muted);font-size:13px">${schemaMode ? '—' : '所有案例都已关联四类节点 ✓'}</div>`;
+    : `<div style="color:var(--muted);font-size:13px">${schemaMode ? '—' : graph.nodes.some(n => n.label === 'Case') ? '所有案例都已关联四类节点 ✓' : '暂无案例'}</div>`;
   document.querySelectorAll('[data-goto]').forEach(el => el.onclick = () => select(el.dataset.goto));
 }
 function toggle(set, v) { set.has(v) ? set.delete(v) : set.add(v); reheat(0.5); refresh(); }
@@ -421,6 +530,7 @@ function toggle(set, v) { set.has(v) ? set.delete(v) : set.add(v); reheat(0.5); 
 function propValue(v) { return Array.isArray(v) ? v.join('、') : v; }
 
 function renderDetail() {
+  if (cloud && !revision) return;
   const el = document.getElementById('detail');
   const d = currentData();
   const n = d.nodes.find(x => x.id === selectedId);
@@ -441,7 +551,7 @@ function renderDetail() {
         <li>选中该案例，在右侧依次补全 <b>资源 / 指导原则 / 理念 / 理论</b></li>
         <li>没有的节点在关联时直接“＋新建”</li>
         <li>左侧“待完善案例”中的红点为缺失项</li>
-        <li>结束时 <b>导出 JSON</b> 备份</li>
+        <li>${cloud ? '确认顶部显示已保存或已同步到云端后再退出。请勿填写幼儿个人信息。' : '结束时 <b>导出 JSON</b> 备份'}</li>
       </ol>
       <div class="toolbar" style="margin-top:14px"><button class="primary" id="btn-add-case">＋ 新建案例</button></div>`;
     document.getElementById('btn-schema-exit')?.addEventListener('click', toggleSchema);
@@ -503,7 +613,8 @@ function renderDetail() {
   document.getElementById('btn-edit').onclick = () => openNodeForm(n);
   document.getElementById('btn-unpin').onclick = () => { const p = pos.get(n.id); if (p) p.fixed = false; reheat(0.3); };
   document.getElementById('btn-del').onclick = () => {
-    if (!confirm(`删除节点“${nameOf(n)}”及其所有关系？`)) return;
+    const scope = cloud ? (demo ? '演示图谱' : '所有老师共享的正式图谱') : '当前图谱';
+    if (!confirm(`从${scope}删除节点“${nameOf(n)}”及其所有关系？`)) return;
     graph.edges = graph.edges.filter(e => e.from !== n.id && e.to !== n.id);
     graph.nodes = graph.nodes.filter(x => x.id !== n.id);
     selectedId = null; changed();
@@ -514,7 +625,10 @@ function renderDetail() {
   el.querySelectorAll('[data-add-rel]').forEach(b => b.onclick = () => openEdgeForm(n, b.dataset.addRel ? { type: b.dataset.addRel, dir: b.dataset.dir } : null));
 }
 
-function refresh() { renderLegend(); renderDetail(); }
+function refresh() {
+  document.getElementById('empty-cloud').hidden = !cloud || !revision || schemaMode || graph.nodes.length > 0;
+  renderLegend(); renderDetail();
+}
 function changed() { save(); ensurePositions(); reheat(0.6); refresh(); }
 
 /* ------------------------------------------------------------ forms */
@@ -554,8 +668,8 @@ function readFields(props) {
   return out;
 }
 
-/** Create or edit a node. onSaved(node) is called after a successful save. */
-function openNodeForm(node, presetLabel, onSaved) {
+/** When linking a new node, let the edge form save both changes together. */
+function openNodeForm(node, presetLabel, linkNewNode) {
   const editing = !!node;
   let label = node?.label || presetLabel || 'Case';
   const render = () => {
@@ -586,8 +700,9 @@ function openNodeForm(node, presetLabel, onSaved) {
       let n;
       if (editing) { n = node; n.props = props; n.subtype = st.value || null; }
       else { n = { id: uid(PREFIX[label]), label, subtype: st.value || null, props }; graph.nodes.push(n); }
-      closeModal(); changed();
-      if (onSaved) onSaved(n); else select(n.id);
+      closeModal();
+      if (linkNewNode) return linkNewNode(n.id);
+      changed(); select(n.id);
     };
     modal.querySelector('input[type=text], textarea')?.focus();
   };
@@ -646,7 +761,7 @@ function openEdgeForm(node, preset, existing) {
         graph.edges.push({ id: uid('e'), type: o.type, from, to, props });
         changed(); select(node.id);
       };
-      if (v.startsWith('NEW:')) { closeModal(); openNodeForm(null, v.slice(4), n => link(n.id)); }
+      if (v.startsWith('NEW:')) { closeModal(); openNodeForm(null, v.slice(4), link); }
       else { closeModal(); link(v); }
     };
   };
@@ -710,6 +825,16 @@ document.getElementById('btn-png').onclick = () => canvas.toBlob(b => b && saveB
 function importGraph(text) {
   const g = JSON.parse(text);
   if (!Array.isArray(g.nodes) || !Array.isArray(g.edges)) throw new Error('需要 {nodes:[], edges:[]}');
+  if (cloud) {
+    if (!demo || !revision || dirty) throw new Error('请在演示图谱同步完成后再导入');
+    const validId = id => typeof id === 'string' && /^[a-zA-Z0-9_.-]{1,128}$/.test(id);
+    const ids = new Set(g.nodes.map(n => n.id));
+    if (ids.size !== g.nodes.length || g.nodes.some(n => !validId(n.id) || !Object.hasOwn(LABELS,n.label) ||
+        typeof n.props?.name !== 'string' || !n.props.name.trim()) ||
+        g.edges.some(e => !validId(e.id) || !Object.hasOwn(RELS,e.type) || !ids.has(e.from) || !ids.has(e.to)))
+      throw new Error('请检查节点、关系类型和 ID');
+    if (schemaMode) toggleSchema();
+  }
   const unknown = g.nodes.filter(n => !LABELS[n.label]).length + g.edges.filter(e => !RELS[e.type]).length;
   if (unknown && !confirm(`${unknown} 个节点/关系的类型不在本体中，仍导入？`)) return;
   if (!graph.nodes.length) return applyImport(g, false);
@@ -755,11 +880,17 @@ document.getElementById('file').onchange = async ev => {
   ev.target.value = '';
 };
 document.getElementById('btn-sample').onclick = () => {
-  if (graph.nodes.length && !confirm('用示例数据替换当前图谱？（建议先导出备份）')) return;
+  if (cloud && (!demo || !revision || dirty)) return alert('请等待云端同步完成。');
+  if (graph.nodes.length && !confirm(demo ? '恢复原始示例？这会替换所有演示码用户看到的内容，正式图谱不受影响。' : '用示例数据替换当前图谱？（建议先导出备份）')) return;
+  if (schemaMode) toggleSchema();
   graph = structuredClone(SAMPLE); pos.clear(); selectedId = null; changed(); setTimeout(fit, 900);
 };
 document.getElementById('btn-clear').onclick = () => {
-  if (!confirm('清空全部节点和关系？（建议先导出备份）')) return;
+  if (cloud && (!revision || dirty)) return alert('请等待云端同步完成。');
+  if (cloud && !demo) {
+    if (account !== 'OWNER' || prompt('将删除所有老师共享的正式图谱。建议先导出备份，输入“清空”确认。') !== '清空') return;
+  } else if (!confirm(demo ? '清空共享演示图谱？可点“载入示例”恢复，正式图谱不受影响。' : '清空全部节点和关系？（建议先导出备份）')) return;
+  if (schemaMode) toggleSchema();
   graph = { nodes: [], edges: [] }; pos.clear(); selectedId = null; changed();
 };
 document.getElementById('btn-add-node').onclick = () => { if (schemaMode) toggleSchema(); openNodeForm(null, 'Case'); };
@@ -776,9 +907,23 @@ document.getElementById('search').oninput = e => { searchTerm = e.target.value.t
 
 /* ------------------------------------------------------------ boot */
 document.getElementById('app-version').textContent = 'v' + APP_VERSION;
-resize(); ensurePositions(); refresh();
-for (let i = 0; i < 300; i++) tick();   // pre-settle the layout
-fit(); loop();
+setGraphActionsDisabled(cloud);
+if (cloud) {
+  document.getElementById('account').textContent = demo ? '演示图谱 · Demo' : '正式图谱 · ' + (account === 'OWNER' ? '管理员' : '教师 ' + account);
+  document.getElementById('first-case').onclick = () => openNodeForm(null, 'Case');
+  window.addEventListener('beforeunload', e => {
+    if (dirty) { e.preventDefault(); e.returnValue = ''; }
+  });
+  window.addEventListener('pageshow', e => { if (e.persisted) reloadCloud(); });
+  new ResizeObserver(resize).observe(document.getElementById('stage'));
+  readCloud();
+  setInterval(() => { if (!document.hidden && revision) readCloud(); }, 12000);
+} else {
+  resize(); ensurePositions(); refresh();
+  for (let i = 0; i < 300; i++) tick();
+  fit();
+}
+loop();
 </script>
 </body>
 </html>

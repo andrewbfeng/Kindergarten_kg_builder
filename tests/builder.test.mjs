@@ -127,3 +127,120 @@ test('import asks merge / replace / cancel in its own dialog (issue #11)', async
     await browser.close();
   }
 });
+
+test('demo restores the original controls, cloud edits and clear, without exposing them to teachers', async () => {
+  const browser = await chromium.launch();
+  try {
+    const html = await readFile(join(ROOT, 'builder/index.html'), 'utf8');
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    let account = 'DEMO', writes = 0;
+    let saved = JSON.parse(await readFile(join(ROOT, 'data/sample_graph.json'), 'utf8'));
+    await page.route('https://kg.test/**', async route => {
+      if (!route.request().url().includes('/api/')) return route.fulfill({contentType:'text/html',
+        body:html.replace('<body>', '<body data-cloud="true" data-account="'+account+'">')});
+      assert.equal(route.request().headers()['x-kg-account'], account);
+      if (route.request().method() === 'PUT') {
+        saved = route.request().postDataJSON().graph;
+        writes++;
+      }
+      return route.fulfill({json:{graph:saved,version:String(writes)}});
+    });
+    await page.goto('https://kg.test/');
+    await page.waitForSelector('#btn-add-node:enabled');
+    assert.deepEqual(await page.evaluate(() => [graph.nodes.length,graph.edges.length]), [20,24]);
+    for (const id of ['btn-sample','btn-clear','btn-import']) assert.ok(await page.isVisible('#'+id));
+    await page.evaluate(() => select('cs-nap'));
+    page.on('dialog', d => d.accept());
+    await page.click('#btn-del');
+    await page.getByText('已保存到云端',{exact:true}).waitFor();
+    assert.equal(saved.nodes.length, 19);
+    await page.click('#btn-clear');
+    await page.getByText('已保存到云端',{exact:true}).waitFor();
+    assert.deepEqual(saved, {nodes:[],edges:[]});
+    await page.click('#btn-sample');
+    await page.getByText('已保存到云端',{exact:true}).waitFor();
+    assert.equal(saved.nodes.length, 20);
+    assert.equal(writes, 3);
+    account = 'T01';
+    saved = {nodes:[], edges:[]};
+    await page.reload();
+    await page.waitForSelector('#first-case:visible');
+    for (const id of ['btn-sample','btn-clear','btn-import']) assert.ok(!await page.isVisible('#'+id));
+    assert.match(await page.locator('#account').textContent(), /T01/);
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
+
+async function openTeacherGraph(page, onGraphRequest) {
+  const html = await readFile(join(ROOT, 'builder/index.html'), 'utf8');
+  await page.route('https://kg.test/', route => route.fulfill({
+    contentType: 'text/html',
+    body: html.replace('<body>', '<body data-cloud="true" data-account="T01">'),
+  }));
+  await page.route('https://kg.test/api/graph', onGraphRequest);
+  await page.goto('https://kg.test/');
+}
+
+test('slow initial cloud load blocks canvas editing and exports until the graph arrives', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const firstRead = Promise.withResolvers();
+    const writes = [];
+    const graph = {nodes:[{id:'existing', label:'Case', props:{name:'已有案例'}}], edges:[]};
+    await openTeacherGraph(page, route => {
+      if (route.request().method() === 'GET') return firstRead.resolve(route);
+      writes.push(route.request().postDataJSON());
+      return route.fulfill({json:{version:'v2'}});
+    });
+    const pending = await firstRead.promise;
+    await page.click('#canvas', {position:{x:40, y:40}});
+    assert.equal(await page.isVisible('#btn-add-case'), false, 'canvas must not expose the new case form');
+    const buttons = ['#btn-add-node', '#btn-schema', '#btn-export', '#btn-cypher', '#btn-png'];
+    for (const id of buttons) assert.ok(await page.isDisabled(id), id);
+    assert.ok(await page.isEnabled('form[action="/logout"] button'));
+
+    await pending.fulfill({json:{graph, version:'v1'}});
+    await page.waitForSelector('#btn-add-case');
+    for (const id of buttons) assert.ok(await page.isEnabled(id), id);
+    await page.click('#btn-add-case');
+    await page.fill('#f_name', '新案例');
+    await page.fill('#f_purpose', '测试');
+    await page.click('#m-save');
+    await page.getByText('已保存到云端', {exact:true}).waitFor();
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].version, 'v1');
+    assert.deepEqual(writes[0].graph.nodes.map(n => n.props.name), ['已有案例', '新案例']);
+  } finally { await browser.close(); }
+});
+
+test('creating a linked resource saves the node and edge in a single cloud write', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const graph = JSON.parse(await readFile(join(ROOT, 'data/sample_graph.json'), 'utf8'));
+    const writes = [];
+    await openTeacherGraph(page, route => {
+      if (route.request().method() === 'GET') return route.fulfill({json:{graph, version:'v1'}});
+      writes.push(route.request().postDataJSON());
+      return route.fulfill({json:{version:'v' + (writes.length + 1)}});
+    });
+    await page.waitForSelector('#btn-add-node:enabled');
+    await page.evaluate(() => select('cs-nap'));
+    await page.click('[data-add-rel="USES_RESOURCE"]');
+    await page.selectOption('#e_other', 'NEW:Resource');
+    await page.click('#m-save');
+    await page.fill('#f_name', '午睡绘本');
+    await page.click('#m-save');
+    await page.getByText('已保存到云端', {exact:true}).waitFor();
+
+    assert.equal(writes.length, 1, 'no intermediate write with an unlinked resource');
+    const saved = writes[0].graph;
+    const resource = saved.nodes.find(n => n.props.name === '午睡绘本');
+    assert.equal(resource.label, 'Resource');
+    assert.ok(saved.edges.some(e => e.type === 'USES_RESOURCE' && e.from === 'cs-nap' && e.to === resource.id));
+    assert.equal(await page.evaluate(() => selectedId), 'cs-nap');
+  } finally { await browser.close(); }
+});

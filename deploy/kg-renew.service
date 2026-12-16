@@ -1,0 +1,6 @@
+[Unit]
+Description=Renew the KG web certificate
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/opt/kg-acme/bin/certbot renew --quiet --deploy-hook "/usr/bin/systemctl reload nginx"

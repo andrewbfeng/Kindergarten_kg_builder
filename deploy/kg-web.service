@@ -1,0 +1,20 @@
+[Unit]
+Description=Kindergarten shared graph
+After=network.target docker.service
+
+[Service]
+DynamicUser=yes
+WorkingDirectory=/opt/kg-web/app/scripts
+EnvironmentFile=/etc/kg-web.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/kg-web/venv/bin/gunicorn --bind 127.0.0.1:18765 --workers 2 --threads 2 --timeout 30 webapp:create_app()
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

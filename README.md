@@ -6,7 +6,11 @@ It is stored in **PostgreSQL + pgvector** today and modelled as a property graph
 
 ![graph](docs/screenshot-graph.png)
 
-## Quick start: build the graph with a teacher (no install)
+## Teacher website (Tencent Cloud)
+The authenticated [teacher website](docs/deploy-teachers.md) uses the shared PostgreSQL database.
+Teachers have individual codes for a shared graph. The demo code opens a separate database with sample data. Keep children's personal information out of the graph.
+
+## Browser-only version (no install)
 **Online:** https://andrewbfeng.github.io/Kindergarten_kg_builder/builder/ (always the latest `main`).
 **Offline:** download `index.html` from the [latest release](https://github.com/andrewbfeng/Kindergarten_kg_builder/releases/latest) and open it in Chrome, Edge or Safari. It is one file.
 (`start-builder.command` optionally serves it on `http://localhost` instead.)

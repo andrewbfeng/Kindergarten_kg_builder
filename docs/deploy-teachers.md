@@ -1,0 +1,61 @@
+# 教师网站运维
+
+同一 HTTPS 网址支持三种访问码，登录后看顶部的身份标记。切换身份时先退出再登录。
+
+- 管理员使用原访问码，进入正式图谱。清空全部内容需要输入「清空」确认。
+- 教师各自使用独立访问码（T01 至 T05），共享正式图谱，可新增、编辑、逐条删除。访问码只区分登录身份，不记录逐笔编辑历史。
+- 演示码进入单独的 kg_demo 数据库。演示用户共享这份示例，可编辑、导入、删除和清空。点击「载入示例」可以重新加载原始的 20 个节点和 24 条关系。
+
+会话有效期为 12 小时。个人电脑上的旧版、GitHub Pages 和离线文件各自保留原数据。
+云端初始图谱为空。不要录入幼儿姓名、照片、健康信息或其他个人信息。
+
+## 录入与同步
+
+点击「新建案例」，输入名称、目的等信息，保存后再关联资源。
+在离开页面前确认顶部显示「已保存到云端」或「已同步到云端」。
+可见且没有打开编辑框的页面每 12 秒检查更新。若两人基于同一旧版本保存，
+第二次提交会被拒绝。先导出 JSON 留下本地副本，重新载入，再补录自己的改动。
+断网时保持页面打开，网络恢复后点「重试保存」。单次请求限制为 4 MiB。
+正式图谱隐藏了示例替换和 JSON 导入。需要迁移旧数据时应先备份，
+再单独核对和导入文件。导出的文件需妥善保管。
+
+## 生产环境
+
+- 源仓库中的 Compose 服务负责 PostgreSQL，见 [数据库说明](deploy-tencent.md)。
+  网站使用受限角色 kg_web，只能查询本体、读写节点和关系。数据库只监听本机。
+- 运行目录为 /opt/kg-web/app，依赖在 /opt/kg-web/venv，服务为 kg-web.service。
+  部署使用 builder/index.html、web/login.html、scripts/kg.py、scripts/webapp.py 和 ontology/ontology.json。
+  更新这些文件后重启 kg-web。仅在源仓库执行 git pull 不会改变正在运行的网站。
+- /etc/kg-web.env 仅限 root 读取，包含 KG_DSN、PGPASSWORD、KG_WEB_SECRET 和
+  KG_TEACHER_HASH（原管理员码哈希）、KG_DEMO_DSN（演示库连接）及 KG_ACCESS_HASHES。
+  KG_ACCESS_HASHES 为单行 JSON，键是 T01 等编号或 DEMO，值为 Werkzeug generate_password_hash
+  对完整访问码生成的哈希。访问码格式为编号、短横线和随机字符串。变更或移除对应哈希并重启
+  kg-web 后，仅相应身份的旧会话失效。若要使全部会话失效，更换 KG_WEB_SECRET 并重启。
+  演示库使用同一版本的表结构和独立受限角色 kg_demo_web，初始化时只向该库导入 data/sample_graph.json。
+  明文访问码应单独交付，禁止加入 Git。
+- Nginx 终止 HTTPS，将请求转发到 127.0.0.1:18765。deploy/kg-web.nginx 中的
+  KG_HOST 在安装时替换成公网 IP。80 端口用于证书验证和跳转，443 用于 HTTPS。
+  kg-renew.timer 每天两次调用 /opt/kg-acme/bin/certbot，成功续期后重新加载 Nginx。
+- 每天 03:30 在服务器 /var/backups/kg 备份正式图谱，保留 14 天。备份与数据库位于同一台机器。
+
+常用检查命令
+
+```sh
+sudo systemctl is-active kg-web nginx kg-renew.timer cron
+sudo journalctl -u kg-web -n 30 --no-pager
+sudo systemctl list-timers kg-renew.timer
+sudo /opt/kg-acme/bin/certbot certificates
+cd ~/Kindergarten_kg_builder
+sudo ./deploy/status.sh
+```
+
+## 验证
+
+安装 requirements-dev.txt 后执行 ./scripts/test.sh。验证教师与演示图谱隔离时，分别设置
+`KG_TEST_DSN` 和 `KG_TEST_DEMO_DSN`，指向两个独立的临时测试库。测试会清空两库的图谱数据。
+GitHub Actions 自动创建这两个库并运行隔离测试。
+浏览器联调需单独准备空测试库，配置 KG_DSN 后运行 python scripts/kg.py init。
+为临时服务设置随机 KG_WEB_SECRET 和 test-password 的测试哈希 KG_TEACHER_HASH，
+在 scripts 目录执行 gunicorn -b 127.0.0.1:18766 'webapp:create_app()'。
+仅限本机或 SSH 隧道访问。运行 node tests/cloud-smoke.mjs 验证两位教师的操作。
+请勿将测试服务接入生产数据库或公开到互联网。

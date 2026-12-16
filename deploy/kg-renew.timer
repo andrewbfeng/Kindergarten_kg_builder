@@ -1,0 +1,8 @@
+[Unit]
+Description=Check the KG web certificate twice daily
+[Timer]
+OnCalendar=*-*-* 02,14:15:00
+RandomizedDelaySec=600
+Persistent=true
+[Install]
+WantedBy=timers.target

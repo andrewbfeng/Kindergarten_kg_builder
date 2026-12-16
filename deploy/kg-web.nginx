@@ -1,0 +1,24 @@
+limit_req_zone $binary_remote_addr zone=kg_login:1m rate=10r/m;
+server {
+    listen 80;
+    server_name KG_HOST;
+    location ^~ /.well-known/acme-challenge/ { root /var/www/kg; }
+    location / { return 301 https://KG_HOST$request_uri; }
+}
+server {
+    listen 443 ssl default_server;
+    server_name KG_HOST;
+    ssl_certificate /etc/letsencrypt/live/KG_HOST/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/KG_HOST/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    client_max_body_size 4m;
+    proxy_set_header Host KG_HOST;
+    proxy_set_header X-Forwarded-Proto https;
+    location = /login {
+        client_max_body_size 4k;
+        limit_req zone=kg_login burst=8 nodelay;
+        limit_req_status 429;
+        proxy_pass http://127.0.0.1:18765;
+    }
+    location / { proxy_pass http://127.0.0.1:18765; }
+}

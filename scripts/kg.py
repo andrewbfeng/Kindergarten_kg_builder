@@ -42,7 +42,7 @@ ONTOLOGY = load_json(ONTOLOGY_PATH)
 
 
 # --------------------------------------------------------------------- validate
-def validate(graph: dict) -> list[str]:
+def validate(graph: dict, *, draft: bool = False) -> list[str]:
     """Return a list of problems; empty list means the graph fits the ontology."""
     errors: list[str] = []
     labels, rels = ONTOLOGY["labels"], ONTOLOGY["relationships"]
@@ -63,7 +63,7 @@ def validate(graph: dict) -> list[str]:
             errors.append(f"{nid}: unknown subtype {n['subtype']!r} for {n['label']}")
         props = n.get("props", {})
         for p in spec["properties"]:
-            if p.get("required") and not props.get(p["key"]):
+            if p.get("required") and (not draft or p["key"] == "name") and not props.get(p["key"]):
                 errors.append(f"{nid} ({props.get('name', '?')}): missing required property '{p['key']}' ({p['zh']})")
     seen = set()
     for e in graph.get("edges", []):
@@ -137,6 +137,34 @@ def cmd_init(_args) -> None:
     print("schema created, ontology registered")
 
 
+def upsert_graph(cur, graph):
+    for n in graph["nodes"]:
+        props = n.get("props", {})
+        cur.execute(
+            """INSERT INTO kg_node (id, label, subtype, name, props, content, created_by)
+               VALUES (%s,%s,%s,%s,%s,%s,%s)
+               ON CONFLICT (id) DO UPDATE SET label=EXCLUDED.label, subtype=EXCLUDED.subtype,
+                   name=EXCLUDED.name, props=EXCLUDED.props, content=EXCLUDED.content,
+                   embedding = CASE WHEN kg_node.content = EXCLUDED.content
+                                    THEN kg_node.embedding END""",
+            (n["id"], n["label"], n.get("subtype") or None, props.get("name", n["id"]),
+             json.dumps(props, ensure_ascii=False), node_content(n),
+             props.get("teacher") or props.get("contributor")))
+    for e in graph["edges"]:
+        cur.execute(
+            """INSERT INTO kg_edge (id, type, src, dst, props) VALUES (%s,%s,%s,%s,%s)
+               ON CONFLICT (type, src, dst) DO UPDATE SET props=EXCLUDED.props""",
+            (e["id"], e["type"], e["from"], e["to"], json.dumps(e.get("props", {}), ensure_ascii=False)))
+
+
+def read_graph(cur):
+    cur.execute("SELECT id, label, subtype, props FROM kg_node ORDER BY label, id")
+    nodes = [{"id": i, "label": l, "subtype": s, "props": p} for i, l, s, p in cur.fetchall()]
+    cur.execute("SELECT id, type, src, dst, props FROM kg_edge ORDER BY id")
+    edges = [{"id": i, "type": t, "from": s, "to": d, "props": p} for i, t, s, d, p in cur.fetchall()]
+    return {"nodes": nodes, "edges": edges}
+
+
 def cmd_load(args) -> None:
     graph = load_json(args.file)
     errors = validate(graph)
@@ -147,32 +175,14 @@ def cmd_load(args) -> None:
         register_ontology(cur)
         if args.replace:
             cur.execute("TRUNCATE kg_edge, kg_chunk, kg_node")
-        for n in graph["nodes"]:
-            props = n.get("props", {})
-            cur.execute(
-                """INSERT INTO kg_node (id, label, subtype, name, props, content, created_by)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s)
-                   ON CONFLICT (id) DO UPDATE SET label=EXCLUDED.label, subtype=EXCLUDED.subtype,
-                       name=EXCLUDED.name, props=EXCLUDED.props, content=EXCLUDED.content,
-                       embedding = CASE WHEN kg_node.content = EXCLUDED.content
-                                        THEN kg_node.embedding END""",
-                (n["id"], n["label"], n.get("subtype") or None, props.get("name", n["id"]),
-                 json.dumps(props, ensure_ascii=False), node_content(n),
-                 props.get("teacher") or props.get("contributor")))
-        for e in graph["edges"]:
-            cur.execute(
-                """INSERT INTO kg_edge (id, type, src, dst, props) VALUES (%s,%s,%s,%s,%s)
-                   ON CONFLICT (type, src, dst) DO UPDATE SET props=EXCLUDED.props""",
-                (e["id"], e["type"], e["from"], e["to"], json.dumps(e.get("props", {}), ensure_ascii=False)))
+        upsert_graph(cur, graph)
     print(f"loaded {len(graph['nodes'])} nodes, {len(graph['edges'])} edges")
 
 
 def cmd_export(args) -> None:
     with connect() as conn, conn.cursor() as cur:
-        cur.execute("SELECT id, label, subtype, props FROM kg_node ORDER BY label, id")
-        nodes = [{"id": i, "label": l, "subtype": s, "props": p} for i, l, s, p in cur.fetchall()]
-        cur.execute("SELECT id, type, src, dst, props FROM kg_edge ORDER BY id")
-        edges = [{"id": i, "type": t, "from": s, "to": d, "props": p} for i, t, s, d, p in cur.fetchall()]
+        graph = read_graph(cur)
+        nodes, edges = graph["nodes"], graph["edges"]
     Path(args.file).write_text(json.dumps({"nodes": nodes, "edges": edges}, ensure_ascii=False, indent=1),
                                encoding="utf-8")
     print(f"exported {len(nodes)} nodes, {len(edges)} edges to {args.file}")
