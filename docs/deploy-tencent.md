@@ -104,37 +104,38 @@ sudo ./deploy/status.sh
 It shows the container, whether Postgres is ready, node and edge counts, and the
 latest backups.
 
-## 8. Semantic search on the server
+## Semantic search (embeddings)
 
-**Server** (Ubuntu 24.04, Python 3.12), in the project folder as the user who owns
-`.env`. Check `free -h` and `df -h .` first. On a 4 GB instance, run one command at
-a time and leave room for Postgres and the OS. Long texts can use more memory.
-Install CPU-only PyTorch first to avoid downloading GPU libraries.
-
+This runs the Qwen3-Embedding-0.6B model on the server's processor, only while the
+command runs (about 1.5 GB of memory). Do it after step 6. **server**, in
+`Kindergarten_kg_builder`, one time:
 ```bash
-sudo apt-get update
 sudo apt-get install -y python3-venv
-python3 -m venv .venv
-.venv/bin/python -m pip install --index-url https://download.pytorch.org/whl/cpu 'torch>=2.6,<3'
-.venv/bin/python -m pip install -r requirements-embed.txt
+```
+```bash
+python3 -m venv ~/.venvs/kg && ~/.venvs/kg/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
+```
+```bash
+~/.venvs/kg/bin/pip install -r requirements-embed.txt
+```
+```bash
+~/.venvs/kg/bin/modelscope download --model Qwen/Qwen3-Embedding-0.6B --local_dir ~/models/Qwen3-Embedding-0.6B
+```
+
+After each import, run these as the server user who owns the virtual environment
+and can read the project's `.env`:
+```bash
 ./deploy/kg.sh embed
 ./deploy/kg.sh search "帮助孩子午睡入睡"
 ```
+The wrapper reads the plain, unquoted password from `.env` as in `.env.example`
+and connects to `127.0.0.1:5432` without putting the password in a URL.
+It uses `~/models/Qwen3-Embedding-0.6B` unless you set `KG_EMBED_MODEL`.
+No additional public port or long-running model service is needed.
 
-`deploy/kg.sh` uses the password from the project's `.env` (plain, unquoted as in
-`.env.example`) and connects to `127.0.0.1:5432`. Run `embed` after each import.
-It exits when done. Search runs over SSH with no extra public port or background service.
-See [model and incremental update details](development.md#semantic-search).
-
-If the server cannot reach Hugging Face, run a search on your Mac first to cache
-the pinned model. With the default Hugging Face cache location, copy it from your Mac:
-
-```bash
-tar -C ~/.cache/huggingface/hub -cf - models--Qwen--Qwen3-Embedding-0.6B | \
-  ssh ubuntu@SERVER_IP 'mkdir -p ~/.cache/huggingface/hub && tar -C ~/.cache/huggingface/hub -xf -'
-```
-
-Then run `export HF_HUB_OFFLINE=1` in the server shell before `embed` or `search`.
+On a 4 GB instance, check `free -h` and run one command at a time. Long texts
+can use more memory. Each batch of four nodes commits separately, so you can
+resume an interrupted run with `./deploy/kg.sh embed`. Only missing vectors are computed.
 
 ## Backups and restore
 

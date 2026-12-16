@@ -35,7 +35,8 @@ CREATE TABLE IF NOT EXISTS kg_rel_type (
 );
 
 -- ---------- Nodes -----------------------------------------------------
--- Qwen/Qwen3-Embedding-0.6B, 1024 dimensions. See docs/development.md.
+-- Embedding dimension 1024 = Qwen3-Embedding-0.6B (kg.py embed, EMBED_DIM).
+-- Change both if you pick another model.
 CREATE TABLE IF NOT EXISTS kg_node (
     id           text PRIMARY KEY,               -- stable id, e.g. 'cs-nap'
     label        text NOT NULL REFERENCES kg_label(label),

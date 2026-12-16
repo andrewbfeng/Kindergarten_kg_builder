@@ -98,7 +98,7 @@ def test_kg_runs_local_cli_without_interpreting_password(sandbox):
     root, env = sandbox
     password = "secret/$(exit 42)@pw"
     (root / ".env").write_text(f"POSTGRES_PASSWORD={password}\n")
-    python = root / ".venv/bin/python"
+    python = root / ".venvs/kg/bin/python"
     python.parent.mkdir(parents=True)
     python.write_text("""#!/bin/bash
 set -eu
@@ -108,4 +108,4 @@ test "$#" = 3 && test "$1" = scripts/kg.py && test "$2" = search && test "$3" = 
 """)
     python.chmod(0o755)
     subprocess.run(["bash", str(root / "deploy/kg.sh"), "search", "午睡 入睡"],
-                   env={**env, "EXPECTED": password}, check=True)
+                   env={**env, "HOME": str(root), "EXPECTED": password}, check=True)

@@ -16,4 +16,5 @@ fi
 export PGPASSWORD
 export KG_DSN="host=127.0.0.1 port=5432 user=kg dbname=kg"
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-2}"
-exec .venv/bin/python scripts/kg.py "$@"
+export KG_EMBED_MODEL="${KG_EMBED_MODEL:-$HOME/models/Qwen3-Embedding-0.6B}"
+exec "$HOME/.venvs/kg/bin/python" scripts/kg.py "$@"

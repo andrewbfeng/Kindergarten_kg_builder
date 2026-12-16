@@ -5,6 +5,3 @@ __pycache__/
 safari-test-*.html
 node_modules/
 .pytest_cache/
-
-# Server-side Python environment
-.venv/
