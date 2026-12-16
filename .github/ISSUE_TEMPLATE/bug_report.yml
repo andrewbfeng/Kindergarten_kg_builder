@@ -1,0 +1,39 @@
+name: Bug report / 问题反馈
+description: Something doesn't work as expected / 功能不正常
+labels: ["bug"]
+body:
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps / 操作步骤
+      placeholder: "1. Open index.html in Safari\n2. Click 导出 JSON\n3. …"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected / 期望结果
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened / 实际结果
+      description: Error text or a screenshot helps / 附上错误信息或截图
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Builder version / 版本
+      description: Shown in the header, e.g. v0.1.0 / 标题栏中的版本号
+  - type: dropdown
+    id: browser
+    attributes:
+      label: Browser / 浏览器
+      options:
+        - Safari
+        - Chrome
+        - Edge
+        - Firefox
+        - Other / 其他

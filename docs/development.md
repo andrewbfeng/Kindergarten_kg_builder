@@ -33,6 +33,12 @@ npm install && npx playwright install chromium
 - **macOS quarantine:** exported files get the "downloaded from the internet" mark; double-clicking one with an editor as default app shows a Gatekeeper warning. Expected; see the README section "Opening exported files on macOS" (issue #1).
 - **Builder data is per file location:** the builder autosaves to the browser's localStorage, keyed by the page's address. A copy of `index.html` in another folder, or served from `localhost`, starts with its own data.
 
+## Backlog
+GitHub **Issues** are the backlog: new requirements and bugs both start as an issue, using the **Feature request** or **Bug report** form.
+- Labels: `feature`, `improvement`, `bug`, `question`, `priority: high`.
+- Milestones: one per release (e.g. `v0.2.0`). Put the issues planned for that release in it.
+- Each issue → branch → pull request with `Fixes #<n>` → CI green → merge. When the milestone is done, release it (below).
+
 ## Releases
 Teachers download the builder from GitHub **Releases**, not from the repository files. That way everyone has one official copy, and the header (e.g. "KG Builder v0.1.0") shows which one.
 1. In a pull request, bump `APP_VERSION` in `builder/index.html` (MAJOR.MINOR.PATCH: MAJOR = ontology change that breaks old exports, MINOR = new features, PATCH = fixes) and add release notes `docs/releases/v<APP_VERSION>.md` (Chinese + English). Merge it once CI is green.

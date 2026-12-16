@@ -1,0 +1,34 @@
+name: Feature request / 新需求
+description: Suggest a new requirement or an improvement / 提出新需求或改进
+labels: ["feature"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / 要解决什么问题
+      description: What can't you do today, or what is hard? / 现在做不到或不方便的是什么？
+    validations:
+      required: true
+  - type: dropdown
+    id: who
+    attributes:
+      label: Who needs it / 谁需要
+      multiple: true
+      options:
+        - Teacher / 教师
+        - Principal / 园长
+        - Developer / 开发
+        - Other / 其他
+  - type: textarea
+    id: example
+    attributes:
+      label: Example / 举例
+      description: A concrete situation, e.g. a case, a resource, a screen / 具体场景，例如某个案例、资源或页面
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when / 完成标准
+      description: How will we know it works? This becomes the test. / 怎样算完成？这会写成测试。
+      placeholder: "- A teacher can …\n- The graph shows …"
+    validations:
+      required: true
