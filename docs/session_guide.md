@@ -3,15 +3,12 @@
 Goal for the session: capture **3–5 complete cases**, each linked to resources, guiding principles, philosophy and theory, plus the shared nodes they need.
 
 ## Before the session (10 min)
-1. Open `builder/index.html` in Chrome or Edge (double-click it; no internet or install needed).
+1. Open `builder/index.html` in Chrome, Edge or Safari (double-click it; no internet or install needed).
 2. Click **载入示例** to show the teacher the sample graph and the **本体结构 Schema** view (2 minutes). Then click **导出 JSON** to keep a copy if you like, and **清空** to start clean.
    *Or keep the sample nodes such as 3-6岁指南 and delete only the sample cases.*
 3. Bring, if you can: the principal's philosophy statements, the kindergarten's internal rules, and the list of rooms and equipment.
 
-> **Safari:** Safari cannot download from a page opened by double-clicking `index.html` (file://); it leaves an undeletable `*.download` file. Either
-> - double-click **`start-builder.command`** (first time: right-click → 打开). It opens the builder at `http://localhost:8765`, where exports download normally. Keep its Terminal window open. Data entered at a different address is stored separately: move it with 导出 → 复制全部 and 导入 JSON → 粘贴文本; or
-> - keep the local file: exports then open a dialog with **复制全部**; paste into TextEdit (格式 → 制作纯文本) and save as `.json`; or
-> - use Chrome / Edge.
+> **Safari:** works with a double-click too. Each export asks "允许“”上的下载吗？" — click **允许**. Downloaded `.json` files may show "Apple无法验证…" when double-clicked; that is only the macOS download check. You don't need to open them: use **导入 JSON** to load them back. To read one, right-click → 打开方式 → 文本编辑.
 
 > Data is autosaved in this browser on this computer. Use the **same browser on the same machine** for the whole session, and click **导出 JSON** at the end and every 30 minutes as a backup.
 

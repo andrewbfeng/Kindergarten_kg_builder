@@ -654,14 +654,11 @@ function openEdgeForm(node, preset, existing) {
 
 /* ------------------------------------------------------------ import / export */
 /* ---- Export ---------------------------------------------------------
- * Safari + a page opened from disk (file://) is a bad combination for
- * downloads: the page has no host, so Safari asks "允许“”上的下载吗？" with
- * an empty name, and a blob: URL from such a page ("blob:null/…") can fail
- * to be fetched by Safari's download process – the file then stays as
- * "<name>.download" forever. Therefore:
- *   1. Safari / file:// pages download from a data: URL (no origin needed).
- *   2. Safari always also gets the export dialog with the full text and a
- *      Copy button, so nothing depends on the download working.          */
+ * Safari + a page opened from disk (file://): a blob: URL from such a page
+ * ("blob:null/…") is not reliably fetched by Safari's download process and
+ * the file stays as "<name>.download". A data: URL needs no origin, and was
+ * confirmed to download correctly in Safari from file://. So Safari and
+ * file:// pages use data: URLs; other cases use blob: URLs.            */
 const IS_SAFARI = /^((?!chrome|chromium|android|crios|fxios|edg).)*safari/i.test(navigator.userAgent);
 const USE_DATA_URL = IS_SAFARI || location.protocol === 'file:';
 const pendingUrls = new Set();
@@ -684,38 +681,8 @@ function saveBlob(name, blob) {
 }
 window.addEventListener('pagehide', () => { for (const u of pendingUrls) URL.revokeObjectURL(u); });
 
-function copyText(text, btn) {
-  const done = ok => { btn.textContent = ok ? '已复制 ✓' : '复制失败，请手动全选复制'; };
-  const fallback = () => {
-    const ta = document.getElementById('x-text'); ta.focus(); ta.select();
-    let ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
-    done(ok);
-  };
-  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(() => done(true), fallback);
-  else fallback();
-}
-/** Download, and on Safari also show the text so it can be copied. */
-// Safari cannot download from a page opened as a local file (file://): it
-// leaves an undeletable "<name>.download". Never try there – show the text instead.
-const SAFARI_LOCAL = IS_SAFARI && location.protocol === 'file:';
-const LOCAL_HELP = `Safari 不能从“本地打开的文件”下载（会生成删不掉的 .download 文件），所以这里不下载。<br>
-  <b>办法 1（推荐）</b>：点 <b>复制全部</b> → 打开“文本编辑” → 菜单 <b>格式 → 制作纯文本</b> → 粘贴 → 存储为 <b>NAME</b>。<br>
-  <b>办法 2</b>：双击文件夹里的 <b>start-builder.command</b>，用 http://localhost 打开本工具，下载即可正常使用。<br>
-  <b>办法 3</b>：改用 Chrome 或 Edge。`;
 function exportText(name, text, type) {
-  if (!SAFARI_LOCAL) saveBlob(name, new Blob([text], { type: type + ';charset=utf-8' }));
-  if (!IS_SAFARI) return;
-  const help = SAFARI_LOCAL ? LOCAL_HELP.replace('NAME', esc(name))
-    : `Safari 如询问“是否允许下载”，请点 <b>允许</b>。下载文件夹里出现 <b>${esc(name)}</b> 即成功。<br>如果没有出现，点 <b>复制全部</b>，粘贴到“文本编辑”（格式 → 制作纯文本）后存储。`;
-  openModal(`
-    <div class="m-head">导出 · ${esc(name)}</div>
-    <div class="m-body">
-      <div class="def">${help}<br>复制的内容也可以直接粘贴到本工具的 <b>导入 JSON → 粘贴文本</b>。</div>
-      <textarea id="x-text" readonly style="min-height:240px;font:12px/1.4 ui-monospace,Menlo,monospace">${esc(text)}</textarea>
-    </div>
-    <div class="m-foot"><button id="x-close">关闭</button><button class="primary" id="x-copy">复制全部</button></div>`);
-  document.getElementById('x-close').onclick = closeModal;
-  document.getElementById('x-copy').onclick = e => copyText(text, e.target);
+  saveBlob(name, new Blob([text], { type: type + ';charset=utf-8' }));
 }
 
 // local time (toISOString would give UTC), e.g. 2026-12-16-16-15
@@ -736,14 +703,7 @@ function toCypher(g) {
 }
 document.getElementById('btn-export').onclick = () => exportText(`kg-${stamp()}.json`, JSON.stringify(graph, null, 1), 'application/json');
 document.getElementById('btn-cypher').onclick = () => exportText(`kg-${stamp()}.cypher`, toCypher(graph), 'text/plain');
-document.getElementById('btn-png').onclick = () => {
-  if (!SAFARI_LOCAL) return canvas.toBlob(b => b && saveBlob(`kg-${stamp()}.png`, b), 'image/png');
-  openModal(`<div class="m-head">导出图片</div>
-    <div class="m-body"><div class="def">Safari 不能从本地文件下载。请在图片上 <b>右键 → 拷贝图像</b>，然后打开“预览” → <b>文件 → 从剪贴板新建</b> → 存储。</div>
-    <img src="${canvas.toDataURL('image/png')}" style="width:100%;border:1px solid var(--line);border-radius:6px"></div>
-    <div class="m-foot"><button id="x-close">关闭</button></div>`);
-  document.getElementById('x-close').onclick = closeModal;
-};
+document.getElementById('btn-png').onclick = () => canvas.toBlob(b => b && saveBlob(`kg-${stamp()}.png`, b), 'image/png');
 
 /* ---- Import: from a file, or from pasted text ------------------------ */
 function importGraph(text) {
