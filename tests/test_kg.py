@@ -54,3 +54,14 @@ def test_cypher_export(sample):
             'MERGE (a)-[r:USES_RESOURCE]->(b)') in cypher
     merges = [l for l in cypher.splitlines() if l.startswith(("MERGE", "MATCH"))]
     assert len(merges) == len(sample["nodes"]) + len(sample["edges"])
+
+
+def test_wrong_embedding_size():
+    from unittest.mock import Mock
+
+    import pytest
+
+    model = Mock()
+    model.encode.return_value = [[0.] * 768]
+    with pytest.raises(ValueError, match="1024"):
+        kg.encode_vectors(model, ["text"])

@@ -92,3 +92,20 @@ def test_backup_writes_dump_and_keeps_14_days(sandbox):
     assert len(new) == 1 and gzip.decompress(new[0].read_bytes()) == b"-- fake dump\n"
     assert not old.exists(), "backups older than 14 days are removed"
     assert recent.exists()
+
+
+def test_kg_runs_local_cli_without_interpreting_password(sandbox):
+    root, env = sandbox
+    password = "secret/$(exit 42)@pw"
+    (root / ".env").write_text(f"POSTGRES_PASSWORD={password}\n")
+    python = root / ".venv/bin/python"
+    python.parent.mkdir(parents=True)
+    python.write_text("""#!/bin/bash
+set -eu
+test "$PGPASSWORD" = "$EXPECTED"
+test "$KG_DSN" = 'host=127.0.0.1 port=5432 user=kg dbname=kg'
+test "$#" = 3 && test "$1" = scripts/kg.py && test "$2" = search && test "$3" = '午睡 入睡'
+""")
+    python.chmod(0o755)
+    subprocess.run(["bash", str(root / "deploy/kg.sh"), "search", "午睡 入睡"],
+                   env={**env, "EXPECTED": password}, check=True)

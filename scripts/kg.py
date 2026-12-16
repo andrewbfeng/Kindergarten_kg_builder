@@ -4,6 +4,8 @@
     python scripts/kg.py validate  data/sample_graph.json
     python scripts/kg.py init                         # create schema + register ontology
     python scripts/kg.py load      data/sample_graph.json
+    python scripts/kg.py embed                        # fill missing node vectors
+    python scripts/kg.py search    "帮助孩子午睡入睡"    # five closest nodes
     python scripts/kg.py export    out.json           # Postgres -> builder JSON
     python scripts/kg.py cypher    data/sample_graph.json > graph.cypher   # -> Neo4j
 
@@ -25,6 +27,10 @@ ROOT = Path(__file__).resolve().parent.parent
 ONTOLOGY_PATH = ROOT / "ontology" / "ontology.json"
 SCHEMA_PATH = ROOT / "db" / "schema.sql"
 DSN = os.environ.get("KG_DSN", "postgresql://kg:kg@localhost:5432/kg")
+MODEL_ID = "Qwen/Qwen3-Embedding-0.6B"
+MODEL_REVISION = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
+EMBEDDING_DIM = 1024
+QUERY_INSTRUCTION = "Given a kindergarten practice question, retrieve relevant cases and supporting information."
 
 
 def load_json(path: str | Path) -> dict:
@@ -161,6 +167,62 @@ def cmd_load(args) -> None:
     print(f"loaded {len(graph['nodes'])} nodes, {len(graph['edges'])} edges")
 
 
+def load_model():
+    try:
+        from sentence_transformers import SentenceTransformer
+    except ImportError:
+        sys.exit("Embedding dependencies required: pip install -r requirements-embed.txt")
+    # Keep the original weight precision on memory-constrained CPU servers.
+    return SentenceTransformer(MODEL_ID, revision=MODEL_REVISION, device="cpu",
+                               model_kwargs={"dtype": "auto"}, processor_kwargs={"padding_side": "left"})
+
+
+def encode_vectors(model, texts: list[str]) -> list[str]:
+    """Return pgvector text literals without requiring a Python pgvector adapter."""
+    vectors = model.encode(texts, normalize_embeddings=True, show_progress_bar=False)
+    result = []
+    for vector in vectors:
+        if len(vector) != EMBEDDING_DIM:
+            raise ValueError(f"Expected {EMBEDDING_DIM} dimensions, got {len(vector)}")
+        result.append(json.dumps(list(map(float, vector)), allow_nan=False))
+    return result
+
+
+def cmd_embed(_args) -> None:
+    model = None
+    total = 0
+    with connect() as conn, conn.cursor() as cur:
+        conn.autocommit = True  # don't hold a transaction open during model loading or inference
+        while True:
+            cur.execute("""SELECT id, COALESCE(content, name) FROM kg_node
+                           WHERE embedding IS NULL ORDER BY id LIMIT 4""")
+            rows = cur.fetchall()
+            if not rows:
+                break
+            if model is None:
+                model = load_model()
+            vectors = encode_vectors(model, [text for _, text in rows])
+            # A concurrent load may have changed the text while the model was running.
+            with conn.transaction():
+                cur.executemany(
+                    """UPDATE kg_node SET embedding = %s::vector
+                       WHERE id = %s AND embedding IS NULL AND COALESCE(content, name) = %s""",
+                    [(v, nid, text) for v, (nid, text) in zip(vectors, rows, strict=True)])
+                total += cur.rowcount
+    print(f"embedded {total} nodes")
+
+
+def cmd_search(args) -> None:
+    query = f"Instruct: {QUERY_INSTRUCTION}\nQuery: {args.query}"
+    vector, = encode_vectors(load_model(), [query])
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute("""SELECT id, name, 1 - (embedding <=> %(q)s::vector) AS score
+                       FROM kg_node WHERE embedding IS NOT NULL
+                       ORDER BY embedding <=> %(q)s::vector LIMIT 5""", {"q": vector})
+        for nid, name, score in cur:
+            print(f"{score:.4f}\t{nid}\t{name}")
+
+
 def cmd_export(args) -> None:
     with connect() as conn, conn.cursor() as cur:
         cur.execute("SELECT id, label, subtype, props FROM kg_node ORDER BY label, id")
@@ -210,6 +272,9 @@ def main() -> None:
     p.add_argument("file")
     p.add_argument("--replace", action="store_true", help="delete existing graph first")
     p.add_argument("--force", action="store_true", help="load even with validation errors")
+    sub.add_parser("embed", help="fill missing node embeddings with local Qwen3")
+    p = sub.add_parser("search", help="show the five closest nodes by cosine similarity")
+    p.add_argument("query")
     p = sub.add_parser("export", help="export Postgres graph to JSON")
     p.add_argument("file")
     p = sub.add_parser("cypher", help="convert graph JSON to Neo4j Cypher")
@@ -223,7 +288,8 @@ def main() -> None:
     elif args.cmd == "cypher":
         sys.stdout.write(to_cypher(load_json(args.file)))
     else:
-        {"init": cmd_init, "load": cmd_load, "export": cmd_export}[args.cmd](args)
+        {"init": cmd_init, "load": cmd_load, "export": cmd_export,
+         "embed": cmd_embed, "search": cmd_search}[args.cmd](args)
 
 
 if __name__ == "__main__":
