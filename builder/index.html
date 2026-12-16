@@ -653,12 +653,30 @@ function openEdgeForm(node, preset, existing) {
 }
 
 /* ------------------------------------------------------------ import / export */
-function download(name, text, type = 'application/json') {
+/* Save a Blob as a file.
+ * Safari writes a download into a "<name>.download" placeholder and reads the
+ * blob: URL asynchronously - often only after the user answers "Allow downloads
+ * on this site?". If the URL is revoked before Safari has read it, the transfer
+ * dies and the ".download" placeholder is left behind for good. So: attach the
+ * link to the document, and keep the blob URL alive for minutes, not 1 second. */
+const pendingUrls = new Set();
+function saveBlob(name, blob) {
+  const url = URL.createObjectURL(blob);
+  pendingUrls.add(url);
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([text], { type }));
-  a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  a.href = url; a.download = name; a.rel = 'noopener'; a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => { URL.revokeObjectURL(url); pendingUrls.delete(url); }, 5 * 60 * 1000);
 }
-const stamp = () => new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+window.addEventListener('pagehide', () => { for (const u of pendingUrls) URL.revokeObjectURL(u); });
+function download(name, text, type = 'application/json') {
+  saveBlob(name, new Blob([text], { type: type + ';charset=utf-8' }));
+}
+// local time (toISOString would give UTC), e.g. 2026-12-16-16-15
+const stamp = () => { const d = new Date(), p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}-${p(d.getHours())}-${p(d.getMinutes())}`; };
 function toCypher(g) {
   const v = x => JSON.stringify(x);
   const map = o => '{' + Object.entries(o).filter(([, x]) => x !== null && x !== '' && typeof x !== 'object' || Array.isArray(x)).map(([k, x]) => `\`${k}\`: ${v(x)}`).join(', ') + '}';
@@ -674,7 +692,7 @@ function toCypher(g) {
 }
 document.getElementById('btn-export').onclick = () => download(`kg-${stamp()}.json`, JSON.stringify(graph, null, 1));
 document.getElementById('btn-cypher').onclick = () => download(`kg-${stamp()}.cypher`, toCypher(graph), 'text/plain');
-document.getElementById('btn-png').onclick = () => { const a = document.createElement('a'); a.href = canvas.toDataURL('image/png'); a.download = `kg-${stamp()}.png`; a.click(); };
+document.getElementById('btn-png').onclick = () => canvas.toBlob(b => b && saveBlob(`kg-${stamp()}.png`, b), 'image/png');
 document.getElementById('btn-import').onclick = () => document.getElementById('file').click();
 document.getElementById('file').onchange = async ev => {
   const f = ev.target.files[0]; if (!f) return;
