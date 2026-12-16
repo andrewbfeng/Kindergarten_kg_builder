@@ -1,0 +1,187 @@
+{
+  "version": "0.1.0",
+  "description": "Kindergarten knowledge graph ontology. Labels = node classes (Neo4j labels), subtypes = sub-nodes / categories, properties = attributes, relationships = typed edges with allowed source/target labels.",
+  "labels": {
+    "Case": {
+      "zh": "案例",
+      "color": "#F2994A",
+      "definition": "What a teacher actually does in a care / education activity. Usually a best practice worth repeating.",
+      "subtypes": {
+        "DailyCare": "生活照料 – arrival, meals, nap, toileting, hand-washing, dressing, departure",
+        "LearningActivity": "教学活动 – planned group/individual learning activity",
+        "Play": "游戏活动 – area/corner play, role play, block play, free play",
+        "Outdoor": "户外活动 – outdoor sports, nature exploration",
+        "HealthSafety": "健康安全 – health checks, safety drills, illness handling",
+        "Transition": "过渡环节 – moving between activities, settling-in, entering primary school",
+        "HomeSchool": "家园共育 – parent communication, parent activities",
+        "Festival": "节日/主题活动 – festivals, themed events"
+      },
+      "properties": [
+        {"key": "name", "zh": "案例名称", "type": "text", "required": true},
+        {"key": "summary", "zh": "简述", "type": "longtext"},
+        {"key": "purpose", "zh": "目的/目标", "type": "longtext", "required": true, "hint": "Why do we do this? What should children gain?"},
+        {"key": "age_group", "zh": "适用年龄段", "type": "enum", "options": ["小班 3-4", "中班 4-5", "大班 5-6", "托班 2-3", "混龄"], "multi": true},
+        {"key": "domain", "zh": "发展领域", "type": "enum", "options": ["健康", "语言", "社会", "科学", "艺术"], "multi": true},
+        {"key": "steps", "zh": "实施步骤", "type": "longtext", "hint": "Step 1 … Step 2 … (one per line)"},
+        {"key": "duration", "zh": "时长", "type": "text", "hint": "e.g. 20 min"},
+        {"key": "group_size", "zh": "组织形式/人数", "type": "text", "hint": "whole class / small group / individual"},
+        {"key": "expected_outcome", "zh": "预期成效", "type": "longtext"},
+        {"key": "actual_outcome", "zh": "实际成效", "type": "longtext", "hint": "What actually happened, observed evidence"},
+        {"key": "key_points", "zh": "关键要点/注意事项", "type": "longtext"},
+        {"key": "reflection", "zh": "反思与改进", "type": "longtext"},
+        {"key": "teacher", "zh": "提供教师", "type": "text"},
+        {"key": "maturity", "zh": "成熟度", "type": "enum", "options": ["草稿", "试行", "最佳实践"], "default": "草稿"},
+        {"key": "tags", "zh": "标签", "type": "tags"}
+      ]
+    },
+    "Resource": {
+      "zh": "资源",
+      "color": "#27AE60",
+      "definition": "What the kindergarten has: spaces, facilities, tools, toys, materials, people and community resources.",
+      "subtypes": {
+        "Space": "空间场地 – classroom, nap room, special-light room, playground, garden",
+        "Facility": "设施设备 – lighting, sinks, air purifier, projector, piano",
+        "Material": "材料/教玩具 – toys, blocks, picture books, art supplies",
+        "Tool": "工具 – timers, picture cards, checklists, songs/routines used as tools",
+        "Digital": "数字资源 – videos, audio, apps, courseware",
+        "Human": "人力资源 – staff with special skills, nurses, parent volunteers",
+        "Community": "社区资源 – nearby park, library, fire station, museum"
+      },
+      "properties": [
+        {"key": "name", "zh": "资源名称", "type": "text", "required": true},
+        {"key": "description", "zh": "描述", "type": "longtext"},
+        {"key": "location", "zh": "位置", "type": "text"},
+        {"key": "quantity", "zh": "数量", "type": "text"},
+        {"key": "specs", "zh": "规格/特性", "type": "longtext", "hint": "e.g. dimmable warm light 2700K, 40 m²"},
+        {"key": "age_suitability", "zh": "适用年龄", "type": "enum", "options": ["小班 3-4", "中班 4-5", "大班 5-6", "托班 2-3", "全园"], "multi": true},
+        {"key": "safety_notes", "zh": "安全注意", "type": "longtext"},
+        {"key": "availability", "zh": "可用性/预约方式", "type": "text"},
+        {"key": "condition", "zh": "状态", "type": "enum", "options": ["良好", "需维护", "缺少/待采购"], "default": "良好"},
+        {"key": "owner", "zh": "负责人", "type": "text"},
+        {"key": "tags", "zh": "标签", "type": "tags"}
+      ]
+    },
+    "Philosophy": {
+      "zh": "办园理念",
+      "color": "#9B51E0",
+      "definition": "Experience summarised by the principal that leads the kindergarten to decide what to do and how to do it.",
+      "subtypes": {
+        "CoreValue": "核心价值 – top-level belief (e.g. 'Children first')",
+        "EducationView": "教育观/儿童观 – how we see children and learning",
+        "PracticeRule": "实践准则 – principal's rule of thumb for daily practice",
+        "CurriculumView": "课程观 – what our curriculum emphasises"
+      },
+      "properties": [
+        {"key": "name", "zh": "理念名称", "type": "text", "required": true},
+        {"key": "statement", "zh": "理念表述", "type": "longtext", "required": true},
+        {"key": "explanation", "zh": "内涵解读", "type": "longtext"},
+        {"key": "do", "zh": "应该这样做", "type": "longtext"},
+        {"key": "dont", "zh": "不应该这样做", "type": "longtext"},
+        {"key": "origin", "zh": "来源/提出人", "type": "text", "hint": "principal, year, story behind it"},
+        {"key": "priority", "zh": "优先级", "type": "enum", "options": ["核心", "重要", "一般"], "default": "重要"},
+        {"key": "tags", "zh": "标签", "type": "tags"}
+      ]
+    },
+    "TheorySupport": {
+      "zh": "理论支撑",
+      "color": "#2D9CDB",
+      "definition": "Evidence that justifies an activity: academic theory, papers, other kindergartens' best practice, colleagues' expert knowledge.",
+      "subtypes": {
+        "Theory": "经典理论 – Piaget, Vygotsky, Montessori, Maslow …",
+        "Paper": "论文/研究 – journal articles, research reports",
+        "Book": "书籍/文章",
+        "ExternalPractice": "外园经验 – other kindergartens' best practice",
+        "ExpertKnowledge": "同事/专家经验 – knowledge from workmates, trainings",
+        "WebSource": "网络资料"
+      },
+      "properties": [
+        {"key": "name", "zh": "名称/标题", "type": "text", "required": true},
+        {"key": "author", "zh": "作者/提出者", "type": "text"},
+        {"key": "key_points", "zh": "核心观点", "type": "longtext", "required": true},
+        {"key": "citation", "zh": "出处/引用", "type": "text"},
+        {"key": "url", "zh": "链接", "type": "text"},
+        {"key": "year", "zh": "年份", "type": "text"},
+        {"key": "credibility", "zh": "可信度", "type": "enum", "options": ["高(学术/官方)", "中(同行经验)", "低(待验证)"], "default": "中(同行经验)"},
+        {"key": "contributor", "zh": "提供人", "type": "text"},
+        {"key": "tags", "zh": "标签", "type": "tags"}
+      ]
+    },
+    "GuidingPrinciple": {
+      "zh": "指导原则",
+      "color": "#EB5757",
+      "definition": "Requirements from government or upper management. Mostly bottom-line rules the kindergarten must meet, sometimes goals to reach.",
+      "subtypes": {
+        "Law": "法律法规",
+        "NationalGuideline": "国家指南/规程 – e.g. 3-6岁儿童学习与发展指南, 幼儿园工作规程",
+        "LocalPolicy": "地方政策 – provincial / city / district",
+        "GroupRequirement": "集团/上级要求",
+        "InternalRule": "园内制度",
+        "Clause": "条款 – a single clause/target inside a document (link with PART_OF)"
+      },
+      "properties": [
+        {"key": "name", "zh": "名称", "type": "text", "required": true},
+        {"key": "issuer", "zh": "发布机构", "type": "text"},
+        {"key": "level", "zh": "层级", "type": "enum", "options": ["国家", "省市", "区县", "集团", "园所"]},
+        {"key": "doc_number", "zh": "文号/条款号", "type": "text"},
+        {"key": "requirement", "zh": "要求原文", "type": "longtext", "required": true},
+        {"key": "strength", "zh": "约束力", "type": "enum", "options": ["底线(必须)", "目标(应当)", "建议(可以)"], "default": "底线(必须)"},
+        {"key": "check_method", "zh": "检查/达标方式", "type": "longtext"},
+        {"key": "effective_date", "zh": "生效日期", "type": "date"},
+        {"key": "url", "zh": "链接", "type": "text"},
+        {"key": "tags", "zh": "标签", "type": "tags"}
+      ]
+    }
+  },
+  "relationships": {
+    "USES_RESOURCE": {
+      "zh": "使用资源",
+      "from": ["Case"], "to": ["Resource"],
+      "meaning": "The case needs / is supported by this resource.",
+      "properties": [
+        {"key": "usage", "zh": "如何使用", "type": "text"},
+        {"key": "necessity", "zh": "必要性", "type": "enum", "options": ["必需", "可选", "可替代"], "default": "必需"}
+      ]
+    },
+    "GOVERNED_BY": {
+      "zh": "遵循",
+      "from": ["Case", "Resource", "Philosophy"], "to": ["GuidingPrinciple"],
+      "meaning": "Must comply with / is governed by this principle (bottom line).",
+      "properties": [
+        {"key": "how", "zh": "如何落实", "type": "text"}
+      ]
+    },
+    "ALIGNS_WITH": {
+      "zh": "体现理念",
+      "from": ["Case", "Resource"], "to": ["Philosophy"],
+      "meaning": "Is within the scope of / embodies this philosophy.",
+      "properties": [
+        {"key": "how", "zh": "如何体现", "type": "text"}
+      ]
+    },
+    "SUPPORTED_BY": {
+      "zh": "理论支撑",
+      "from": ["Case", "Philosophy", "Resource"], "to": ["TheorySupport"],
+      "meaning": "This theory justifies the case (or a specific step of it).",
+      "properties": [
+        {"key": "step", "zh": "支撑哪个环节", "type": "text"},
+        {"key": "rationale", "zh": "理由", "type": "text"}
+      ]
+    },
+    "PART_OF": {
+      "zh": "属于/子项",
+      "from": ["Case", "Resource", "Philosophy", "TheorySupport", "GuidingPrinciple"],
+      "to": ["Case", "Resource", "Philosophy", "TheorySupport", "GuidingPrinciple"],
+      "sameLabel": true,
+      "meaning": "Hierarchy inside one class: clause PART_OF document, sub-belief PART_OF core value, sub-case PART_OF a day routine.",
+      "properties": []
+    },
+    "RELATED_TO": {
+      "zh": "相关",
+      "from": ["Case"], "to": ["Case"],
+      "meaning": "Cases that are variants, follow-ups or alternatives of each other.",
+      "properties": [
+        {"key": "relation", "zh": "关系说明", "type": "enum", "options": ["变式", "前置", "后续", "替代"]}
+      ]
+    }
+  }
+}

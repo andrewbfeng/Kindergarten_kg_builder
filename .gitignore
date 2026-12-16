@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.env
+# temporary browser test files
+safari-test-*.html
+node_modules/
+.pytest_cache/

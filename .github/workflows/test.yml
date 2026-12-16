@@ -1,0 +1,44 @@
+name: tests
+
+on:
+  push:
+    branches: [main, "claude/**"]
+  pull_request:
+
+jobs:
+  python:
+    name: Python + database tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: kg
+          POSTGRES_PASSWORD: kg
+          POSTGRES_DB: kg_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U kg -d kg_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # throw-away database of this job: the DB tests delete its graph data
+      KG_TEST_DSN: postgresql://kg:kg@localhost:5432/kg_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -v tests
+
+  builder:
+    name: Builder browser test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: node --test tests/*.test.mjs

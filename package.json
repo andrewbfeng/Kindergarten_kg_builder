@@ -1,0 +1,6 @@
+{
+  "name": "kindergarten-kg-builder",
+  "private": true,
+  "scripts": { "test:builder": "node --test tests/*.test.mjs" },
+  "devDependencies": { "playwright": "1.63.0" }
+}
