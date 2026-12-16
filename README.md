@@ -57,7 +57,7 @@ python scripts/kg.py validate kg-export.json
 python scripts/kg.py load kg-export.json   # upsert; --replace to start clean
 psql postgresql://kg:kg@localhost/kg -f db/queries.sql
 ```
-Set `KG_DSN` to use another database.
+Set `KG_DSN` to use another database. To run it on a server, see [docs/deploy-tencent.md](docs/deploy-tencent.md).
 
 **Model:** `kg_node(id, label, subtype, name, props jsonb, content, embedding vector(1024))` and
 `kg_edge(id, type, src, dst, props jsonb)`. The registry tables `kg_label` and `kg_rel_type` hold the ontology, and a trigger
