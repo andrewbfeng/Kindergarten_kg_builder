@@ -236,6 +236,10 @@ async function saveCloud() {
   } catch { syncFailed(0); }
   finally { saving = false; }
 }
+function setGraphActionsDisabled(disabled) {
+  // Keep retry and logout available even when the initial read fails.
+  for (const button of document.querySelectorAll('header button[id^="btn-"]')) button.disabled = disabled;
+}
 async function readCloud() {
   const before = revision;
   const busy = () => dirty || saving || modalBg.style.display === 'flex' || revision !== before;
@@ -252,9 +256,7 @@ async function readCloud() {
     if (busy()) return;
     revision = data.version;
     graph = data.graph;
-    document.getElementById('btn-add-node').disabled = false;
-    document.getElementById('btn-schema').disabled = false;
-    for (const id of ['btn-import','btn-sample','btn-clear']) document.getElementById(id).disabled = false;
+    if (!before) setGraphActionsDisabled(false);
     syncNote('已同步到云端');
     resize(); ensurePositions(); reheat(0.6); refresh();
     if (!before) { for (let i=0; i<300; i++) tick(); fit(); }
@@ -528,6 +530,7 @@ function toggle(set, v) { set.has(v) ? set.delete(v) : set.add(v); reheat(0.5); 
 function propValue(v) { return Array.isArray(v) ? v.join('、') : v; }
 
 function renderDetail() {
+  if (cloud && !revision) return;
   const el = document.getElementById('detail');
   const d = currentData();
   const n = d.nodes.find(x => x.id === selectedId);
@@ -665,8 +668,8 @@ function readFields(props) {
   return out;
 }
 
-/** Create or edit a node. onSaved(node) is called after a successful save. */
-function openNodeForm(node, presetLabel, onSaved) {
+/** When linking a new node, let the edge form save both changes together. */
+function openNodeForm(node, presetLabel, linkNewNode) {
   const editing = !!node;
   let label = node?.label || presetLabel || 'Case';
   const render = () => {
@@ -697,8 +700,9 @@ function openNodeForm(node, presetLabel, onSaved) {
       let n;
       if (editing) { n = node; n.props = props; n.subtype = st.value || null; }
       else { n = { id: uid(PREFIX[label]), label, subtype: st.value || null, props }; graph.nodes.push(n); }
-      closeModal(); changed();
-      if (onSaved) onSaved(n); else select(n.id);
+      closeModal();
+      if (linkNewNode) return linkNewNode(n.id);
+      changed(); select(n.id);
     };
     modal.querySelector('input[type=text], textarea')?.focus();
   };
@@ -757,7 +761,7 @@ function openEdgeForm(node, preset, existing) {
         graph.edges.push({ id: uid('e'), type: o.type, from, to, props });
         changed(); select(node.id);
       };
-      if (v.startsWith('NEW:')) { closeModal(); openNodeForm(null, v.slice(4), n => link(n.id)); }
+      if (v.startsWith('NEW:')) { closeModal(); openNodeForm(null, v.slice(4), link); }
       else { closeModal(); link(v); }
     };
   };
@@ -903,9 +907,9 @@ document.getElementById('search').oninput = e => { searchTerm = e.target.value.t
 
 /* ------------------------------------------------------------ boot */
 document.getElementById('app-version').textContent = 'v' + APP_VERSION;
+setGraphActionsDisabled(cloud);
 if (cloud) {
   document.getElementById('account').textContent = demo ? '演示图谱 · Demo' : '正式图谱 · ' + (account === 'OWNER' ? '管理员' : '教师 ' + account);
-  for (const id of ['btn-import','btn-sample','btn-clear']) document.getElementById(id).disabled = true;
   document.getElementById('first-case').onclick = () => openNodeForm(null, 'Case');
   window.addEventListener('beforeunload', e => {
     if (dirty) { e.preventDefault(); e.returnValue = ''; }
@@ -915,8 +919,6 @@ if (cloud) {
   readCloud();
   setInterval(() => { if (!document.hidden && revision) readCloud(); }, 12000);
 } else {
-  document.getElementById('btn-add-node').disabled = false;
-  document.getElementById('btn-schema').disabled = false;
   resize(); ensurePositions(); refresh();
   for (let i = 0; i < 300; i++) tick();
   fit();

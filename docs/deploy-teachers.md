@@ -51,7 +51,9 @@ sudo ./deploy/status.sh
 
 ## 验证
 
-安装 requirements-dev.txt 后执行 ./scripts/test.sh。KG_TEST_DSN 只能指向可丢弃的测试库。
+安装 requirements-dev.txt 后执行 ./scripts/test.sh。验证教师与演示图谱隔离时，分别设置
+`KG_TEST_DSN` 和 `KG_TEST_DEMO_DSN`，指向两个独立的临时测试库。测试会清空两库的图谱数据。
+GitHub Actions 自动创建这两个库并运行隔离测试。
 浏览器联调需单独准备空测试库，配置 KG_DSN 后运行 python scripts/kg.py init。
 为临时服务设置随机 KG_WEB_SECRET 和 test-password 的测试哈希 KG_TEACHER_HASH，
 在 scripts 目录执行 gunicorn -b 127.0.0.1:18766 'webapp:create_app()'。

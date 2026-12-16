@@ -79,12 +79,14 @@ def test_codes_are_session_bound(monkeypatch):
     assert revoked.get("/api/graph").status_code == 401
 
 
-@pytest.mark.skipif(not all(os.getenv(k) for k in ("KG_TEST_DSN", "KG_TEST_DEMO_DSN")),
-                    reason="needs two disposable databases")
 def test_two_teachers_share_graph_and_demo_is_independent(monkeypatch, sample):
     import json
-    live = os.environ["KG_TEST_DSN"]
-    demo = os.environ["KG_TEST_DEMO_DSN"]
+    live = os.getenv("KG_TEST_DSN")
+    demo = os.getenv("KG_TEST_DEMO_DSN")
+    if not live or not demo:
+        if os.getenv("GITHUB_ACTIONS") == "true":
+            pytest.fail("CI must set KG_TEST_DSN and KG_TEST_DEMO_DSN for the isolation test")
+        pytest.skip("needs two disposable databases")
     assert live != demo
     for database in (demo, live):
         monkeypatch.setattr(kg, "DSN", database)

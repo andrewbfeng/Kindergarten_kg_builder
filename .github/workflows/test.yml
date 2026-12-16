@@ -21,14 +21,17 @@ jobs:
           --health-cmd "pg_isready -U kg -d kg_test"
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
-      # throw-away database of this job: the DB tests delete its graph data
+      # Both databases are disposable. The tests delete their graph data.
       KG_TEST_DSN: postgresql://kg:kg@localhost:5432/kg_test
+      KG_TEST_DEMO_DSN: postgresql://kg:kg@localhost:5432/kg_test_demo
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt
+      - name: Create the separate demo test database
+        run: docker exec "${{ job.services.postgres.id }}" createdb -U kg kg_test_demo
       - run: python -m pytest -v tests
 
   builder:
