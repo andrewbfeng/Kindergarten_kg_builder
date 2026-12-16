@@ -7,8 +7,11 @@ It is stored in **PostgreSQL + pgvector** today and modelled as a property graph
 ![graph](docs/screenshot-graph.png)
 
 ## Quick start: build the graph with a teacher (no install)
-Open **`builder/index.html`** in Chrome, Edge or Safari. It is one offline file.
+**Online:** https://andrewbfeng.github.io/Kindergarten_kg_builder/builder/ (always the latest `main`).
+**Offline:** download `index.html` from the [latest release](https://github.com/andrewbfeng/Kindergarten_kg_builder/releases/latest) and open it in Chrome, Edge or Safari. It is one file.
 (`start-builder.command` optionally serves it on `http://localhost` instead.)
+
+Your data is saved in your own browser, separately for each address (online, offline file, localhost). Nothing is sent to a server. Use **导出 JSON** / **导入 JSON** to back it up or move it.
 - **＋ 新建节点**: add a case, resource, philosophy, theory or guiding principle, using forms generated from the ontology
 - Select a case to see the four link groups (资源 / 指导原则 / 理念 / 理论). Use **＋ 添加** to link to an existing node or create a new one
 - Neo4j-style force graph: drag, zoom, click to highlight neighbours, search, and filter by type or relationship
