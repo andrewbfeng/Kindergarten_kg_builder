@@ -1,8 +1,10 @@
 """Cloud API. Graph tests use the same disposable database as test_db."""
+import json
 import os
 import pytest
 from werkzeug.security import generate_password_hash
 
+import search_service
 from conftest import kg
 from webapp import create_app
 
@@ -58,7 +60,6 @@ def test_save_conflict_and_validation(client, monkeypatch, sample):
 
 
 def test_codes_are_session_bound(monkeypatch):
-    import json
     monkeypatch.setenv("KG_WEB_SECRET", "test")
     monkeypatch.setenv("KG_TEACHER_HASH", generate_password_hash("owner"))
     monkeypatch.setenv("KG_DEMO_DSN", "dbname=kg_demo")
@@ -80,7 +81,6 @@ def test_codes_are_session_bound(monkeypatch):
 
 
 def test_two_teachers_share_graph_and_demo_is_independent(monkeypatch, sample):
-    import json
     live = os.getenv("KG_TEST_DSN")
     demo = os.getenv("KG_TEST_DEMO_DSN")
     if not live or not demo:
@@ -114,3 +114,74 @@ def test_two_teachers_share_graph_and_demo_is_independent(monkeypatch, sample):
         assert client.put("/api/graph", json=dict(current, graph=empty["graph"])).status_code == status
     assert len(a.get("/api/graph").json["graph"]["nodes"]) == 20
     assert not preview.get("/api/graph").json["graph"]["nodes"]
+
+
+def test_search_requires_session_and_defaults_off(client, monkeypatch):
+    monkeypatch.delenv("KG_SEARCH", raising=False)
+    assert client.post("/api/search", json={"q": "午睡"}).status_code == 401
+    login(client)
+    assert b'data-search="true"' not in client.get("/").data
+    assert client.post("/api/search", json={"q": "午睡"}).json == {"ids": [], "available": False}
+
+
+def test_search_uses_session_scope_and_rollout(client, monkeypatch):
+    calls = []
+    monkeypatch.setattr(search_service, "lookup", lambda scope, q: calls.append((scope, q)) or [scope])
+    monkeypatch.setenv("KG_ACCESS_HASHES", json.dumps({
+        name: generate_password_hash(name + "-code") for name in ("T01", "DEMO")
+    }))
+    monkeypatch.setenv("KG_DEMO_DSN", "dbname=kg_demo")
+    monkeypatch.setenv("KG_SEARCH", "demo")
+    browser = create_app().test_client()
+    for name, scope in (("DEMO", "demo"), ("T01", "live")):
+        assert browser.post("/login", data={"password": name + "-code"}).status_code == 303
+        assert (b'data-search="true"' in browser.get("/").data) == (name == "DEMO")
+        data = {"q": " 午睡 ", "scope": "live" if name == "DEMO" else "demo"}
+        assert browser.post("/api/search", json=data, headers={"X-KG-Account": "OWNER"}).status_code == 401
+        if name == "T01":
+            assert browser.post("/api/search", json=data).json["available"] is False
+            monkeypatch.setenv("KG_SEARCH", "all")
+        reply = browser.post("/api/search", json=data)
+        assert reply.json == {"ids": [scope], "available": True}
+        assert reply.headers["Cache-Control"] == "no-store"
+    assert calls == [("demo", "午睡"), ("live", "午睡")]
+
+
+def test_search_rejects_invalid_queries_before_inference(client, monkeypatch):
+    monkeypatch.setenv("KG_SEARCH", "all")
+    monkeypatch.setattr(search_service, "lookup", lambda *_: pytest.fail("must not run inference"))
+    login(client)
+    for body in ([], {}, {"q": 1}, {"q": "  "}, {"q": "字" * 257}):
+        assert client.post("/api/search", json=body).status_code == 400
+
+
+@pytest.mark.parametrize("failure", [FileNotFoundError, TimeoutError, ValueError])
+def test_search_falls_back_when_service_unavailable(client, monkeypatch, failure):
+    def unavailable(*args):
+        raise failure("sensitive details")
+
+    monkeypatch.setenv("KG_SEARCH", "all")
+    monkeypatch.setattr(search_service, "lookup", unavailable)
+    login(client)
+    result = client.post("/api/search", json={"q": "午睡"})
+    assert result.status_code == 200 and result.json == {"ids": [], "available": False}
+
+
+def test_busy_model_leaves_a_web_thread_free_for_saves(client, monkeypatch):
+    login(client)
+    monkeypatch.setenv("KG_SEARCH", "all")
+    calls = []
+
+    def lookup(scope, query):
+        calls.append(query)
+        if len(calls) == 1:
+            # Another request arrives before the first inference returns.
+            with client.application.test_client() as second:
+                second.set_cookie("session", client.get_cookie("session").value)
+                response = second.post("/api/search", json={"q": "同时搜索"})
+                assert response.json == {"ids": [], "available": False}
+        return ["cs-nap"]
+
+    monkeypatch.setattr(search_service, "lookup", lookup)
+    assert client.post("/api/search", json={"q": "午睡"}).json["ids"] == ["cs-nap"]
+    assert calls == ["午睡"]

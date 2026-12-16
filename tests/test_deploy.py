@@ -109,3 +109,20 @@ test "$#" = 3 && test "$1" = scripts/kg.py && test "$2" = search && test "$3" = 
     python.chmod(0o755)
     subprocess.run(["bash", str(root / "deploy/kg.sh"), "search", "午睡 入睡"],
                    env={**env, "HOME": str(root), "EXPECTED": password}, check=True)
+
+
+def test_install_search_stages_website_and_private_worker_without_enabling(tmp_path):
+    log = tmp_path / "calls"
+    for tool in ("install", "systemctl"):
+        fake = tmp_path / tool
+        fake.write_text('#!/bin/bash\necho "$0 $*" >> "$LOG"\n')
+        fake.chmod(0o755)
+    env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", LOG=str(log))
+    subprocess.run(["bash", str(ROOT / "deploy/install-search.sh")], env=env, check=True)
+    calls = log.read_text()
+    for path in ("scripts/search_service.py", "scripts/webapp.py", "builder/index.html", "deploy/kg-search.service"):
+        assert path in calls
+    assert "daemon-reload" in calls and "enable" not in calls and "restart" not in calls
+    unit = (ROOT / "deploy/kg-search.service").read_text()
+    assert "RuntimeDirectory=kg-search" in unit and "RuntimeDirectoryMode=0700" in unit
+    assert "HF_HUB_OFFLINE=1" in unit and "MemoryMax=" in unit

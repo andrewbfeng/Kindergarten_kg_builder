@@ -24,7 +24,7 @@
 - 源仓库中的 Compose 服务负责 PostgreSQL，见 [数据库说明](deploy-tencent.md)。
   网站使用受限角色 kg_web，只能查询本体、读写节点和关系。数据库只监听本机。
 - 运行目录为 /opt/kg-web/app，依赖在 /opt/kg-web/venv，服务为 kg-web.service。
-  部署使用 builder/index.html、web/login.html、scripts/kg.py、scripts/webapp.py 和 ontology/ontology.json。
+  部署使用 builder/index.html、web/login.html、scripts/kg.py、scripts/webapp.py、scripts/search_service.py 和 ontology/ontology.json。
   更新这些文件后重启 kg-web。仅在源仓库执行 git pull 不会改变正在运行的网站。
 - /etc/kg-web.env 仅限 root 读取，包含 KG_DSN、PGPASSWORD、KG_WEB_SECRET 和
   KG_TEACHER_HASH（原管理员码哈希）、KG_DEMO_DSN（演示库连接）及 KG_ACCESS_HASHES。
@@ -59,3 +59,50 @@ GitHub Actions 自动创建这两个库并运行隔离测试。
 在 scripts 目录执行 gunicorn -b 127.0.0.1:18766 'webapp:create_app()'。
 仅限本机或 SSH 隧道访问。运行 node tests/cloud-smoke.mjs 验证两位教师的操作。
 请勿将测试服务接入生产数据库或公开到互联网。
+
+## 可选的教师端语义搜索（#18）
+
+默认关闭。启用后，搜索框立即列出关键词命中，停止输入 350 毫秒后再显示最多 5 条相近内容。
+点击条目查看节点。相近结果按向量距离排序，可能与问题无关。没有对应案例时也会返回近邻。
+查询限 256 个字符。每个网站进程只允许一个请求等待模型，繁忙或失败时仍能用关键词，保存流程无需等待模型。
+离线文件继续仅在浏览器内匹配关键词。
+
+### 先在 DEMO 启用
+
+以下命令适用于已按上文运行的 Ubuntu 教师网站。从同一版本的仓库根目录执行。
+先备份两库、网站目录和环境文件，确认两个 DSN 指向不同的库、对应角色可读写 kg_node。
+模型需要独立的 CPU 环境。先用普通用户准备依赖和模型，然后交给 root 保管。
+无需开放端口。不要同时运行命令行 embed 或 search，以免再加载一份模型。
+
+```bash
+sudo apt-get install -y python3-venv
+sudo install -d -m 0755 -o "$(id -un)" /opt/kg-search
+umask 022
+python3 -m venv /opt/kg-search/venv
+/opt/kg-search/venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
+/opt/kg-search/venv/bin/pip install -r requirements-embed.txt
+/opt/kg-search/venv/bin/modelscope download --model Qwen/Qwen3-Embedding-0.6B --local_dir /opt/kg-search/model
+sudo chown -R root:root /opt/kg-search
+sudo chmod -R a+rX /opt/kg-search
+sudo ./deploy/install-search.sh
+sudoedit /etc/kg-web.env
+```
+
+在环境文件中设置单独一行 `KG_SEARCH=demo`，保留其余配置。安装脚本只更新网站文件和服务定义。
+kg-search 与 kg-web 使用同一动态用户 kg-web，仅经私有 Unix 套接字通信。
+模型离线推理，每批最多两条，每条先截取前 4096 个字符，再限制在 512 个 token 内。
+后台启动时处理一次，每轮结束后等待 30 秒。已有向量直接复用。
+
+```bash
+sudo systemd-analyze verify /etc/systemd/system/kg-search.service
+sudo systemctl enable --now kg-search
+sudo systemctl restart kg-web
+sudo journalctl -u kg-search -n 30 --no-pager
+sudo systemctl show kg-search -p MemoryCurrent -p MemoryPeak -p NRestarts
+free -h
+```
+
+1. 重新登录 DEMO，确认示例已载入。等首轮完成，搜索「孩子睡不着」，检查相近列表中是否出现午睡案例。用浏览器网络面板查看 POST /api/search 的用时和 available 字段。正式账号此时只做关键词匹配。
+2. 修改一条演示案例并保存，确认同步正常。用演示库执行 `SELECT count(embedding), count(*) FROM kg_node;` 检查下一轮是否补齐。多人同时搜索和保存时复查峰值、可用内存和重启次数。服务内存上限为 2304 MiB，接口等待模型最多 3 秒。
+3. 在演示阶段执行 `sudo systemctl stop kg-search`，确认关键词和保存可用，再启动服务。若资源充足且结果合适，将环境文件改为 `KG_SEARCH=all`，执行 `sudo systemctl restart kg-search kg-web`，刷新页面。正式库会独立补齐向量。
+4. 回退时删除 `KG_SEARCH` 一行，执行 `sudo systemctl restart kg-web` 和 `sudo systemctl disable --now kg-search`。刷新页面即可，不需要改动表结构或清空数据。

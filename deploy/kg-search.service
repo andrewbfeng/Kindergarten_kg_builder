@@ -1,0 +1,27 @@
+[Unit]
+Description=Kindergarten local semantic search and background indexing
+After=network.target docker.service
+
+[Service]
+# Share kg-web.service's dynamic UID for the private Unix socket.
+DynamicUser=yes
+User=kg-web
+RuntimeDirectory=kg-search
+RuntimeDirectoryMode=0700
+WorkingDirectory=/opt/kg-web/app/scripts
+EnvironmentFile=/etc/kg-web.env
+UnsetEnvironment=KG_WEB_SECRET KG_TEACHER_HASH KG_ACCESS_HASHES
+Environment=KG_EMBED_MODEL=/opt/kg-search/model HF_HUB_OFFLINE=1 HF_HOME=/run/kg-search/hf
+Environment=OMP_NUM_THREADS=2 TOKENIZERS_PARALLELISM=false PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/kg-search/venv/bin/python search_service.py
+Restart=on-failure
+RestartSec=15
+MemoryMax=2304M
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
