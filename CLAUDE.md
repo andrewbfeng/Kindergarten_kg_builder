@@ -60,14 +60,18 @@ For multi-step tasks, state a brief plan:
 
 Strong success criteria let you loop independently. Weak criteria ("make it work") require constant clarification.
 
-## 5. Test Every Change
+## 5. Test-Driven Development (TDD)
 
-**No change is done until the tests pass.**
+Use test-driven development for every new feature and bug fix. Repeat this cycle for one behavior at a time.
 
-- Run `./scripts/test.sh` before every commit.
-- A bug fix starts with a test that reproduces the bug; a new feature comes with its tests.
+1. **Red** — Before changing production code, write a focused test for the new behavior or reproduce the bug in a regression test. Run it and confirm it fails for the expected reason. If it passes or fails for another reason, investigate before proceeding.
+2. **Green** — Make the smallest change that satisfies the test. Rerun it and the related tests to confirm they pass.
+3. **Refactor** — Simplify the affected code where needed without changing behavior. Rerun the tests after each refactoring.
+
+- Run the full suite with `./scripts/test.sh` before every commit and resolve any failures.
 - Never skip, delete or weaken a test to get green.
 - If something can't be tested automatically, say so and give the manual check.
+- Link the relevant issue in the pull request and verify that CI passes before merging.
 
 Project specifics (source of truth, how to run each test, known constraints): `docs/development.md`.
 
