@@ -653,27 +653,64 @@ function openEdgeForm(node, preset, existing) {
 }
 
 /* ------------------------------------------------------------ import / export */
-/* Save a Blob as a file.
- * Safari writes a download into a "<name>.download" placeholder and reads the
- * blob: URL asynchronously - often only after the user answers "Allow downloads
- * on this site?". If the URL is revoked before Safari has read it, the transfer
- * dies and the ".download" placeholder is left behind for good. So: attach the
- * link to the document, and keep the blob URL alive for minutes, not 1 second. */
+/* ---- Export ---------------------------------------------------------
+ * Safari + a page opened from disk (file://) is a bad combination for
+ * downloads: the page has no host, so Safari asks "允许“”上的下载吗？" with
+ * an empty name, and a blob: URL from such a page ("blob:null/…") can fail
+ * to be fetched by Safari's download process – the file then stays as
+ * "<name>.download" forever. Therefore:
+ *   1. Safari / file:// pages download from a data: URL (no origin needed).
+ *   2. Safari always also gets the export dialog with the full text and a
+ *      Copy button, so nothing depends on the download working.          */
+const IS_SAFARI = /^((?!chrome|chromium|android|crios|fxios|edg).)*safari/i.test(navigator.userAgent);
+const USE_DATA_URL = IS_SAFARI || location.protocol === 'file:';
 const pendingUrls = new Set();
+function triggerDownload(name, href) {
+  const a = document.createElement('a');
+  a.href = href; a.download = name; a.rel = 'noopener'; a.style.display = 'none';
+  document.body.appendChild(a); a.click(); a.remove();
+}
 function saveBlob(name, blob) {
+  if (USE_DATA_URL) {
+    const r = new FileReader();
+    r.onload = () => triggerDownload(name, r.result);
+    r.readAsDataURL(blob);
+    return;
+  }
   const url = URL.createObjectURL(blob);
   pendingUrls.add(url);
-  const a = document.createElement('a');
-  a.href = url; a.download = name; a.rel = 'noopener'; a.style.display = 'none';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+  triggerDownload(name, url);
   setTimeout(() => { URL.revokeObjectURL(url); pendingUrls.delete(url); }, 5 * 60 * 1000);
 }
 window.addEventListener('pagehide', () => { for (const u of pendingUrls) URL.revokeObjectURL(u); });
-function download(name, text, type = 'application/json') {
-  saveBlob(name, new Blob([text], { type: type + ';charset=utf-8' }));
+
+function copyText(text, btn) {
+  const done = ok => { btn.textContent = ok ? '已复制 ✓' : '复制失败，请手动全选复制'; };
+  const fallback = () => {
+    const ta = document.getElementById('x-text'); ta.focus(); ta.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
+    done(ok);
+  };
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(() => done(true), fallback);
+  else fallback();
 }
+/** Download, and on Safari also show the text so it can be copied. */
+function exportText(name, text, type) {
+  saveBlob(name, new Blob([text], { type: type + ';charset=utf-8' }));
+  if (!IS_SAFARI) return;
+  openModal(`
+    <div class="m-head">导出 · ${esc(name)}</div>
+    <div class="m-body">
+      <div class="def">Safari 如询问“是否允许下载”，请点 <b>允许</b>。下载文件夹里出现 <b>${esc(name)}</b>（不是 .download）即成功。<br>
+      如果下载卡住或没有出现：点 <b>复制全部</b>，打开“文本编辑”，选“格式 → 制作纯文本”，粘贴后存储为 <b>${esc(name)}</b>。
+      也可以直接把复制的内容粘贴到本工具的 <b>导入 JSON → 粘贴文本</b> 中。</div>
+      <textarea id="x-text" readonly style="min-height:260px;font:12px/1.4 ui-monospace,Menlo,monospace">${esc(text)}</textarea>
+    </div>
+    <div class="m-foot"><button id="x-close">关闭</button><button class="primary" id="x-copy">复制全部</button></div>`);
+  document.getElementById('x-close').onclick = closeModal;
+  document.getElementById('x-copy').onclick = e => copyText(text, e.target);
+}
+
 // local time (toISOString would give UTC), e.g. 2026-12-16-16-15
 const stamp = () => { const d = new Date(), p = n => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}-${p(d.getHours())}-${p(d.getMinutes())}`; };
@@ -690,26 +727,45 @@ function toCypher(g) {
   for (const e of g.edges) lines.push(`MATCH (a:${lab[e.from]} {id: ${v(e.from)}}), (b:${lab[e.to]} {id: ${v(e.to)}}) MERGE (a)-[r:${e.type}]->(b) SET r += ${map({ id: e.id, ...e.props })};`);
   return lines.join('\n') + '\n';
 }
-document.getElementById('btn-export').onclick = () => download(`kg-${stamp()}.json`, JSON.stringify(graph, null, 1));
-document.getElementById('btn-cypher').onclick = () => download(`kg-${stamp()}.cypher`, toCypher(graph), 'text/plain');
+document.getElementById('btn-export').onclick = () => exportText(`kg-${stamp()}.json`, JSON.stringify(graph, null, 1), 'application/json');
+document.getElementById('btn-cypher').onclick = () => exportText(`kg-${stamp()}.cypher`, toCypher(graph), 'text/plain');
 document.getElementById('btn-png').onclick = () => canvas.toBlob(b => b && saveBlob(`kg-${stamp()}.png`, b), 'image/png');
-document.getElementById('btn-import').onclick = () => document.getElementById('file').click();
+
+/* ---- Import: from a file, or from pasted text ------------------------ */
+function importGraph(text) {
+  const g = JSON.parse(text);
+  if (!Array.isArray(g.nodes) || !Array.isArray(g.edges)) throw new Error('需要 {nodes:[], edges:[]}');
+  const unknown = g.nodes.filter(n => !LABELS[n.label]).length + g.edges.filter(e => !RELS[e.type]).length;
+  if (unknown && !confirm(`${unknown} 个节点/关系的类型不在本体中，仍导入？`)) return;
+  const merge = graph.nodes.length && confirm('合并到当前图谱？\n确定 = 合并（同 id 覆盖）\n取消 = 替换当前图谱');
+  if (merge) {
+    const ids = new Map(graph.nodes.map((n, i) => [n.id, i]));
+    for (const n of g.nodes) ids.has(n.id) ? graph.nodes[ids.get(n.id)] = n : graph.nodes.push(n);
+    const keys = new Set(graph.edges.map(e => e.type + e.from + e.to));
+    for (const e of g.edges) if (!keys.has(e.type + e.from + e.to)) graph.edges.push(e);
+  } else { graph = g; pos.clear(); }
+  selectedId = null; closeModal(); changed(); setTimeout(fit, 900);
+}
+document.getElementById('btn-import').onclick = () => {
+  openModal(`
+    <div class="m-head">导入 JSON</div>
+    <div class="m-body">
+      <div class="toolbar"><button class="primary" id="i-file">从文件选择…</button></div>
+      <div class="field" style="margin-top:12px"><label class="fl">或粘贴 JSON 文本 <span class="en">paste</span></label>
+        <textarea id="i-text" style="min-height:200px;font:12px/1.4 ui-monospace,Menlo,monospace" placeholder='{"nodes": [...], "edges": [...]}'></textarea></div>
+      <div class="err" id="form-err"></div>
+    </div>
+    <div class="m-foot"><button id="i-cancel">取消</button><button class="primary" id="i-paste">导入粘贴的文本</button></div>`);
+  document.getElementById('i-cancel').onclick = closeModal;
+  document.getElementById('i-file').onclick = () => document.getElementById('file').click();
+  document.getElementById('i-paste').onclick = () => {
+    try { importGraph(document.getElementById('i-text').value); }
+    catch (e) { document.getElementById('form-err').textContent = '导入失败：' + e.message; }
+  };
+};
 document.getElementById('file').onchange = async ev => {
   const f = ev.target.files[0]; if (!f) return;
-  try {
-    const g = JSON.parse(await f.text());
-    if (!Array.isArray(g.nodes) || !Array.isArray(g.edges)) throw new Error('需要 {nodes:[], edges:[]}');
-    const unknown = g.nodes.filter(n => !LABELS[n.label]).length + g.edges.filter(e => !RELS[e.type]).length;
-    if (unknown && !confirm(`${unknown} 个节点/关系的类型不在本体中，仍导入？`)) return;
-    const merge = graph.nodes.length && confirm('合并到当前图谱？\n确定 = 合并（同 id 覆盖）\n取消 = 替换当前图谱');
-    if (merge) {
-      const ids = new Map(graph.nodes.map((n, i) => [n.id, i]));
-      for (const n of g.nodes) ids.has(n.id) ? graph.nodes[ids.get(n.id)] = n : graph.nodes.push(n);
-      const keys = new Set(graph.edges.map(e => e.type + e.from + e.to));
-      for (const e of g.edges) if (!keys.has(e.type + e.from + e.to)) graph.edges.push(e);
-    } else { graph = g; pos.clear(); }
-    selectedId = null; changed(); setTimeout(fit, 900);
-  } catch (e) { alert('导入失败：' + e.message); }
+  try { importGraph(await f.text()); } catch (e) { alert('导入失败：' + e.message); }
   ev.target.value = '';
 };
 document.getElementById('btn-sample').onclick = () => {
