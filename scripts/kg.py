@@ -6,12 +6,15 @@
     python scripts/kg.py load      data/sample_graph.json
     python scripts/kg.py export    out.json           # Postgres -> builder JSON
     python scripts/kg.py cypher    data/sample_graph.json > graph.cypher   # -> Neo4j
+    python scripts/kg.py embed                        # fill missing node vectors (requirements-embed.txt)
+    python scripts/kg.py search    "帮助孩子午睡入睡"   # semantic search over nodes
 
 The JSON format is the one the visual builder (builder/index.html) exports:
     {"nodes": [{"id", "label", "subtype", "props": {...}}],
      "edges": [{"id", "type", "from", "to", "props": {...}}]}
 
 Database connection: env var KG_DSN (default postgresql://kg:kg@localhost:5432/kg).
+Embedding model: env var KG_EMBED_MODEL, a model name or local folder (default Qwen/Qwen3-Embedding-0.6B).
 """
 from __future__ import annotations
 
@@ -25,6 +28,9 @@ ROOT = Path(__file__).resolve().parent.parent
 ONTOLOGY_PATH = ROOT / "ontology" / "ontology.json"
 SCHEMA_PATH = ROOT / "db" / "schema.sql"
 DSN = os.environ.get("KG_DSN", "postgresql://kg:kg@localhost:5432/kg")
+EMBED_MODEL = os.environ.get("KG_EMBED_MODEL", "Qwen/Qwen3-Embedding-0.6B")
+EMBED_DIM = 1024  # must match vector(1024) in db/schema.sql
+QUERY_TASK = "Given a question about kindergarten care practice, retrieve relevant knowledge graph entries"
 
 
 def load_json(path: str | Path) -> dict:
@@ -172,6 +178,67 @@ def cmd_export(args) -> None:
     print(f"exported {len(nodes)} nodes, {len(edges)} edges to {args.file}")
 
 
+# --------------------------------------------------------------------- embeddings
+def query_text(q: str) -> str:
+    """Qwen3-Embedding query format; documents are embedded without an instruction."""
+    return f"Instruct: {QUERY_TASK}\nQuery:{q}"
+
+
+def load_model():
+    try:
+        import torch
+        from sentence_transformers import SentenceTransformer
+    except ImportError:
+        sys.exit("embedding libraries missing: see requirements-embed.txt")
+    # bfloat16 halves memory (about 1.2 GB) so it fits next to Postgres on a 4 GB server
+    return SentenceTransformer(EMBED_MODEL, device="cpu", model_kwargs={"torch_dtype": torch.bfloat16})
+
+
+def encode(model, texts: list[str]) -> list[str]:
+    """Vectors as pgvector literals ('[0.1,...]')."""
+    out = []
+    for v in model.encode(texts, normalize_embeddings=True):
+        if len(v) != EMBED_DIM:
+            raise ValueError(f"model gives {len(v)}-dim vectors, schema needs {EMBED_DIM}")
+        out.append("[" + ",".join(f"{float(x):.7g}" for x in v) + "]")
+    return out
+
+
+def embed_nodes(conn, model, batch: int = 8) -> int:
+    """Fill embedding where it is NULL (load clears it when the text changes). Returns rows filled."""
+    rows = conn.execute("SELECT id, content FROM kg_node WHERE embedding IS NULL AND content IS NOT NULL ORDER BY id").fetchall()
+    for i in range(0, len(rows), batch):
+        part = rows[i:i + batch]
+        for (nid, _), vec in zip(part, encode(model, [c for _, c in part])):
+            conn.execute("UPDATE kg_node SET embedding = %s::vector WHERE id = %s", (vec, nid))
+        conn.commit()
+    return len(rows)
+
+
+def search(conn, model, q: str, k: int = 5) -> list[tuple]:
+    """(id, name, score) of the k nodes closest to the question; score 1 = same direction."""
+    vec = encode(model, [query_text(q)])[0]
+    return conn.execute("""SELECT id, name, 1 - (embedding <=> %s::vector) FROM kg_node
+                           WHERE embedding IS NOT NULL ORDER BY embedding <=> %s::vector LIMIT %s""",
+                        (vec, vec, k)).fetchall()
+
+
+def cmd_embed(_args) -> None:
+    with connect() as conn:
+        todo = conn.execute("SELECT count(*) FROM kg_node WHERE embedding IS NULL AND content IS NOT NULL").fetchone()[0]
+        if not todo:
+            print("all nodes already have embeddings")
+            return
+        print(f"embedding {todo} node(s) with {EMBED_MODEL} ...")
+        print(f"filled {embed_nodes(conn, load_model())} node embedding(s)")
+
+
+def cmd_search(args) -> None:
+    with connect() as conn:
+        for nid, name, score in search(conn, load_model(), args.query, args.k):
+            print(f"{score:.3f}  {name}  ({nid})")
+
+
 # --------------------------------------------------------------------- neo4j
 def cypher_value(v) -> str:
     return json.dumps(v, ensure_ascii=False)  # JSON strings/arrays/numbers are valid Cypher literals
@@ -214,6 +281,10 @@ def main() -> None:
     p.add_argument("file")
     p = sub.add_parser("cypher", help="convert graph JSON to Neo4j Cypher")
     p.add_argument("file")
+    sub.add_parser("embed", help="compute missing node embeddings (needs requirements-embed.txt)")
+    p = sub.add_parser("search", help="semantic search over nodes (after embed)")
+    p.add_argument("query")
+    p.add_argument("-k", type=int, default=5, help="number of results")
     args = ap.parse_args()
 
     if args.cmd == "validate":
@@ -223,7 +294,8 @@ def main() -> None:
     elif args.cmd == "cypher":
         sys.stdout.write(to_cypher(load_json(args.file)))
     else:
-        {"init": cmd_init, "load": cmd_load, "export": cmd_export}[args.cmd](args)
+        {"init": cmd_init, "load": cmd_load, "export": cmd_export,
+         "embed": cmd_embed, "search": cmd_search}[args.cmd](args)
 
 
 if __name__ == "__main__":

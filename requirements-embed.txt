@@ -1,0 +1,8 @@
+# Optional: embeddings for `kg.py embed` / `kg.py search`. Not used by CI or tests.
+# Install CPU-only torch FIRST; the default PyPI torch pulls GPU libraries (several GB):
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+-r requirements.txt
+torch>=2.2
+transformers>=4.51            # Qwen3 support
+sentence-transformers>=3.0
+modelscope>=1.20              # downloads the model in mainland China, where Hugging Face is often blocked
