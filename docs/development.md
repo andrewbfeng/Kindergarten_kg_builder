@@ -1,7 +1,7 @@
 # Development notes
 
 What we know about this repository: how it fits together, how to test it, and the traps we already hit.
-General working rules are in [`CLAUDE.md`](../CLAUDE.md); user-facing instructions are in the [README](../README.md).
+Codex reads [`AGENTS.md`](../AGENTS.md) and Claude Code reads [`CLAUDE.md`](../CLAUDE.md). See the [README](../README.md) for user instructions.
 
 ## Source of truth
 - `ontology/ontology.json` defines node labels, subtypes, properties and relationships. Change the model there, never only in code.
