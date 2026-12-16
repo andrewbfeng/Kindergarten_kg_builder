@@ -35,6 +35,7 @@ npm install && npx playwright install chromium
 
 ## Releases
 Teachers download the builder from GitHub **Releases**, not from the repository files. That way everyone has one official copy, and the header (e.g. "KG Builder v0.1.0") shows which one.
-1. In a pull request, bump `APP_VERSION` in `builder/index.html` (MAJOR.MINOR.PATCH: MAJOR = ontology change that breaks old exports, MINOR = new features, PATCH = fixes). Merge it once CI is green.
+1. In a pull request, bump `APP_VERSION` in `builder/index.html` (MAJOR.MINOR.PATCH: MAJOR = ontology change that breaks old exports, MINOR = new features, PATCH = fixes) and add release notes `docs/releases/v<APP_VERSION>.md` (Chinese + English). Merge it once CI is green.
 2. Do the manual Safari export check on `main`.
-3. Create a GitHub Release with tag `v<APP_VERSION>` on `main`, attach `builder/index.html` and `start-builder.command`, and write short notes (Chinese + English).
+3. Push the tag on `main`: `git tag v<APP_VERSION> origin/main && git push origin v<APP_VERSION>`.
+   `.github/workflows/release.yml` then checks that the tag matches `APP_VERSION` and the notes file exists, and publishes the GitHub Release with `builder/index.html` and `start-builder.command` attached.
