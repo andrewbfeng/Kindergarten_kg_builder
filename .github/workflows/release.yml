@@ -1,9 +1,12 @@
 name: release
 
-# Push a tag like v0.1.0 on main to publish a GitHub Release with the builder attached.
+# Publish a GitHub Release with the builder attached, either by
+#  - Actions -> release -> Run workflow (on main): creates tag v<APP_VERSION>, or
+#  - pushing a tag like v0.1.0 on main.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -17,18 +20,33 @@ jobs:
       - name: Check tag, version and notes
         run: |
           version=$(sed -n "s/^const APP_VERSION = '\([^']*\)'.*/\1/p" builder/index.html)
-          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match APP_VERSION '$version' in builder/index.html"
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+              echo "::error::Run this workflow on main, not $GITHUB_REF_NAME"
+              exit 1
+            fi
+            tag="v$version"
+            if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+              echo "::error::Tag $tag already exists. Bump APP_VERSION in builder/index.html first."
+              exit 1
+            fi
+          else
+            tag="$GITHUB_REF_NAME"
+            if [ "$tag" != "v$version" ]; then
+              echo "::error::Tag $tag does not match APP_VERSION '$version' in builder/index.html"
+              exit 1
+            fi
+          fi
+          if [ ! -f "docs/releases/$tag.md" ]; then
+            echo "::error::Missing release notes docs/releases/$tag.md"
             exit 1
           fi
-          if [ ! -f "docs/releases/$GITHUB_REF_NAME.md" ]; then
-            echo "::error::Missing release notes docs/releases/$GITHUB_REF_NAME.md"
-            exit 1
-          fi
+          echo "TAG=$tag" >> "$GITHUB_ENV"
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" builder/index.html start-builder.command \
-            --title "$GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md" --verify-tag
+          # --target creates the tag on this commit when it doesn't exist yet (manual run)
+          gh release create "$TAG" builder/index.html start-builder.command \
+            --title "$TAG" --notes-file "docs/releases/$TAG.md" --target "$GITHUB_SHA"
