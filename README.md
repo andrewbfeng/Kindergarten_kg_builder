@@ -1,1 +1,62 @@
-# Kindergarten_kg_builder
+# Kindergarten KG Builder · 幼儿园知识图谱
+
+A knowledge graph of kindergarten practice: **cases**, the **resources** they use, the **guiding principles** that govern them,
+the **philosophy** they embody, and the **theory** that supports them.
+It is stored in **PostgreSQL + pgvector** today and modelled as a property graph, so it can move to **Neo4j** later without redesign.
+
+![graph](docs/screenshot-graph.png)
+
+## Quick start: build the graph with a teacher (no install)
+Open **`builder/index.html`** in Chrome or Edge. It is one offline file.
+- **＋ 新建节点**: add a case, resource, philosophy, theory or guiding principle, using forms generated from the ontology
+- Select a case to see the four link groups (资源 / 指导原则 / 理念 / 理论). Use **＋ 添加** to link to an existing node or create a new one
+- Neo4j-style force graph: drag, zoom, click to highlight neighbours, search, and filter by type or relationship
+- **本体结构 Schema** shows the ontology itself, for explaining the model
+- Red dots and the **待完善案例** panel show cases missing a link
+- Autosaves in the browser. **导出 JSON** (backup / load to DB), **导出 Cypher** (Neo4j), **导出图片**
+
+See [docs/session_guide.md](docs/session_guide.md) for the interview script and [docs/ontology.md](docs/ontology.md) for every class, property and relationship.
+
+## Repository layout
+```
+ontology/ontology.json   single source of truth: labels, subtypes, properties, relationships
+data/sample_graph.json   example graph (20 nodes / 24 edges)
+builder/index.html       visual builder (ontology + sample embedded by scripts/sync_builder.py)
+db/schema.sql            Postgres + pgvector schema (property graph, ontology-checked edges)
+db/queries.sql           example queries with their Cypher equivalents
+scripts/kg.py            validate / init / load / export / cypher
+scripts/sync_builder.py  re-embed ontology + sample into the builder after editing them
+docs/                    ontology reference, session guide
+```
+
+## Database
+```bash
+docker compose up -d                       # Postgres 16 + pgvector on localhost:5432 (kg/kg)
+pip install -r requirements.txt
+python scripts/kg.py init                  # create tables, register ontology
+python scripts/kg.py validate kg-export.json
+python scripts/kg.py load kg-export.json   # upsert; --replace to start clean
+psql postgresql://kg:kg@localhost/kg -f db/queries.sql
+```
+Set `KG_DSN` to use another database.
+
+**Model:** `kg_node(id, label, subtype, name, props jsonb, content, embedding vector(1024))` and
+`kg_edge(id, type, src, dst, props jsonb)`. The registry tables `kg_label` and `kg_rel_type` hold the ontology, and a trigger
+rejects edges the ontology doesn't allow (e.g. Resource → USES_RESOURCE → Case). `kg_chunk` stores long texts
+(policies, papers) split into chunks for vector search. `content` is a flattened text of each node, ready to embed.
+Choose the embedding model later (1024-dim fits bge-m3 / multilingual-e5-large for Chinese).
+
+## Moving to Neo4j
+```bash
+python scripts/kg.py cypher kg-export.json > graph.cypher   # or the builder's 导出 Cypher button
+cypher-shell -u neo4j -p <pw> -f graph.cypher
+```
+| Postgres | Neo4j |
+|---|---|
+| `kg_node.label` | node label (`:Case`) |
+| `kg_node.subtype` | second label (`:DailyCare`) + `subtype` property |
+| `kg_node.props` | node properties |
+| `kg_edge.type` / `props` | relationship type / properties |
+
+## Changing the ontology
+Edit `ontology/ontology.json`, then run `python scripts/sync_builder.py` and `python scripts/kg.py init` (re-registers it). Existing data stays valid.

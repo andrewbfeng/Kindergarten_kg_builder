@@ -1,0 +1,723 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>幼儿园知识图谱构建器 · Kindergarten KG Builder</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --line: #e3e6ea; --text: #1f2933; --muted: #6b7785;
+    --accent: #2f6fde; --danger: #d64545;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font: 14px/1.45 -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif; color: var(--text); background: var(--bg); }
+  #app { display: grid; grid-template-rows: 52px 1fr; grid-template-columns: 250px 1fr 380px; height: 100vh; }
+  header { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 0 14px; background: var(--panel); border-bottom: 1px solid var(--line); overflow-x: auto; }
+  header h1 { font-size: 16px; margin: 0 12px 0 0; white-space: nowrap; }
+  header .spacer { flex: 1; }
+  button { font: inherit; border: 1px solid var(--line); background: #fff; color: var(--text); padding: 5px 11px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+  button:hover { border-color: #b9c0c8; background: #fafbfc; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover { background: #255fc4; }
+  button.danger { color: var(--danger); }
+  button.small { padding: 2px 8px; font-size: 12px; }
+  button.on { background: #e8f0fd; border-color: var(--accent); color: var(--accent); }
+  aside { background: var(--panel); overflow-y: auto; padding: 12px; }
+  #left { border-right: 1px solid var(--line); }
+  #right { border-left: 1px solid var(--line); }
+  h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 16px 0 8px; }
+  h3:first-child { margin-top: 0; }
+  .legend-item { display: flex; align-items: center; gap: 8px; padding: 4px 2px; cursor: pointer; user-select: none; }
+  .legend-item.off { opacity: .35; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+  .count { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+  input[type=text], input[type=search], input[type=date], textarea, select { font: inherit; width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--text); }
+  textarea { min-height: 64px; resize: vertical; }
+  .gap { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 6px; cursor: pointer; }
+  .gap:hover { border-color: #b9c0c8; }
+  .gap .chips { margin-top: 3px; }
+  .chip { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 10px; margin: 2px 3px 0 0; background: #fdecec; color: #b03a3a; }
+  .chip.ok { background: #e8f6ee; color: #23784a; }
+  #stage { position: relative; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+  canvas.dragging { cursor: grabbing; }
+  #zoom { position: absolute; right: 12px; bottom: 12px; display: flex; flex-direction: column; gap: 4px; }
+  #zoom button { width: 34px; padding: 4px 0; }
+  #banner { position: absolute; left: 12px; top: 12px; background: rgba(255,255,255,.92); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; display: none; }
+  #hint { position: absolute; left: 12px; bottom: 12px; color: var(--muted); font-size: 12px; background: rgba(255,255,255,.8); padding: 4px 8px; border-radius: 6px; }
+  .tag-label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 10px; color: #fff; }
+  .subtype { font-size: 12px; color: var(--muted); margin-left: 6px; }
+  .props { margin: 10px 0; }
+  .prop { display: grid; grid-template-columns: minmax(84px, max-content) 1fr; gap: 6px; padding: 4px 0; border-bottom: 1px dashed var(--line); }
+  .prop .k { color: var(--muted); }
+  .prop .v { white-space: pre-wrap; word-break: break-word; }
+  .section { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 10px 0; }
+  .section-head { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+  .section-head .count { font-weight: 400; }
+  .section.missing { border-color: #f1b4b4; background: #fffafa; }
+  .link-row { display: flex; align-items: center; gap: 6px; padding: 4px 0; font-size: 13px; }
+  .link-row .name { cursor: pointer; flex: 1; }
+  .link-row .name:hover { text-decoration: underline; }
+  .link-row .rel { font-size: 11px; color: var(--muted); }
+  .link-row .lp { font-size: 12px; color: var(--muted); display: block; }
+  .x { border: none; background: none; color: #a0a8b1; padding: 0 4px; cursor: pointer; }
+  .x:hover { color: var(--danger); }
+  .empty { color: var(--muted); text-align: center; padding: 30px 10px; }
+  .toolbar { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+  /* modal */
+  #modal-bg { position: fixed; inset: 0; background: rgba(20,30,40,.35); display: none; align-items: flex-start; justify-content: center; padding: 40px 12px; overflow-y: auto; z-index: 10; }
+  #modal { background: #fff; border-radius: 10px; width: min(620px, 100%); box-shadow: 0 10px 40px rgba(0,0,0,.2); }
+  #modal .m-head { padding: 14px 18px; border-bottom: 1px solid var(--line); font-weight: 600; font-size: 15px; }
+  #modal .m-body { padding: 14px 18px; }
+  #modal .m-foot { padding: 12px 18px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 8px; }
+  .field { margin-bottom: 12px; }
+  .field label.fl { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+  .field .req { color: var(--danger); }
+  .field .en { font-weight: 400; color: var(--muted); font-size: 12px; }
+  .checks { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+  .checks label { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
+  .err { color: var(--danger); font-size: 13px; margin-top: 6px; }
+  .def { font-size: 12px; color: var(--muted); background: var(--bg); padding: 6px 8px; border-radius: 6px; margin-bottom: 12px; }
+  @media (max-width: 1000px) { #app { grid-template-columns: 0 1fr 340px; } #left { display: none; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>🌱 幼儿园知识图谱 <span style="font-weight:400;color:var(--muted)">KG Builder</span></h1>
+    <button class="primary" id="btn-add-node">＋ 新建节点</button>
+    <button id="btn-schema" title="Show the ontology (classes and relationships)">本体结构 Schema</button>
+    <span class="spacer"></span>
+    <button id="btn-import">导入 JSON</button>
+    <button id="btn-export">导出 JSON</button>
+    <button id="btn-cypher" title="Neo4j Cypher script">导出 Cypher</button>
+    <button id="btn-png">导出图片</button>
+    <button id="btn-sample">载入示例</button>
+    <button id="btn-clear" class="danger">清空</button>
+    <input type="file" id="file" accept=".json,application/json" hidden>
+  </header>
+
+  <aside id="left">
+    <h3>搜索 Search</h3>
+    <input type="search" id="search" placeholder="名称 / 内容关键字…">
+    <h3>节点类型 Node types</h3>
+    <div id="legend"></div>
+    <h3>关系 Relationships</h3>
+    <div id="rel-legend"></div>
+    <h3>待完善案例 Cases with gaps</h3>
+    <div id="gaps"></div>
+  </aside>
+
+  <main id="stage">
+    <canvas id="canvas"></canvas>
+    <div id="banner"></div>
+    <div id="hint">单击选中 · 双击编辑 · 拖动节点/画布 · 滚轮缩放</div>
+    <div id="zoom">
+      <button id="z-in" title="Zoom in">＋</button>
+      <button id="z-out" title="Zoom out">－</button>
+      <button id="z-fit" title="Fit to screen">⤢</button>
+    </div>
+  </main>
+
+  <aside id="right"><div id="detail"></div></aside>
+</div>
+
+<div id="modal-bg"><div id="modal"></div></div>
+
+<script>
+/* ===================================================================
+ * Ontology & sample data are generated from ontology/ontology.json and
+ * data/sample_graph.json by scripts/sync_builder.py. Edit those files,
+ * then run the script – do not edit between the markers by hand.
+ * =================================================================== */
+const ONTOLOGY = /*ONTOLOGY_START*/{"version":"0.1.0","description":"Kindergarten knowledge graph ontology. Labels = node classes (Neo4j labels), subtypes = sub-nodes / categories, properties = attributes, relationships = typed edges with allowed source/target labels.","labels":{"Case":{"zh":"案例","color":"#F2994A","definition":"What a teacher actually does in a care / education activity. Usually a best practice worth repeating.","subtypes":{"DailyCare":"生活照料 – arrival, meals, nap, toileting, hand-washing, dressing, departure","LearningActivity":"教学活动 – planned group/individual learning activity","Play":"游戏活动 – area/corner play, role play, block play, free play","Outdoor":"户外活动 – outdoor sports, nature exploration","HealthSafety":"健康安全 – health checks, safety drills, illness handling","Transition":"过渡环节 – moving between activities, settling-in, entering primary school","HomeSchool":"家园共育 – parent communication, parent activities","Festival":"节日/主题活动 – festivals, themed events"},"properties":[{"key":"name","zh":"案例名称","type":"text","required":true},{"key":"summary","zh":"简述","type":"longtext"},{"key":"purpose","zh":"目的/目标","type":"longtext","required":true,"hint":"Why do we do this? What should children gain?"},{"key":"age_group","zh":"适用年龄段","type":"enum","options":["小班 3-4","中班 4-5","大班 5-6","托班 2-3","混龄"],"multi":true},{"key":"domain","zh":"发展领域","type":"enum","options":["健康","语言","社会","科学","艺术"],"multi":true},{"key":"steps","zh":"实施步骤","type":"longtext","hint":"Step 1 … Step 2 … (one per line)"},{"key":"duration","zh":"时长","type":"text","hint":"e.g. 20 min"},{"key":"group_size","zh":"组织形式/人数","type":"text","hint":"whole class / small group / individual"},{"key":"expected_outcome","zh":"预期成效","type":"longtext"},{"key":"actual_outcome","zh":"实际成效","type":"longtext","hint":"What actually happened, observed evidence"},{"key":"key_points","zh":"关键要点/注意事项","type":"longtext"},{"key":"reflection","zh":"反思与改进","type":"longtext"},{"key":"teacher","zh":"提供教师","type":"text"},{"key":"maturity","zh":"成熟度","type":"enum","options":["草稿","试行","最佳实践"],"default":"草稿"},{"key":"tags","zh":"标签","type":"tags"}]},"Resource":{"zh":"资源","color":"#27AE60","definition":"What the kindergarten has: spaces, facilities, tools, toys, materials, people and community resources.","subtypes":{"Space":"空间场地 – classroom, nap room, special-light room, playground, garden","Facility":"设施设备 – lighting, sinks, air purifier, projector, piano","Material":"材料/教玩具 – toys, blocks, picture books, art supplies","Tool":"工具 – timers, picture cards, checklists, songs/routines used as tools","Digital":"数字资源 – videos, audio, apps, courseware","Human":"人力资源 – staff with special skills, nurses, parent volunteers","Community":"社区资源 – nearby park, library, fire station, museum"},"properties":[{"key":"name","zh":"资源名称","type":"text","required":true},{"key":"description","zh":"描述","type":"longtext"},{"key":"location","zh":"位置","type":"text"},{"key":"quantity","zh":"数量","type":"text"},{"key":"specs","zh":"规格/特性","type":"longtext","hint":"e.g. dimmable warm light 2700K, 40 m²"},{"key":"age_suitability","zh":"适用年龄","type":"enum","options":["小班 3-4","中班 4-5","大班 5-6","托班 2-3","全园"],"multi":true},{"key":"safety_notes","zh":"安全注意","type":"longtext"},{"key":"availability","zh":"可用性/预约方式","type":"text"},{"key":"condition","zh":"状态","type":"enum","options":["良好","需维护","缺少/待采购"],"default":"良好"},{"key":"owner","zh":"负责人","type":"text"},{"key":"tags","zh":"标签","type":"tags"}]},"Philosophy":{"zh":"办园理念","color":"#9B51E0","definition":"Experience summarised by the principal that leads the kindergarten to decide what to do and how to do it.","subtypes":{"CoreValue":"核心价值 – top-level belief (e.g. 'Children first')","EducationView":"教育观/儿童观 – how we see children and learning","PracticeRule":"实践准则 – principal's rule of thumb for daily practice","CurriculumView":"课程观 – what our curriculum emphasises"},"properties":[{"key":"name","zh":"理念名称","type":"text","required":true},{"key":"statement","zh":"理念表述","type":"longtext","required":true},{"key":"explanation","zh":"内涵解读","type":"longtext"},{"key":"do","zh":"应该这样做","type":"longtext"},{"key":"dont","zh":"不应该这样做","type":"longtext"},{"key":"origin","zh":"来源/提出人","type":"text","hint":"principal, year, story behind it"},{"key":"priority","zh":"优先级","type":"enum","options":["核心","重要","一般"],"default":"重要"},{"key":"tags","zh":"标签","type":"tags"}]},"TheorySupport":{"zh":"理论支撑","color":"#2D9CDB","definition":"Evidence that justifies an activity: academic theory, papers, other kindergartens' best practice, colleagues' expert knowledge.","subtypes":{"Theory":"经典理论 – Piaget, Vygotsky, Montessori, Maslow …","Paper":"论文/研究 – journal articles, research reports","Book":"书籍/文章","ExternalPractice":"外园经验 – other kindergartens' best practice","ExpertKnowledge":"同事/专家经验 – knowledge from workmates, trainings","WebSource":"网络资料"},"properties":[{"key":"name","zh":"名称/标题","type":"text","required":true},{"key":"author","zh":"作者/提出者","type":"text"},{"key":"key_points","zh":"核心观点","type":"longtext","required":true},{"key":"citation","zh":"出处/引用","type":"text"},{"key":"url","zh":"链接","type":"text"},{"key":"year","zh":"年份","type":"text"},{"key":"credibility","zh":"可信度","type":"enum","options":["高(学术/官方)","中(同行经验)","低(待验证)"],"default":"中(同行经验)"},{"key":"contributor","zh":"提供人","type":"text"},{"key":"tags","zh":"标签","type":"tags"}]},"GuidingPrinciple":{"zh":"指导原则","color":"#EB5757","definition":"Requirements from government or upper management. Mostly bottom-line rules the kindergarten must meet, sometimes goals to reach.","subtypes":{"Law":"法律法规","NationalGuideline":"国家指南/规程 – e.g. 3-6岁儿童学习与发展指南, 幼儿园工作规程","LocalPolicy":"地方政策 – provincial / city / district","GroupRequirement":"集团/上级要求","InternalRule":"园内制度","Clause":"条款 – a single clause/target inside a document (link with PART_OF)"},"properties":[{"key":"name","zh":"名称","type":"text","required":true},{"key":"issuer","zh":"发布机构","type":"text"},{"key":"level","zh":"层级","type":"enum","options":["国家","省市","区县","集团","园所"]},{"key":"doc_number","zh":"文号/条款号","type":"text"},{"key":"requirement","zh":"要求原文","type":"longtext","required":true},{"key":"strength","zh":"约束力","type":"enum","options":["底线(必须)","目标(应当)","建议(可以)"],"default":"底线(必须)"},{"key":"check_method","zh":"检查/达标方式","type":"longtext"},{"key":"effective_date","zh":"生效日期","type":"date"},{"key":"url","zh":"链接","type":"text"},{"key":"tags","zh":"标签","type":"tags"}]}},"relationships":{"USES_RESOURCE":{"zh":"使用资源","from":["Case"],"to":["Resource"],"meaning":"The case needs / is supported by this resource.","properties":[{"key":"usage","zh":"如何使用","type":"text"},{"key":"necessity","zh":"必要性","type":"enum","options":["必需","可选","可替代"],"default":"必需"}]},"GOVERNED_BY":{"zh":"遵循","from":["Case","Resource","Philosophy"],"to":["GuidingPrinciple"],"meaning":"Must comply with / is governed by this principle (bottom line).","properties":[{"key":"how","zh":"如何落实","type":"text"}]},"ALIGNS_WITH":{"zh":"体现理念","from":["Case","Resource"],"to":["Philosophy"],"meaning":"Is within the scope of / embodies this philosophy.","properties":[{"key":"how","zh":"如何体现","type":"text"}]},"SUPPORTED_BY":{"zh":"理论支撑","from":["Case","Philosophy","Resource"],"to":["TheorySupport"],"meaning":"This theory justifies the case (or a specific step of it).","properties":[{"key":"step","zh":"支撑哪个环节","type":"text"},{"key":"rationale","zh":"理由","type":"text"}]},"PART_OF":{"zh":"属于/子项","from":["Case","Resource","Philosophy","TheorySupport","GuidingPrinciple"],"to":["Case","Resource","Philosophy","TheorySupport","GuidingPrinciple"],"sameLabel":true,"meaning":"Hierarchy inside one class: clause PART_OF document, sub-belief PART_OF core value, sub-case PART_OF a day routine.","properties":[]},"RELATED_TO":{"zh":"相关","from":["Case"],"to":["Case"],"meaning":"Cases that are variants, follow-ups or alternatives of each other.","properties":[{"key":"relation","zh":"关系说明","type":"enum","options":["变式","前置","后续","替代"]}]}}}/*ONTOLOGY_END*/;
+const SAMPLE = /*SAMPLE_START*/{"nodes":[{"id":"gp-guide","label":"GuidingPrinciple","subtype":"NationalGuideline","props":{"name":"3-6岁儿童学习与发展指南","issuer":"教育部","level":"国家","requirement":"从健康、语言、社会、科学、艺术五个领域描述幼儿学习与发展目标，强调尊重幼儿发展的个体差异、重视幼儿学习品质。","strength":"目标(应当)","effective_date":"2012-10-09"}},{"id":"gp-guide-health-habit","label":"GuidingPrinciple","subtype":"Clause","props":{"name":"健康领域·具有良好的生活与卫生习惯","issuer":"教育部","level":"国家","doc_number":"健康 · 生活习惯与生活能力 · 目标1","requirement":"幼儿养成良好的作息、饮食、盥洗等生活与卫生习惯。(示例摘录，请与原文核对)","strength":"目标(应当)"}},{"id":"gp-regulation","label":"GuidingPrinciple","subtype":"NationalGuideline","props":{"name":"幼儿园工作规程","issuer":"教育部","level":"国家","requirement":"幼儿园应当制定合理的一日生活作息制度，保证幼儿充足的睡眠和户外活动时间。(示例摘录，请与原文核对)","strength":"底线(必须)"}},{"id":"gp-internal-safety","label":"GuidingPrinciple","subtype":"InternalRule","props":{"name":"午睡巡视制度","level":"园所","requirement":"午睡期间保教人员不得离开睡眠室，每15分钟巡视一次并记录。","strength":"底线(必须)","check_method":"巡视记录表每日检查"}},{"id":"ph-child-first","label":"Philosophy","subtype":"CoreValue","props":{"name":"儿童为本","statement":"一切从儿童的需要出发。","priority":"核心","origin":"园长"}},{"id":"ph-rhythm","label":"Philosophy","subtype":"PracticeRule","props":{"name":"尊重每个孩子的节奏","statement":"生活环节不催促、不比较，允许孩子按自己的节奏完成。","do":"提前提醒、给予等待时间、个别引导","dont":"集体催促、公开比较快慢","priority":"重要","origin":"园长"}},{"id":"ph-environment","label":"Philosophy","subtype":"EducationView","props":{"name":"环境是第三位老师","statement":"通过精心准备的环境支持孩子自主学习，而不是靠教师的反复说教。","priority":"重要","origin":"园长"}},{"id":"th-montessori","label":"TheorySupport","subtype":"Theory","props":{"name":"有准备的环境 (Prepared Environment)","author":"Maria Montessori","key_points":"环境应有序、美观、适合儿童尺度，使儿童能独立操作、自主选择。","credibility":"高(学术/官方)"}},{"id":"th-sleep","label":"TheorySupport","subtype":"Paper","props":{"name":"光线与褪黑素分泌","author":"睡眠医学相关研究","key_points":"暗光与暖色光有利于褪黑素分泌，帮助入睡；强光会抑制入睡。","credibility":"中(同行经验)","citation":"待补充具体文献"}},{"id":"th-scaffold","label":"TheorySupport","subtype":"Theory","props":{"name":"最近发展区与支架","author":"Lev Vygotsky","key_points":"在成人或同伴的适度支持(支架)下，儿童能完成独立完成不了的任务；支持应逐步撤除。","credibility":"高(学术/官方)"}},{"id":"th-colleague-song","label":"TheorySupport","subtype":"ExpertKnowledge","props":{"name":"用儿歌提示步骤的经验","contributor":"王老师","key_points":"把步骤编进儿歌，孩子边唱边做，比口头提醒更有效，且时长稳定约20秒。","credibility":"中(同行经验)"}},{"id":"rs-nap-room","label":"Resource","subtype":"Space","props":{"name":"午睡室(可调光)","location":"二楼东侧","specs":"可调光暖色灯 2700K，遮光窗帘","age_suitability":["全园"],"condition":"良好"}},{"id":"rs-music","label":"Resource","subtype":"Digital","props":{"name":"轻音乐/白噪音曲库","description":"午睡、安静环节使用的音乐清单","condition":"良好"}},{"id":"rs-sink","label":"Resource","subtype":"Facility","props":{"name":"儿童洗手池","location":"各班盥洗室","specs":"高度 50-55cm，配感应水龙头","condition":"良好"}},{"id":"rs-steps-chart","label":"Resource","subtype":"Tool","props":{"name":"七步洗手图示","location":"洗手池上方","description":"图文并茂的步骤卡","condition":"良好"}},{"id":"rs-blocks","label":"Resource","subtype":"Material","props":{"name":"单元积木","location":"建构区","quantity":"约400块","age_suitability":["中班 4-5","大班 5-6"],"condition":"需维护"}},{"id":"cs-daily","label":"Case","subtype":"DailyCare","props":{"name":"一日生活环节","summary":"一日生活中各照料环节的集合(用于组织子案例)","purpose":"保证一日生活有序、科学，培养幼儿生活自理能力","maturity":"试行"}},{"id":"cs-nap","label":"Case","subtype":"DailyCare","props":{"name":"午睡前的“渐暗”过渡","summary":"午饭后用逐步调暗灯光+轻音乐+睡前故事，帮助孩子从兴奋转入安静入睡。","purpose":"帮助幼儿平稳入睡，养成良好的作息习惯","age_group":["小班 3-4","中班 4-5"],"domain":["健康"],"steps":"1. 餐后散步10分钟\n2. 进入午睡室，灯光调到50%，播放轻音乐\n3. 教师讲短故事(5分钟)，灯光调到20%\n4. 关主灯，保留夜灯，教师巡视","duration":"约25分钟","group_size":"全班","expected_outcome":"入睡时间缩短，哭闹减少","actual_outcome":"试行两周，平均入睡时间由约30分钟降至约15分钟(教师记录)","key_points":"灯光渐变不要突然关灯；入睡困难的孩子允许安静躺着看书","teacher":"李老师","maturity":"最佳实践","tags":["午睡","过渡","灯光"]}},{"id":"cs-handwash","label":"Case","subtype":"DailyCare","props":{"name":"唱着儿歌洗手","summary":"用七步洗手儿歌配合图示，让孩子自主完成规范洗手。","purpose":"掌握七步洗手法，养成饭前便后洗手的习惯","age_group":["小班 3-4"],"domain":["健康"],"steps":"1. 排队到洗手池\n2. 看图示、唱儿歌，按七步洗手\n3. 用自己的毛巾擦干","duration":"每次约1分钟","expected_outcome":"洗手步骤完整，时长≥20秒","teacher":"王老师","maturity":"最佳实践","tags":["洗手","卫生习惯"]}},{"id":"cs-blocks","label":"Case","subtype":"Play","props":{"name":"建构区：搭建我们的幼儿园","summary":"孩子观察幼儿园建筑后，用单元积木合作搭建。","purpose":"发展空间认知、合作能力与表征能力","age_group":["大班 5-6"],"domain":["科学","社会"],"maturity":"草稿","teacher":"张老师"}}],"edges":[{"id":"e1","type":"PART_OF","from":"gp-guide-health-habit","to":"gp-guide","props":{}},{"id":"e2","type":"PART_OF","from":"ph-rhythm","to":"ph-child-first","props":{}},{"id":"e3","type":"PART_OF","from":"ph-environment","to":"ph-child-first","props":{}},{"id":"e4","type":"PART_OF","from":"cs-nap","to":"cs-daily","props":{}},{"id":"e5","type":"PART_OF","from":"cs-handwash","to":"cs-daily","props":{}},{"id":"e10","type":"USES_RESOURCE","from":"cs-nap","to":"rs-nap-room","props":{"usage":"逐步调暗灯光","necessity":"必需"}},{"id":"e11","type":"USES_RESOURCE","from":"cs-nap","to":"rs-music","props":{"usage":"睡前轻音乐","necessity":"可选"}},{"id":"e12","type":"GOVERNED_BY","from":"cs-nap","to":"gp-regulation","props":{"how":"保证午睡时长"}},{"id":"e13","type":"GOVERNED_BY","from":"cs-nap","to":"gp-internal-safety","props":{"how":"关灯后教师留在午睡室巡视"}},{"id":"e14","type":"GOVERNED_BY","from":"cs-nap","to":"gp-guide-health-habit","props":{"how":"养成规律作息"}},{"id":"e15","type":"ALIGNS_WITH","from":"cs-nap","to":"ph-rhythm","props":{"how":"入睡困难的孩子允许安静躺着看书"}},{"id":"e16","type":"SUPPORTED_BY","from":"cs-nap","to":"th-sleep","props":{"step":"步骤2-4 灯光渐暗","rationale":"暗光促进褪黑素分泌"}},{"id":"e20","type":"USES_RESOURCE","from":"cs-handwash","to":"rs-sink","props":{"necessity":"必需"}},{"id":"e21","type":"USES_RESOURCE","from":"cs-handwash","to":"rs-steps-chart","props":{"usage":"视觉提示","necessity":"必需"}},{"id":"e22","type":"GOVERNED_BY","from":"cs-handwash","to":"gp-guide-health-habit","props":{"how":"饭前便后洗手"}},{"id":"e23","type":"SUPPORTED_BY","from":"cs-handwash","to":"th-scaffold","props":{"step":"图示+儿歌","rationale":"视觉与听觉支架，熟练后逐步撤除"}},{"id":"e24","type":"SUPPORTED_BY","from":"cs-handwash","to":"th-colleague-song","props":{"step":"唱儿歌","rationale":"儿歌保证洗手时长"}},{"id":"e25","type":"ALIGNS_WITH","from":"cs-handwash","to":"ph-environment","props":{"how":"靠图示环境提示而非反复说教"}},{"id":"e30","type":"USES_RESOURCE","from":"cs-blocks","to":"rs-blocks","props":{"necessity":"必需"}},{"id":"e31","type":"ALIGNS_WITH","from":"cs-blocks","to":"ph-environment","props":{}},{"id":"e32","type":"SUPPORTED_BY","from":"cs-blocks","to":"th-montessori","props":{}},{"id":"e33","type":"GOVERNED_BY","from":"cs-blocks","to":"gp-guide","props":{}},{"id":"e34","type":"ALIGNS_WITH","from":"rs-steps-chart","to":"ph-environment","props":{}},{"id":"e35","type":"SUPPORTED_BY","from":"ph-environment","to":"th-montessori","props":{}}]}/*SAMPLE_END*/;
+
+const STORE_KEY = 'kg-builder-graph-v1';
+const LABELS = ONTOLOGY.labels, RELS = ONTOLOGY.relationships;
+const REL_COLORS = { USES_RESOURCE: '#27AE60', GOVERNED_BY: '#EB5757', ALIGNS_WITH: '#9B51E0', SUPPORTED_BY: '#2D9CDB', PART_OF: '#8a94a0', RELATED_TO: '#F2994A' };
+const CASE_CHECKS = [
+  ['USES_RESOURCE', 'Resource', '支撑资源'],
+  ['GOVERNED_BY', 'GuidingPrinciple', '遵循的指导原则'],
+  ['ALIGNS_WITH', 'Philosophy', '体现的办园理念'],
+  ['SUPPORTED_BY', 'TheorySupport', '理论支撑'],
+];
+
+/* ------------------------------------------------------------ state */
+let graph = loadGraph();
+let selectedId = null, searchTerm = '', hiddenLabels = new Set(), hiddenRels = new Set();
+let schemaMode = false;
+
+function loadGraph() {
+  try { const g = JSON.parse(localStorage.getItem(STORE_KEY)); if (g && g.nodes) return g; } catch (e) {}
+  return structuredClone(SAMPLE);
+}
+function save() { if (!schemaMode) localStorage.setItem(STORE_KEY, JSON.stringify(graph)); }
+function uid(prefix) { return prefix + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+const PREFIX = { Case: 'cs', Resource: 'rs', Philosophy: 'ph', TheorySupport: 'th', GuidingPrinciple: 'gp' };
+const nodeById = id => graph.nodes.find(n => n.id === id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const nameOf = n => n?.props?.name || n?.id || '?';
+const labelColor = l => LABELS[l]?.color || '#999';
+
+function isContainerCase(n) { return n.label === 'Case' && graph.edges.some(e => e.type === 'PART_OF' && e.to === n.id); }
+function caseGaps(n) { return CASE_CHECKS.filter(([t]) => !graph.edges.some(e => e.from === n.id && e.type === t)); }
+
+/* ------------------------------------------------------------ simulation */
+const canvas = document.getElementById('canvas'), ctx = canvas.getContext('2d');
+let W = 0, H = 0, DPR = 1;
+const view = { x: 0, y: 0, k: 1 };
+const pos = new Map();   // id -> {x,y,vx,vy,fixed}
+let alpha = 1;
+
+function currentData() {
+  if (!schemaMode) return graph;
+  // Schema mode: show the ontology itself as a graph
+  const nodes = Object.entries(LABELS).map(([l, s]) => ({ id: 'L:' + l, label: l, subtype: null,
+    props: { name: `${s.zh} ${l}`, definition: s.definition, subtypes: Object.keys(s.subtypes).join(', '), properties: s.properties.map(p => p.zh + (p.required ? '*' : '')).join('、') } }));
+  const edges = [];
+  for (const [t, r] of Object.entries(RELS)) for (const f of r.from) for (const to of r.to) {
+    if (r.sameLabel && f !== to) continue;
+    edges.push({ id: `S:${t}:${f}:${to}`, type: t, from: 'L:' + f, to: 'L:' + to, props: {} });
+  }
+  return { nodes, edges };
+}
+
+function visible() {
+  const d = currentData();
+  const nodes = d.nodes.filter(n => !hiddenLabels.has(n.label));
+  const ids = new Set(nodes.map(n => n.id));
+  const edges = d.edges.filter(e => ids.has(e.from) && ids.has(e.to) && !hiddenRels.has(e.type));
+  return { nodes, edges };
+}
+
+function degree(id, edges) { let c = 0; for (const e of edges) if (e.from === id || e.to === id) c++; return c; }
+function radius(n, edges) { return schemaMode ? 46 : 16 + Math.min(14, 3 * Math.sqrt(degree(n.id, edges))); }
+
+function ensurePositions() {
+  const d = currentData();
+  const labels = Object.keys(LABELS);
+  for (const n of d.nodes) if (!pos.has(n.id)) {
+    // seed new nodes near a neighbour, otherwise on a ring by label (keeps classes clustered)
+    const nb = d.edges.find(e => e.from === n.id || e.to === n.id);
+    const other = nb && pos.get(nb.from === n.id ? nb.to : nb.from);
+    const a = labels.indexOf(n.label) / labels.length * Math.PI * 2;
+    const base = other ? { x: other.x, y: other.y } : { x: Math.cos(a) * 260, y: Math.sin(a) * 260 };
+    pos.set(n.id, { x: base.x + (Math.random() - .5) * 80, y: base.y + (Math.random() - .5) * 80, vx: 0, vy: 0, fixed: false });
+  }
+}
+
+function tick() {
+  const { nodes, edges } = visible();
+  if (alpha < 0.005) return;
+  const P = nodes.map(n => pos.get(n.id));
+  const charge = schemaMode ? 60000 : 16000;
+  for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) {
+    const a = P[i], b = P[j];
+    let dx = b.x - a.x, dy = b.y - a.y, d2 = dx * dx + dy * dy;
+    if (d2 < 1) { dx = Math.random() - .5; dy = Math.random() - .5; d2 = 1; }
+    if (d2 > 1000000) continue;
+    const f = charge / d2 * alpha, d = Math.sqrt(d2);
+    const fx = dx / d * f, fy = dy / d * f;
+    a.vx -= fx; a.vy -= fy; b.vx += fx; b.vy += fy;
+  }
+  const L = schemaMode ? 260 : 150;
+  for (const e of edges) {
+    if (e.from === e.to) continue;
+    const a = pos.get(e.from), b = pos.get(e.to);
+    const dx = b.x - a.x, dy = b.y - a.y, d = Math.sqrt(dx * dx + dy * dy) || 1;
+    const f = (d - L) * 0.04 * alpha;
+    a.vx += dx / d * f; a.vy += dy / d * f; b.vx -= dx / d * f; b.vy -= dy / d * f;
+  }
+  for (const p of P) {
+    p.vx -= p.x * 0.004 * alpha; p.vy -= p.y * 0.004 * alpha;
+    if (p.fixed) { p.vx = p.vy = 0; continue; }
+    p.vx *= 0.6; p.vy *= 0.6;
+    p.x += Math.max(-40, Math.min(40, p.vx)); p.y += Math.max(-40, Math.min(40, p.vy));
+  }
+  alpha *= 0.985;
+}
+function reheat(a = 0.8) { alpha = Math.max(alpha, a); }
+
+/* ------------------------------------------------------------ drawing */
+function resize() {
+  const r = canvas.parentElement.getBoundingClientRect();
+  DPR = window.devicePixelRatio || 1; W = r.width; H = r.height;
+  canvas.width = W * DPR; canvas.height = H * DPR;
+}
+function toScreen(p) { return { x: (p.x * view.k) + view.x + W / 2, y: (p.y * view.k) + view.y + H / 2 }; }
+function toWorld(sx, sy) { return { x: (sx - W / 2 - view.x) / view.k, y: (sy - H / 2 - view.y) / view.k }; }
+
+function draw() {
+  const { nodes, edges } = visible();
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  ctx.translate(W / 2 + view.x, H / 2 + view.y);
+  ctx.scale(view.k, view.k);
+
+  const sel = selectedId;
+  const nbr = new Set();
+  if (sel) { nbr.add(sel); for (const e of edges) { if (e.from === sel) nbr.add(e.to); if (e.to === sel) nbr.add(e.from); } }
+  const term = searchTerm.toLowerCase();
+  const match = n => term && JSON.stringify(n.props).toLowerCase().includes(term);
+  const R = new Map(nodes.map(n => [n.id, radius(n, edges)]));
+
+  // edges (group parallel edges in schema mode by curving)
+  const pairCount = new Map();
+  for (const e of edges) {
+    const a = pos.get(e.from), b = pos.get(e.to);
+    const key = [e.from, e.to].sort().join('|');
+    const idx = pairCount.get(key) || 0; pairCount.set(key, idx + 1);
+    const active = !sel || e.from === sel || e.to === sel;
+    const color = REL_COLORS[e.type] || '#999';
+    ctx.globalAlpha = active ? 0.9 : 0.12;
+    ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = (active && sel ? 2.2 : 1.4) / Math.sqrt(view.k);
+
+    if (e.from === e.to) { // self loop (schema PART_OF)
+      const r = R.get(e.from);
+      ctx.beginPath(); ctx.arc(a.x, a.y - r - 14, 16, 0.25 * Math.PI, 2.75 * Math.PI); ctx.stroke();
+      if (view.k > 0.5) edgeText(e.type, a.x, a.y - r - 34, active);
+      continue;
+    }
+    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1;
+    const ux = dx / d, uy = dy / d;
+    const bend = idx === 0 ? 0 : (idx % 2 ? 1 : -1) * Math.ceil(idx / 2) * 38;
+    const mx = (a.x + b.x) / 2 - uy * bend, my = (a.y + b.y) / 2 + ux * bend;
+    const ra = R.get(e.from), rb = R.get(e.to);
+    const sx = a.x + ux * ra, sy = a.y + uy * ra;
+    // end point: back off from target along the curve tangent
+    const tx = b.x - mx, ty = b.y - my, td = Math.hypot(tx, ty) || 1;
+    const ex = b.x - tx / td * (rb + 2), ey = b.y - ty / td * (rb + 2);
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.quadraticCurveTo(mx, my, ex, ey); ctx.stroke();
+    const ah = 9 / Math.sqrt(view.k), ang = Math.atan2(ey - my, ex - mx);
+    ctx.beginPath(); ctx.moveTo(ex, ey);
+    ctx.lineTo(ex - ah * Math.cos(ang - 0.4), ey - ah * Math.sin(ang - 0.4));
+    ctx.lineTo(ex - ah * Math.cos(ang + 0.4), ey - ah * Math.sin(ang + 0.4));
+    ctx.closePath(); ctx.fill();
+    if (view.k > 1.3 || (sel && active)) edgeText(RELS[e.type]?.zh || e.type, (sx + 2 * mx + ex) / 4, (sy + 2 * my + ey) / 4, active);
+  }
+
+  // nodes
+  for (const n of nodes) {
+    const p = pos.get(n.id), r = R.get(n.id);
+    const dim = sel && !nbr.has(n.id);
+    ctx.globalAlpha = dim ? 0.18 : 1;
+    if (match(n)) { ctx.beginPath(); ctx.arc(p.x, p.y, r + 7, 0, Math.PI * 2); ctx.fillStyle = 'rgba(255,200,0,.55)'; ctx.fill(); }
+    ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    ctx.fillStyle = labelColor(n.label); ctx.fill();
+    ctx.lineWidth = n.id === sel ? 4 : 2; ctx.strokeStyle = n.id === sel ? '#1f2933' : '#fff'; ctx.stroke();
+    if (!schemaMode && n.label === 'Case' && !isContainerCase(n) && caseGaps(n).length) {
+      ctx.beginPath(); ctx.arc(p.x + r * .72, p.y - r * .72, 5, 0, Math.PI * 2); ctx.fillStyle = '#d64545'; ctx.fill();
+      ctx.lineWidth = 1.5; ctx.strokeStyle = '#fff'; ctx.stroke();
+    }
+    // label inside (class) and name below
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = `600 ${schemaMode ? 15 : 10}px sans-serif`;
+    ctx.fillText(schemaMode ? LABELS[n.label].zh : LABELS[n.label]?.zh?.slice(0, 2) || '', p.x, p.y);
+    if (view.k > 0.35 || n.id === sel) {
+      const name = schemaMode ? n.label : nameOf(n);
+      const txt = name.length > 16 ? name.slice(0, 15) + '…' : name;
+      ctx.font = `${n.id === sel ? 600 : 400} 12px sans-serif`;
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(246,247,249,.95)'; ctx.strokeText(txt, p.x, p.y + r + 11);
+      ctx.fillStyle = '#1f2933'; ctx.fillText(txt, p.x, p.y + r + 11);
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+function edgeText(t, x, y, active) {
+  ctx.font = '10px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const w = ctx.measureText(t).width + 6;
+  ctx.globalAlpha = active ? 0.95 : 0.15;
+  ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.fillRect(x - w / 2, y - 7, w, 14);
+  ctx.fillStyle = '#4a5560'; ctx.fillText(t, x, y);
+}
+
+function loop() { tick(); draw(); requestAnimationFrame(loop); }
+
+/* ------------------------------------------------------------ interaction */
+let drag = null; // {type:'node'|'pan', id, sx, sy, moved}
+function hit(sx, sy) {
+  const { nodes, edges } = visible(); const w = toWorld(sx, sy);
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const n = nodes[i], p = pos.get(n.id);
+    if (Math.hypot(p.x - w.x, p.y - w.y) <= radius(n, edges) + 2) return n;
+  }
+  return null;
+}
+canvas.addEventListener('pointerdown', ev => {
+  const r = canvas.getBoundingClientRect(), sx = ev.clientX - r.left, sy = ev.clientY - r.top;
+  const n = hit(sx, sy);
+  drag = n ? { type: 'node', id: n.id, sx, sy, moved: false } : { type: 'pan', sx, sy, vx: view.x, vy: view.y, moved: false };
+  canvas.setPointerCapture(ev.pointerId); canvas.classList.add('dragging');
+});
+canvas.addEventListener('pointermove', ev => {
+  if (!drag) return;
+  const r = canvas.getBoundingClientRect(), sx = ev.clientX - r.left, sy = ev.clientY - r.top;
+  if (Math.hypot(sx - drag.sx, sy - drag.sy) > 3) drag.moved = true;
+  if (!drag.moved) return;
+  if (drag.type === 'node') {
+    const p = pos.get(drag.id), w = toWorld(sx, sy);
+    p.x = w.x; p.y = w.y; p.fixed = true; reheat(0.3);
+  } else { view.x = drag.vx + sx - drag.sx; view.y = drag.vy + sy - drag.sy; }
+});
+canvas.addEventListener('pointerup', () => {
+  if (drag && !drag.moved) select(drag.type === 'node' ? drag.id : null);
+  drag = null; canvas.classList.remove('dragging');
+});
+canvas.addEventListener('dblclick', ev => {
+  const r = canvas.getBoundingClientRect(); const n = hit(ev.clientX - r.left, ev.clientY - r.top);
+  if (n && !schemaMode) openNodeForm(n);
+  else if (n) { pos.get(n.id).fixed = false; reheat(0.3); }
+});
+canvas.addEventListener('wheel', ev => {
+  ev.preventDefault();
+  const r = canvas.getBoundingClientRect();
+  zoomAt(ev.clientX - r.left, ev.clientY - r.top, Math.exp(-ev.deltaY * 0.0015));
+}, { passive: false });
+function zoomAt(sx, sy, f) {
+  const w = toWorld(sx, sy);
+  view.k = Math.max(0.15, Math.min(3, view.k * f));
+  view.x = sx - W / 2 - w.x * view.k; view.y = sy - H / 2 - w.y * view.k;
+}
+function fit() {
+  const { nodes } = visible(); if (!nodes.length) { view.x = view.y = 0; view.k = 1; return; }
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const n of nodes) { const p = pos.get(n.id); x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
+  const pad = 90;
+  view.k = Math.max(0.15, Math.min(1.6, Math.min(W / (x1 - x0 + pad * 2), H / (y1 - y0 + pad * 2))));
+  view.x = -(x0 + x1) / 2 * view.k; view.y = -(y0 + y1) / 2 * view.k;
+}
+document.getElementById('z-in').onclick = () => zoomAt(W / 2, H / 2, 1.25);
+document.getElementById('z-out').onclick = () => zoomAt(W / 2, H / 2, 0.8);
+document.getElementById('z-fit').onclick = fit;
+window.addEventListener('resize', resize);
+
+function select(id) { selectedId = id; renderDetail(); }
+
+/* ------------------------------------------------------------ side panels */
+function renderLegend() {
+  const d = currentData();
+  document.getElementById('legend').innerHTML = Object.entries(LABELS).map(([l, s]) => `
+    <div class="legend-item ${hiddenLabels.has(l) ? 'off' : ''}" data-label="${l}" title="${esc(s.definition)}">
+      <span class="dot" style="background:${s.color}"></span>${s.zh} <span style="color:var(--muted);font-size:12px">${l}</span>
+      <span class="count">${d.nodes.filter(n => n.label === l).length}</span></div>`).join('');
+  document.getElementById('rel-legend').innerHTML = Object.entries(RELS).map(([t, s]) => `
+    <div class="legend-item ${hiddenRels.has(t) ? 'off' : ''}" data-rel="${t}" title="${esc(s.meaning)}">
+      <span class="dot" style="background:${REL_COLORS[t]};border-radius:2px;height:4px"></span>${s.zh} <span style="color:var(--muted);font-size:11px">${t}</span>
+      <span class="count">${d.edges.filter(e => e.type === t).length}</span></div>`).join('');
+  document.querySelectorAll('[data-label]').forEach(el => el.onclick = () => { toggle(hiddenLabels, el.dataset.label); });
+  document.querySelectorAll('[data-rel]').forEach(el => el.onclick = () => { toggle(hiddenRels, el.dataset.rel); });
+
+  const gaps = schemaMode ? [] : graph.nodes.filter(n => n.label === 'Case' && !isContainerCase(n)).map(n => [n, caseGaps(n)]).filter(([, g]) => g.length);
+  document.getElementById('gaps').innerHTML = gaps.length ? gaps.map(([n, g]) => `
+    <div class="gap" data-goto="${n.id}"><div>${esc(nameOf(n))}</div>
+    <div class="chips">${g.map(([, , zh]) => `<span class="chip">缺${zh.replace('的', '')}</span>`).join('')}</div></div>`).join('')
+    : `<div style="color:var(--muted);font-size:13px">${schemaMode ? '—' : '所有案例都已关联四类节点 ✓'}</div>`;
+  document.querySelectorAll('[data-goto]').forEach(el => el.onclick = () => select(el.dataset.goto));
+}
+function toggle(set, v) { set.has(v) ? set.delete(v) : set.add(v); reheat(0.5); refresh(); }
+
+function propValue(v) { return Array.isArray(v) ? v.join('、') : v; }
+
+function renderDetail() {
+  const el = document.getElementById('detail');
+  const d = currentData();
+  const n = d.nodes.find(x => x.id === selectedId);
+  if (!n) {
+    const stats = Object.entries(LABELS).map(([l, s]) => `<span class="tag-label" style="background:${s.color}">${s.zh} ${d.nodes.filter(x => x.label === l).length}</span>`).join(' ');
+    el.innerHTML = schemaMode ? `
+      <h3>本体结构 Ontology</h3>
+      <p>这是知识图谱的“骨架”：5 类节点和它们之间允许的关系。点击一个节点查看它的子类型和属性。</p>
+      <p style="color:var(--muted)">This view shows the classes (labels) and allowed relationships. Click a class to see its subtypes and properties.</p>
+      <button id="btn-schema-exit" class="primary">返回数据视图</button>` : `
+      <h3>概览 Overview</h3>
+      <div style="display:flex;flex-wrap:wrap;gap:6px">${stats}</div>
+      <p style="margin-top:12px">${d.nodes.length} 个节点 · ${d.edges.length} 条关系</p>
+      <h3>建议流程 Suggested flow</h3>
+      <ol style="padding-left:18px;margin:0;color:#3d4852">
+        <li>先录入<b>指导原则</b>和<b>办园理念</b>（相对稳定，园长/文件提供）</li>
+        <li>录入一个<b>案例</b>：名称、目的、步骤、成效</li>
+        <li>选中该案例，在右侧依次补全 <b>资源 / 指导原则 / 理念 / 理论</b></li>
+        <li>没有的节点在关联时直接“＋新建”</li>
+        <li>左侧“待完善案例”中的红点为缺失项</li>
+        <li>结束时 <b>导出 JSON</b> 备份</li>
+      </ol>
+      <div class="toolbar" style="margin-top:14px"><button class="primary" id="btn-add-case">＋ 新建案例</button></div>`;
+    document.getElementById('btn-schema-exit')?.addEventListener('click', toggleSchema);
+    document.getElementById('btn-add-case')?.addEventListener('click', () => openNodeForm(null, 'Case'));
+    return;
+  }
+  const spec = LABELS[n.label];
+  if (schemaMode) {
+    el.innerHTML = `<span class="tag-label" style="background:${spec.color}">${spec.zh} · ${n.label}</span>
+      <p>${esc(spec.definition)}</p>
+      <h3>子类型 Subtypes</h3>${Object.entries(spec.subtypes).map(([k, v]) => `<div class="prop"><span class="k">${k}</span><span class="v">${esc(v)}</span></div>`).join('')}
+      <h3>属性 Properties</h3>${spec.properties.map(p => `<div class="prop"><span class="k">${esc(p.zh)}${p.required ? ' <span style="color:var(--danger)">*</span>' : ''}</span><span class="v">${p.key} <span style="color:var(--muted)">(${p.type}${p.options ? ': ' + p.options.join(' / ') : ''})</span></span></div>`).join('')}
+      <h3>关系 Relationships</h3>${Object.entries(RELS).filter(([, r]) => r.from.includes(n.label) || r.to.includes(n.label)).map(([t, r]) =>
+        `<div class="prop"><span class="k">${r.zh}</span><span class="v">${t}<br><span style="color:var(--muted)">${r.from.includes(n.label) ? '→ ' + (r.sameLabel ? n.label : r.to.join(', ')) : ''}${r.to.includes(n.label) && !r.sameLabel ? ' ← ' + r.from.join(', ') : ''}</span><br><span style="font-size:12px">${esc(r.meaning)}</span>${r.properties.length ? `<br><span style="font-size:12px;color:var(--muted)">属性: ${r.properties.map(p => p.zh).join('、')}</span>` : ''}</span></div>`).join('')}`;
+    return;
+  }
+  const props = spec.properties.filter(p => p.key !== 'name' && n.props[p.key] != null && n.props[p.key] !== '' && !(Array.isArray(n.props[p.key]) && !n.props[p.key].length))
+    .map(p => `<div class="prop"><span class="k">${esc(p.zh)}</span><span class="v">${esc(propValue(n.props[p.key]))}</span></div>`).join('');
+  const missingReq = spec.properties.filter(p => p.required && !n.props[p.key]).map(p => p.zh);
+
+  const linkRow = (e, other, dir) => `<div class="link-row">
+      <span class="dot" style="background:${labelColor(other.label)}"></span>
+      <span class="name" data-goto="${other.id}">${dir === 'in' ? '← ' : ''}${esc(nameOf(other))}
+        ${Object.keys(e.props || {}).length ? `<span class="lp">${esc(Object.entries(e.props).filter(([, v]) => v).map(([k, v]) => { const pd = RELS[e.type].properties.find(p => p.key === k); return (pd ? pd.zh : k) + ': ' + v; }).join(' · '))}</span>` : ''}</span>
+      <button class="x" data-edit-edge="${e.id}" title="编辑关系">✎</button>
+      <button class="x" data-del-edge="${e.id}" title="删除关系">✕</button></div>`;
+
+  let sections = '';
+  const used = new Set();
+  if (n.label === 'Case') {
+    for (const [t, target, zh] of CASE_CHECKS) {
+      const es = graph.edges.filter(e => e.from === n.id && e.type === t);
+      es.forEach(e => used.add(e.id));
+      sections += `<div class="section ${es.length ? '' : 'missing'}">
+        <div class="section-head"><span class="dot" style="background:${labelColor(target)}"></span>${zh}
+          <span class="count">${es.length}</span><button class="small" data-add-rel="${t}" data-dir="out">＋ 添加</button></div>
+        ${es.map(e => linkRow(e, nodeById(e.to), 'out')).join('')}</div>`;
+    }
+  }
+  const others = graph.edges.filter(e => (e.from === n.id || e.to === n.id) && !used.has(e.id));
+  sections += `<div class="section"><div class="section-head">${n.label === 'Case' ? '其他关系' : '关系'} <span class="count">${others.length}</span>
+      <button class="small" data-add-rel="" data-dir="">＋ 添加</button></div>
+      ${others.map(e => { const out = e.from === n.id; return `<div class="rel" style="font-size:11px;color:var(--muted);margin-top:4px">${RELS[e.type]?.zh} ${e.type}</div>` + linkRow(e, nodeById(out ? e.to : e.from), out ? 'out' : 'in'); }).join('')}</div>`;
+
+  el.innerHTML = `
+    <span class="tag-label" style="background:${spec.color}">${spec.zh} · ${n.label}</span>
+    <span class="subtype">${n.subtype ? esc(n.subtype) + ' · ' + esc((spec.subtypes[n.subtype] || '').split(' – ')[0]) : ''}</span>
+    <h2 style="margin:8px 0 4px;font-size:18px">${esc(nameOf(n))}</h2>
+    ${missingReq.length ? `<div class="err">缺少必填：${missingReq.join('、')}</div>` : ''}
+    <div class="toolbar">
+      <button class="primary" id="btn-edit">编辑</button>
+      <button id="btn-unpin">解除固定</button>
+      <button class="danger" id="btn-del">删除</button>
+    </div>
+    <div class="props">${props || '<div style="color:var(--muted)">（暂无属性）</div>'}</div>
+    ${sections}
+    <div style="font-size:11px;color:var(--muted);margin-top:10px">id: ${esc(n.id)}</div>`;
+
+  document.getElementById('btn-edit').onclick = () => openNodeForm(n);
+  document.getElementById('btn-unpin').onclick = () => { const p = pos.get(n.id); if (p) p.fixed = false; reheat(0.3); };
+  document.getElementById('btn-del').onclick = () => {
+    if (!confirm(`删除节点“${nameOf(n)}”及其所有关系？`)) return;
+    graph.edges = graph.edges.filter(e => e.from !== n.id && e.to !== n.id);
+    graph.nodes = graph.nodes.filter(x => x.id !== n.id);
+    selectedId = null; changed();
+  };
+  el.querySelectorAll('[data-goto]').forEach(b => b.onclick = () => select(b.dataset.goto));
+  el.querySelectorAll('[data-del-edge]').forEach(b => b.onclick = () => { graph.edges = graph.edges.filter(e => e.id !== b.dataset.delEdge); changed(); });
+  el.querySelectorAll('[data-edit-edge]').forEach(b => b.onclick = () => openEdgeForm(n, null, graph.edges.find(e => e.id === b.dataset.editEdge)));
+  el.querySelectorAll('[data-add-rel]').forEach(b => b.onclick = () => openEdgeForm(n, b.dataset.addRel ? { type: b.dataset.addRel, dir: b.dataset.dir } : null));
+}
+
+function refresh() { renderLegend(); renderDetail(); }
+function changed() { save(); ensurePositions(); reheat(0.6); refresh(); }
+
+/* ------------------------------------------------------------ forms */
+const modalBg = document.getElementById('modal-bg'), modal = document.getElementById('modal');
+function openModal(html) { modal.innerHTML = html; modalBg.style.display = 'flex'; }
+function closeModal() { modalBg.style.display = 'none'; modal.innerHTML = ''; }
+modalBg.addEventListener('mousedown', e => { if (e.target === modalBg) closeModal(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+
+function fieldHtml(p, value) {
+  const id = 'f_' + p.key;
+  const lab = `<label class="fl" for="${id}">${esc(p.zh)} ${p.required ? '<span class="req">*</span>' : ''} <span class="en">${p.key}</span></label>`;
+  const ph = esc(p.hint || '');
+  let input;
+  if (p.type === 'longtext') input = `<textarea id="${id}" placeholder="${ph}">${esc(value ?? '')}</textarea>`;
+  else if (p.type === 'date') input = `<input type="date" id="${id}" value="${esc(value ?? '')}">`;
+  else if (p.type === 'tags') input = `<input type="text" id="${id}" placeholder="用逗号分隔 / comma separated" value="${esc((value || []).join(', '))}">`;
+  else if (p.type === 'enum' && p.multi) {
+    const vals = new Set(value || []);
+    input = `<div class="checks" id="${id}">${p.options.map(o => `<label><input type="checkbox" value="${esc(o)}" ${vals.has(o) ? 'checked' : ''}>${esc(o)}</label>`).join('')}</div>`;
+  } else if (p.type === 'enum') {
+    const v = value ?? p.default ?? '';
+    input = `<select id="${id}"><option value="">—</option>${p.options.map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+  } else input = `<input type="text" id="${id}" placeholder="${ph}" value="${esc(value ?? '')}">`;
+  return `<div class="field">${lab}${input}</div>`;
+}
+function readFields(props) {
+  const out = {};
+  for (const p of props) {
+    const el = document.getElementById('f_' + p.key); if (!el) continue;
+    let v;
+    if (p.type === 'enum' && p.multi) v = [...el.querySelectorAll('input:checked')].map(i => i.value);
+    else if (p.type === 'tags') v = el.value.split(/[,，、]/).map(s => s.trim()).filter(Boolean);
+    else v = el.value.trim();
+    if (v !== '' && !(Array.isArray(v) && !v.length)) out[p.key] = v;
+  }
+  return out;
+}
+
+/** Create or edit a node. onSaved(node) is called after a successful save. */
+function openNodeForm(node, presetLabel, onSaved) {
+  const editing = !!node;
+  let label = node?.label || presetLabel || 'Case';
+  const render = () => {
+    const spec = LABELS[label];
+    openModal(`
+      <div class="m-head">${editing ? '编辑节点' : '新建节点'} · <span style="color:${spec.color}">${spec.zh} ${label}</span></div>
+      <div class="m-body">
+        <div class="field"><label class="fl">节点类型 <span class="en">label</span></label>
+          <select id="f__label" ${editing ? 'disabled' : ''}>${Object.entries(LABELS).map(([l, s]) => `<option value="${l}" ${l === label ? 'selected' : ''}>${s.zh} ${l}</option>`).join('')}</select></div>
+        <div class="def">${esc(spec.definition)}</div>
+        <div class="field"><label class="fl">子类型 <span class="en">subtype</span></label>
+          <select id="f__subtype"><option value="">—</option>${Object.entries(spec.subtypes).map(([k, v]) => `<option value="${k}" ${node?.subtype === k ? 'selected' : ''}>${esc(v.split(' – ')[0])} · ${k}</option>`).join('')}</select>
+          <div id="subtype-hint" style="font-size:12px;color:var(--muted);margin-top:3px"></div></div>
+        ${spec.properties.map(p => fieldHtml(p, node?.props?.[p.key])).join('')}
+        <div class="err" id="form-err"></div>
+      </div>
+      <div class="m-foot"><button id="m-cancel">取消</button><button class="primary" id="m-save">保存</button></div>`);
+    const st = document.getElementById('f__subtype'), sh = document.getElementById('subtype-hint');
+    const showHint = () => { sh.textContent = st.value ? spec.subtypes[st.value] : ''; };
+    st.onchange = showHint; showHint();
+    document.getElementById('f__label').onchange = e => { label = e.target.value; render(); };
+    document.getElementById('m-cancel').onclick = closeModal;
+    document.getElementById('m-save').onclick = () => {
+      const props = readFields(spec.properties);
+      const missing = spec.properties.filter(p => p.required && !props[p.key]);
+      if (!props.name) { document.getElementById('form-err').textContent = '名称为必填 / name is required'; return; }
+      if (missing.length && !confirm(`以下必填项为空：${missing.map(p => p.zh).join('、')}\n仍然保存（稍后补全）？`)) return;
+      let n;
+      if (editing) { n = node; n.props = props; n.subtype = st.value || null; }
+      else { n = { id: uid(PREFIX[label]), label, subtype: st.value || null, props }; graph.nodes.push(n); }
+      closeModal(); changed();
+      if (onSaved) onSaved(n); else select(n.id);
+    };
+    modal.querySelector('input[type=text], textarea')?.focus();
+  };
+  render();
+}
+
+/** Link `node` to another node. preset = {type, dir} ; existing = edge to edit. */
+function openEdgeForm(node, preset, existing) {
+  // options: every relationship this node may take part in, as source (out) or target (in)
+  const opts = [];
+  for (const [t, r] of Object.entries(RELS)) {
+    if (r.from.includes(node.label)) opts.push({ type: t, dir: 'out', targets: r.sameLabel ? [node.label] : r.to });
+    if (r.to.includes(node.label) && !(r.sameLabel)) opts.push({ type: t, dir: 'in', targets: r.from });
+    else if (r.sameLabel && r.to.includes(node.label)) opts.push({ type: t, dir: 'in', targets: [node.label] });
+  }
+  let cur = existing ? { type: existing.type, dir: existing.from === node.id ? 'out' : 'in' } : (preset || opts[0]);
+  const keyOf = o => o.type + ':' + o.dir;
+  const render = () => {
+    const o = opts.find(x => keyOf(x) === keyOf(cur)) || opts[0]; cur = o;
+    const r = RELS[o.type];
+    const candidates = graph.nodes.filter(x => o.targets.includes(x.label) && x.id !== node.id)
+      .sort((a, b) => a.label.localeCompare(b.label) || nameOf(a).localeCompare(nameOf(b), 'zh'));
+    const currentOther = existing ? (o.dir === 'out' ? existing.to : existing.from) : '';
+    openModal(`
+      <div class="m-head">${existing ? '编辑关系' : '添加关系'} · ${esc(nameOf(node))}</div>
+      <div class="m-body">
+        <div class="field"><label class="fl">关系类型 <span class="en">relationship</span></label>
+          <select id="e_type" ${existing ? 'disabled' : ''}>${opts.map(x => `<option value="${keyOf(x)}" ${keyOf(x) === keyOf(o) ? 'selected' : ''}>
+            ${x.dir === 'out' ? `本节点 → ${RELS[x.type].zh} → ${x.targets.map(l => LABELS[l].zh).join('/')}` : `${x.targets.map(l => LABELS[l].zh).join('/')} → ${RELS[x.type].zh} → 本节点`} (${x.type})</option>`).join('')}</select>
+          <div style="font-size:12px;color:var(--muted);margin-top:3px">${esc(r.meaning)}</div></div>
+        <div class="field"><label class="fl">${o.dir === 'out' ? '目标节点' : '来源节点'} <span class="en">${o.dir === 'out' ? 'target' : 'source'}</span></label>
+          <input type="search" id="e_filter" placeholder="筛选…" style="margin-bottom:4px" ${existing ? 'disabled' : ''}>
+          <select id="e_other" size="8" ${existing ? 'disabled' : ''}>
+            ${o.targets.map(l => `<option value="NEW:${l}" style="color:${LABELS[l].color};font-weight:600">＋ 新建${LABELS[l].zh}…</option>`).join('')}
+            ${candidates.map(x => `<option value="${x.id}" ${x.id === currentOther ? 'selected' : ''}>${LABELS[x.label].zh} · ${esc(nameOf(x))}</option>`).join('')}
+          </select></div>
+        ${r.properties.map(p => fieldHtml(p, existing?.props?.[p.key])).join('')}
+        <div class="err" id="form-err"></div>
+      </div>
+      <div class="m-foot"><button id="m-cancel">取消</button><button class="primary" id="m-save">保存</button></div>`);
+    document.getElementById('e_type').onchange = e => { const [type, dir] = e.target.value.split(':'); cur = { type, dir }; render(); };
+    const sel = document.getElementById('e_other');
+    document.getElementById('e_filter').oninput = e => {
+      const q = e.target.value.toLowerCase();
+      [...sel.options].forEach(op => { op.hidden = q && !op.value.startsWith('NEW:') && !op.textContent.toLowerCase().includes(q); });
+    };
+    document.getElementById('m-cancel').onclick = closeModal;
+    document.getElementById('m-save').onclick = () => {
+      const props = readFields(r.properties);
+      if (existing) { existing.props = props; closeModal(); changed(); return; }
+      const v = sel.value;
+      if (!v) { document.getElementById('form-err').textContent = '请选择一个节点 / pick a node'; return; }
+      const link = otherId => {
+        const [from, to] = o.dir === 'out' ? [node.id, otherId] : [otherId, node.id];
+        if (graph.edges.some(e => e.type === o.type && e.from === from && e.to === to)) { alert('该关系已存在'); return; }
+        graph.edges.push({ id: uid('e'), type: o.type, from, to, props });
+        changed(); select(node.id);
+      };
+      if (v.startsWith('NEW:')) { closeModal(); openNodeForm(null, v.slice(4), n => link(n.id)); }
+      else { closeModal(); link(v); }
+    };
+  };
+  render();
+}
+
+/* ------------------------------------------------------------ import / export */
+function download(name, text, type = 'application/json') {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+const stamp = () => new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+function toCypher(g) {
+  const v = x => JSON.stringify(x);
+  const map = o => '{' + Object.entries(o).filter(([, x]) => x !== null && x !== '' && typeof x !== 'object' || Array.isArray(x)).map(([k, x]) => `\`${k}\`: ${v(x)}`).join(', ') + '}';
+  const lines = ['// Generated by KG Builder – paste into Neo4j Browser'];
+  for (const l of Object.keys(LABELS)) lines.push(`CREATE CONSTRAINT ${l.toLowerCase()}_id IF NOT EXISTS FOR (n:${l}) REQUIRE n.id IS UNIQUE;`);
+  const lab = {};
+  for (const n of g.nodes) {
+    lab[n.id] = n.label;
+    lines.push(`MERGE (n:${n.label} {id: ${v(n.id)}}) ${n.subtype ? `SET n:${n.subtype} ` : ''}SET n += ${map({ id: n.id, subtype: n.subtype, ...n.props })};`);
+  }
+  for (const e of g.edges) lines.push(`MATCH (a:${lab[e.from]} {id: ${v(e.from)}}), (b:${lab[e.to]} {id: ${v(e.to)}}) MERGE (a)-[r:${e.type}]->(b) SET r += ${map({ id: e.id, ...e.props })};`);
+  return lines.join('\n') + '\n';
+}
+document.getElementById('btn-export').onclick = () => download(`kg-${stamp()}.json`, JSON.stringify(graph, null, 1));
+document.getElementById('btn-cypher').onclick = () => download(`kg-${stamp()}.cypher`, toCypher(graph), 'text/plain');
+document.getElementById('btn-png').onclick = () => { const a = document.createElement('a'); a.href = canvas.toDataURL('image/png'); a.download = `kg-${stamp()}.png`; a.click(); };
+document.getElementById('btn-import').onclick = () => document.getElementById('file').click();
+document.getElementById('file').onchange = async ev => {
+  const f = ev.target.files[0]; if (!f) return;
+  try {
+    const g = JSON.parse(await f.text());
+    if (!Array.isArray(g.nodes) || !Array.isArray(g.edges)) throw new Error('需要 {nodes:[], edges:[]}');
+    const unknown = g.nodes.filter(n => !LABELS[n.label]).length + g.edges.filter(e => !RELS[e.type]).length;
+    if (unknown && !confirm(`${unknown} 个节点/关系的类型不在本体中，仍导入？`)) return;
+    const merge = graph.nodes.length && confirm('合并到当前图谱？\n确定 = 合并（同 id 覆盖）\n取消 = 替换当前图谱');
+    if (merge) {
+      const ids = new Map(graph.nodes.map((n, i) => [n.id, i]));
+      for (const n of g.nodes) ids.has(n.id) ? graph.nodes[ids.get(n.id)] = n : graph.nodes.push(n);
+      const keys = new Set(graph.edges.map(e => e.type + e.from + e.to));
+      for (const e of g.edges) if (!keys.has(e.type + e.from + e.to)) graph.edges.push(e);
+    } else { graph = g; pos.clear(); }
+    selectedId = null; changed(); setTimeout(fit, 900);
+  } catch (e) { alert('导入失败：' + e.message); }
+  ev.target.value = '';
+};
+document.getElementById('btn-sample').onclick = () => {
+  if (graph.nodes.length && !confirm('用示例数据替换当前图谱？（建议先导出备份）')) return;
+  graph = structuredClone(SAMPLE); pos.clear(); selectedId = null; changed(); setTimeout(fit, 900);
+};
+document.getElementById('btn-clear').onclick = () => {
+  if (!confirm('清空全部节点和关系？（建议先导出备份）')) return;
+  graph = { nodes: [], edges: [] }; pos.clear(); selectedId = null; changed();
+};
+document.getElementById('btn-add-node').onclick = () => { if (schemaMode) toggleSchema(); openNodeForm(null, 'Case'); };
+document.getElementById('btn-schema').onclick = toggleSchema;
+function toggleSchema() {
+  schemaMode = !schemaMode; selectedId = null;
+  document.getElementById('btn-schema').classList.toggle('on', schemaMode);
+  const b = document.getElementById('banner');
+  b.style.display = schemaMode ? 'block' : 'none';
+  b.textContent = '本体结构视图 · Ontology view（只读）';
+  ensurePositions(); reheat(1); refresh(); setTimeout(fit, 700);
+}
+document.getElementById('search').oninput = e => { searchTerm = e.target.value.trim(); };
+
+/* ------------------------------------------------------------ boot */
+resize(); ensurePositions(); refresh();
+for (let i = 0; i < 300; i++) tick();   // pre-settle the layout
+fit(); loop();
+</script>
+</body>
+</html>
