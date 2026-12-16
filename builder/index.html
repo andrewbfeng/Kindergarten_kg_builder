@@ -712,7 +712,18 @@ function importGraph(text) {
   if (!Array.isArray(g.nodes) || !Array.isArray(g.edges)) throw new Error('需要 {nodes:[], edges:[]}');
   const unknown = g.nodes.filter(n => !LABELS[n.label]).length + g.edges.filter(e => !RELS[e.type]).length;
   if (unknown && !confirm(`${unknown} 个节点/关系的类型不在本体中，仍导入？`)) return;
-  const merge = graph.nodes.length && confirm('合并到当前图谱？\n确定 = 合并（同 id 覆盖）\n取消 = 替换当前图谱');
+  if (!graph.nodes.length) return applyImport(g, false);
+  // own dialog, not confirm(): its button labels differ by browser (Safari "好", Chrome "确定"), issue #11
+  openModal(`
+    <div class="m-head">导入到当前图谱</div>
+    <div class="m-body">当前图谱已有 ${graph.nodes.length} 个节点。导入的 ${g.nodes.length} 个节点要：<br><br>
+      <b>合并</b>：加入当前图谱，相同 id 的节点被覆盖<br><b>替换</b>：删除当前图谱，只保留导入的内容（建议先导出备份）</div>
+    <div class="m-foot"><button id="imp-cancel">取消</button><button id="imp-replace">替换</button><button class="primary" id="imp-merge">合并</button></div>`);
+  document.getElementById('imp-cancel').onclick = closeModal;
+  document.getElementById('imp-replace').onclick = () => applyImport(g, false);
+  document.getElementById('imp-merge').onclick = () => applyImport(g, true);
+}
+function applyImport(g, merge) {
   if (merge) {
     const ids = new Map(graph.nodes.map((n, i) => [n.id, i]));
     for (const n of g.nodes) ids.has(n.id) ? graph.nodes[ids.get(n.id)] = n : graph.nodes.push(n);
