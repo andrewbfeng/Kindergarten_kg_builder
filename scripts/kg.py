@@ -204,15 +204,22 @@ def encode(model, texts: list[str]) -> list[str]:
     return out
 
 
-def embed_nodes(conn, model, batch: int = 8) -> int:
-    """Fill embedding where it is NULL (load clears it when the text changes). Returns rows filled."""
-    rows = conn.execute("SELECT id, content FROM kg_node WHERE embedding IS NULL AND content IS NOT NULL ORDER BY id").fetchall()
-    for i in range(0, len(rows), batch):
-        part = rows[i:i + batch]
-        for (nid, _), vec in zip(part, encode(model, [c for _, c in part])):
-            conn.execute("UPDATE kg_node SET embedding = %s::vector WHERE id = %s", (vec, nid))
-        conn.commit()
-    return len(rows)
+def embed_nodes(conn, model, batch: int = 4) -> int:
+    """Commit one small batch at a time and retry nodes edited during inference."""
+    total = 0
+    while True:
+        rows = conn.execute("""SELECT id, COALESCE(content, name) FROM kg_node
+                               WHERE embedding IS NULL ORDER BY id LIMIT %s""", (batch,)).fetchall()
+        conn.commit()  # no open transaction during inference
+        if not rows:
+            return total
+        vectors = encode(model, [text for _, text in rows])
+        with conn.transaction(), conn.cursor() as cur:
+            cur.executemany(
+                """UPDATE kg_node SET embedding = %s::vector
+                   WHERE id = %s AND embedding IS NULL AND COALESCE(content, name) = %s""",
+                [(v, nid, text) for v, (nid, text) in zip(vectors, rows, strict=True)])
+            total += cur.rowcount
 
 
 def search(conn, model, q: str, k: int = 5) -> list[tuple]:
@@ -225,7 +232,8 @@ def search(conn, model, q: str, k: int = 5) -> list[tuple]:
 
 def cmd_embed(_args) -> None:
     with connect() as conn:
-        todo = conn.execute("SELECT count(*) FROM kg_node WHERE embedding IS NULL AND content IS NOT NULL").fetchone()[0]
+        conn.autocommit = True  # model download may take minutes
+        todo = conn.execute("SELECT count(*) FROM kg_node WHERE embedding IS NULL").fetchone()[0]
         if not todo:
             print("all nodes already have embeddings")
             return

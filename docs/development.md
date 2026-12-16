@@ -33,8 +33,8 @@ npm install && npx playwright install chromium
 
 ## Embeddings
 - Model: **Qwen3-Embedding-0.6B**, 1024 dimensions, loaded in bfloat16 on CPU (about 1.2 GB). All vectors in the database come from this model. Vectors from different models can't be compared: if you change the model, clear them all (`UPDATE kg_node SET embedding = NULL`) and run `embed` again.
-- `kg.py embed` fills `kg_node.embedding` where it is NULL. `kg.py load` clears a node's vector when its text changes, so re-running `embed` only redoes those.
-- Documents are embedded as their `content` with no instruction; questions use `Instruct: …\nQuery:…` (`query_text` in `scripts/kg.py`).
+- `kg.py embed` fills `kg_node.embedding` where it is NULL. `kg.py load` clears a node's vector when its text changes, so re-running `embed` only redoes those. A concurrent change during inference discards the outdated result and retries the new content.
+- Documents are embedded as their `content` (name if SQL NULL) with no instruction; questions use `Instruct: …\nQuery:…` (`query_text` in `scripts/kg.py`).
 - Libraries are in `requirements-embed.txt`, kept out of CI; tests use a stub model. Server setup: `docs/deploy-tencent.md`, "Semantic search".
 - Not done yet: splitting long texts into `kg_chunk` (decided: later).
 - Not covered by automated tests: the real model. Manual check: run `embed`, then `search "帮助孩子午睡入睡"` should list nap-related nodes first.

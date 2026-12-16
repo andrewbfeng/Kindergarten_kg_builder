@@ -55,6 +55,8 @@ def test_embed_fills_nodes_with_plain_content(db, sample):
     model = StubModel()
     assert kg.embed_nodes(db, model) == len(sample["nodes"])
     assert missing(db) == 0
+    assert max(map(len, model.calls)) <= 4
+    assert db.execute("SELECT DISTINCT vector_dims(embedding) FROM kg_node").fetchall() == [(1024,)]
     texts = [t for call in model.calls for t in call]
     stored = [r[0] for r in db.execute("SELECT content FROM kg_node")]
     assert sorted(texts) == sorted(stored), "documents are embedded as their content, no instruction"
@@ -64,6 +66,7 @@ def test_embed_fills_nodes_with_plain_content(db, sample):
 @needs_db
 def test_embed_skips_unchanged_and_redoes_changed(db, sample, tmp_path):
     kg.embed_nodes(db, StubModel())
+    kg.cmd_load(argparse.Namespace(file=SAMPLE_PATH, replace=False, force=False))
     model = StubModel()
     assert kg.embed_nodes(db, model) == 0 and model.calls == []
 
@@ -74,6 +77,7 @@ def test_embed_skips_unchanged_and_redoes_changed(db, sample, tmp_path):
     assert missing(db) == 1
     assert kg.embed_nodes(db, model) == 1
     assert missing(db) == 0
+    assert model.calls == [[kg.node_content(sample["nodes"][0])]]
 
 
 @needs_db
@@ -93,8 +97,39 @@ def test_embed_and_search_commands(db, monkeypatch, capsys):
     monkeypatch.setattr(kg, "load_model", StubModel)
     kg.cmd_embed(None)
     assert missing(db) == 0
+    monkeypatch.setattr(kg, "load_model", lambda: pytest.fail("no model needed"))
     kg.cmd_embed(None)
+    monkeypatch.setattr(kg, "load_model", StubModel)
     kg.cmd_search(argparse.Namespace(query="午睡", k=2))
     out = capsys.readouterr().out
     assert "all nodes already have embeddings" in out
     assert out.strip().splitlines()[-1].startswith("1.000  ")
+
+
+@needs_db
+def test_embed_falls_back_to_name_for_null_content(db):
+    db.execute("UPDATE kg_node SET content = NULL WHERE id = 'cs-nap'")
+    model = StubModel()
+    kg.embed_nodes(db, model)
+    name, = db.execute("SELECT name FROM kg_node WHERE id = 'cs-nap'").fetchone()
+    assert any(name in batch for batch in model.calls)
+    assert missing(db) == 0
+
+
+@needs_db
+def test_embed_retries_when_content_changes_during_inference(db, monkeypatch):
+    from unittest.mock import Mock
+
+    db.execute("DELETE FROM kg_node WHERE id <> 'cs-nap'")
+    calls = []
+
+    def encode(batch, **kwargs):
+        calls.append(batch)
+        if len(calls) == 1:
+            db.execute("UPDATE kg_node SET content = 'new text' WHERE id = 'cs-nap'")
+        return [[float(len(calls))] + [0.] * 1023]
+
+    monkeypatch.setattr(kg, "load_model", lambda: Mock(encode=encode))
+    kg.cmd_embed(None)
+    assert calls[1:] == [["new text"]]
+    assert db.execute("SELECT (embedding::real[])[1] FROM kg_node").fetchone() == (2.,)

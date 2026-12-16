@@ -122,17 +122,20 @@ python3 -m venv ~/.venvs/kg && ~/.venvs/kg/bin/pip install torch --index-url htt
 ~/.venvs/kg/bin/modelscope download --model Qwen/Qwen3-Embedding-0.6B --local_dir ~/models/Qwen3-Embedding-0.6B
 ```
 
-Each time (after loading new data):
+After each import, run these as the server user who owns the virtual environment
+and can read the project's `.env`:
 ```bash
-export KG_EMBED_MODEL=$HOME/models/Qwen3-Embedding-0.6B KG_DSN="postgresql://kg:$(sed -n 's/^POSTGRES_PASSWORD=//p' .env)@localhost:5432/kg"
+./deploy/kg.sh embed
+./deploy/kg.sh search "帮助孩子午睡入睡"
 ```
-```bash
-~/.venvs/kg/bin/python scripts/kg.py embed
-```
-```bash
-~/.venvs/kg/bin/python scripts/kg.py search "帮助孩子午睡入睡"
-```
-`embed` only computes nodes that are new or changed, so running it again is quick.
+The wrapper reads the plain, unquoted password from `.env` as in `.env.example`
+and connects to `127.0.0.1:5432` without putting the password in a URL.
+It uses `~/models/Qwen3-Embedding-0.6B` unless you set `KG_EMBED_MODEL`.
+No additional public port or long-running model service is needed.
+
+On a 4 GB instance, check `free -h` and run one command at a time. Long texts
+can use more memory. Each batch of four nodes commits separately, so you can
+resume an interrupted run with `./deploy/kg.sh embed`. Only missing vectors are computed.
 
 ## Backups and restore
 

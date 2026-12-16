@@ -27,6 +27,6 @@ WHERE label = 'Case' AND props @> '{"maturity":"最佳实践","age_group":["小�
 SELECT n.label, n.name, h.hops FROM kg_neighbourhood('cs-nap', 2) h JOIN kg_node n ON n.id = h.node_id ORDER BY h.hops;
 
 -- 7. Semantic search + graph expansion (GraphRAG), once embeddings are filled.
---    :q is the query embedding from the same model used in scripts/embed.py
+--    :q is the instructed query vector from scripts/kg.py search (Qwen3-Embedding-0.6B)
 -- SELECT n.id, n.name, 1 - (n.embedding <=> :q) AS score
 -- FROM kg_node n WHERE n.embedding IS NOT NULL ORDER BY n.embedding <=> :q LIMIT 5;

@@ -43,7 +43,7 @@ data/sample_graph.json   example graph (20 nodes / 24 edges)
 builder/index.html       visual builder (ontology + sample embedded by scripts/sync_builder.py)
 db/schema.sql            Postgres + pgvector schema (property graph, ontology-checked edges)
 db/queries.sql           example queries with their Cypher equivalents
-scripts/kg.py            validate / init / load / export / cypher
+scripts/kg.py            validate / init / load / export / cypher / embed / search
 scripts/sync_builder.py  re-embed ontology + sample into the builder after editing them
 docs/                    ontology reference, session guide
 ```
@@ -61,8 +61,7 @@ Set `KG_DSN` to use another database. To run it on a server, see [docs/deploy-te
 
 **Model:** `kg_node(id, label, subtype, name, props jsonb, content, embedding vector(1024))` and
 `kg_edge(id, type, src, dst, props jsonb)`. The registry tables `kg_label` and `kg_rel_type` hold the ontology, and a trigger
-rejects edges the ontology doesn't allow (e.g. Resource → USES_RESOURCE → Case). `kg_chunk` stores long texts
-(policies, papers) split into chunks for vector search. `content` is a flattened text of each node, ready to embed.
+rejects edges the ontology doesn't allow (e.g. Resource → USES_RESOURCE → Case). `kg_chunk` is reserved for long texts. `content` is a flattened text of each node, ready to embed.
 Embeddings: Qwen3-Embedding-0.6B via `kg.py embed`, then `kg.py search "…"` (optional `requirements-embed.txt`; see [docs/development.md](docs/development.md#embeddings)).
 
 ## Tests
