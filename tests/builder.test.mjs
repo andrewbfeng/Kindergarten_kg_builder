@@ -127,3 +127,48 @@ test('import asks merge / replace / cancel in its own dialog (issue #11)', async
     await browser.close();
   }
 });
+
+test('demo restores the original controls, cloud edits and clear, without exposing them to teachers', async () => {
+  const browser = await chromium.launch();
+  try {
+    const html = await readFile(join(ROOT, 'builder/index.html'), 'utf8');
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    let account = 'DEMO', writes = 0;
+    let saved = JSON.parse(await readFile(join(ROOT, 'data/sample_graph.json'), 'utf8'));
+    await page.route('https://kg.test/**', async route => {
+      if (!route.request().url().includes('/api/')) return route.fulfill({contentType:'text/html',
+        body:html.replace('<body>', '<body data-cloud="true" data-account="'+account+'">')});
+      assert.equal(route.request().headers()['x-kg-account'], account);
+      if (route.request().method() === 'PUT') {
+        saved = route.request().postDataJSON().graph;
+        writes++;
+      }
+      return route.fulfill({json:{graph:saved,version:String(writes)}});
+    });
+    await page.goto('https://kg.test/');
+    await page.waitForSelector('#btn-add-node:enabled');
+    assert.deepEqual(await page.evaluate(() => [graph.nodes.length,graph.edges.length]), [20,24]);
+    for (const id of ['btn-sample','btn-clear','btn-import']) assert.ok(await page.isVisible('#'+id));
+    await page.evaluate(() => select('cs-nap'));
+    page.on('dialog', d => d.accept());
+    await page.click('#btn-del');
+    await page.getByText('已保存到云端',{exact:true}).waitFor();
+    assert.equal(saved.nodes.length, 19);
+    await page.click('#btn-clear');
+    await page.getByText('已保存到云端',{exact:true}).waitFor();
+    assert.deepEqual(saved, {nodes:[],edges:[]});
+    await page.click('#btn-sample');
+    await page.getByText('已保存到云端',{exact:true}).waitFor();
+    assert.equal(saved.nodes.length, 20);
+    assert.equal(writes, 3);
+    account = 'T01';
+    saved = {nodes:[], edges:[]};
+    await page.reload();
+    await page.waitForSelector('#first-case:visible');
+    for (const id of ['btn-sample','btn-clear','btn-import']) assert.ok(!await page.isVisible('#'+id));
+    assert.match(await page.locator('#account').textContent(), /T01/);
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
