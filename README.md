@@ -62,6 +62,15 @@ rejects edges the ontology doesn't allow (e.g. Resource → USES_RESOURCE → Ca
 (policies, papers) split into chunks for vector search. `content` is a flattened text of each node, ready to embed.
 Choose the embedding model later (1024-dim fits bge-m3 / multilingual-e5-large for Chinese).
 
+## Tests
+```bash
+pip install -r requirements-dev.txt      # pytest
+npm install && npx playwright install chromium   # browser test
+./scripts/test.sh                        # all tests
+```
+Database tests only run when `KG_TEST_DSN` points at a **throw-away** database (they delete its graph data):
+`KG_TEST_DSN=postgresql://kg:kg@localhost:5432/kg_test ./scripts/test.sh`
+
 ## Moving to Neo4j
 ```bash
 python scripts/kg.py cypher kg-export.json > graph.cypher   # or the builder's 导出 Cypher button

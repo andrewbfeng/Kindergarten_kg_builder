@@ -3,3 +3,5 @@ __pycache__/
 .env
 # temporary browser test files
 safari-test-*.html
+node_modules/
+.pytest_cache/
