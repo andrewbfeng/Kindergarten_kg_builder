@@ -23,6 +23,12 @@
   button.small { padding: 2px 8px; font-size: 12px; }
   button.on { background: #e8f0fd; border-color: var(--accent); color: var(--accent); }
   aside { background: var(--panel); overflow-y: auto; padding: 12px; }
+  #stage #search-box { position:absolute; top:10px; left:10px; width:min(260px,75%); background:white; border-radius:6px; }
+  #stage #search-box:not(:focus-within) #search-results { display:none; }
+  #stage #search-results:not(:empty) { padding:0 8px 6px; box-shadow:0 3px 10px #0002; }
+  #search-results { max-height: 28vh; overflow: auto; font-size: 12px; color: var(--muted); }
+  #search-results div { margin: 8px 0 4px; }
+  #search-results button { display: block; width: 100%; text-align: left; overflow: hidden; text-overflow: ellipsis; margin: 3px 0; }
   #left { border-right: 1px solid var(--line); }
   #right { border-left: 1px solid var(--line); }
   h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 16px 0 8px; }
@@ -128,7 +134,10 @@
 
   <aside id="left">
     <h3>搜索 Search</h3>
-    <input type="search" id="search" placeholder="名称 / 内容关键字…">
+    <div id="search-box">
+      <input type="search" id="search" aria-label="搜索图谱" placeholder="名称 / 内容关键字…">
+      <div id="search-results" aria-live="polite"></div>
+    </div>
     <h3>节点类型 Node types</h3>
     <div id="legend"></div>
     <h3>关系 Relationships</h3>
@@ -368,8 +377,6 @@ function draw() {
   const sel = selectedId;
   const nbr = new Set();
   if (sel) { nbr.add(sel); for (const e of edges) { if (e.from === sel) nbr.add(e.to); if (e.to === sel) nbr.add(e.from); } }
-  const term = searchTerm.toLowerCase();
-  const match = n => term && JSON.stringify(n.props).toLowerCase().includes(term);
   const R = new Map(nodes.map(n => [n.id, radius(n, edges)]));
 
   // edges (group parallel edges in schema mode by curving)
@@ -412,7 +419,7 @@ function draw() {
     const p = pos.get(n.id), r = R.get(n.id);
     const dim = sel && !nbr.has(n.id);
     ctx.globalAlpha = dim ? 0.18 : 1;
-    if (match(n)) { ctx.beginPath(); ctx.arc(p.x, p.y, r + 7, 0, Math.PI * 2); ctx.fillStyle = 'rgba(255,200,0,.55)'; ctx.fill(); }
+    if (keywordMatch(n)) { ctx.beginPath(); ctx.arc(p.x, p.y, r + 7, 0, Math.PI * 2); ctx.fillStyle = 'rgba(255,200,0,.55)'; ctx.fill(); }
     ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
     ctx.fillStyle = labelColor(n.label); ctx.fill();
     ctx.lineWidth = n.id === sel ? 4 : 2; ctx.strokeStyle = n.id === sel ? '#1f2933' : '#fff'; ctx.stroke();
@@ -627,7 +634,7 @@ function renderDetail() {
 
 function refresh() {
   document.getElementById('empty-cloud').hidden = !cloud || !revision || schemaMode || graph.nodes.length > 0;
-  renderLegend(); renderDetail();
+  renderLegend(); renderDetail(); refreshSearch();
 }
 function changed() { save(); ensurePositions(); reheat(0.6); refresh(); }
 
@@ -903,7 +910,59 @@ function toggleSchema() {
   b.textContent = '本体结构视图 · Ontology view（只读）';
   ensurePositions(); reheat(1); refresh(); setTimeout(fit, 700);
 }
-document.getElementById('search').oninput = e => { searchTerm = e.target.value.trim(); };
+const searchInput = document.getElementById('search'), searchResults = document.getElementById('search-results');
+const semantic = cloud && document.body.dataset.search === 'true';
+let searchTimer, searchGeneration = 0;
+function keywordMatch(n) {
+  return searchTerm && JSON.stringify(n.props).toLowerCase().includes(searchTerm.toLowerCase());
+}
+function showMatches(title, nodes) {
+  const heading = document.createElement('div');
+  heading.textContent = title;
+  searchResults.append(heading);
+  for (const node of nodes) {
+    const button = document.createElement('button');
+    button.textContent = button.title = nameOf(node);
+    button.onclick = () => { select(node.id); button.blur(); };
+    searchResults.append(button);
+  }
+}
+function refreshSearch() {
+  if (!semantic) return;
+  const generation = ++searchGeneration;
+  clearTimeout(searchTimer);
+  searchResults.replaceChildren();
+  if (!searchTerm || schemaMode || !revision) return;
+  const matches = visible().nodes.filter(keywordMatch);
+  if (matches.length) showMatches('关键词匹配', matches);
+  searchTimer = setTimeout(async () => {
+    try {
+      const res = await fetch('/api/search', {
+        method:'POST', headers:{...accountHeaders, 'Content-Type':'application/json'},
+        body:JSON.stringify({q:searchTerm}), signal:AbortSignal.timeout(4000)
+      });
+      const data = res.ok && await res.json();
+      if (generation !== searchGeneration) return;
+      if (!data.available) return showMatches('仅显示关键词结果', []);
+      const related = data.ids.map(nodeById).filter(n => n && !hiddenLabels.has(n.label) && !keywordMatch(n));
+      if (related.length) showMatches('相近内容 · 供参考', related);
+      else if (!matches.length) showMatches('暂无匹配内容', []);
+    } catch {
+      if (generation === searchGeneration) showMatches('仅显示关键词结果', []);
+    }
+  }, 350);
+}
+if (semantic) {
+  searchInput.placeholder = '关键词或问题…';
+  const box = document.getElementById('search-box'), narrow = matchMedia('(max-width:1000px)');
+  function placeSearch() {
+    if (narrow.matches) document.getElementById('stage').append(box);
+    else document.querySelector('#left h3').after(box);
+  }
+  narrow.addEventListener('change', placeSearch);
+  placeSearch();
+}
+searchInput.oninput = () => { searchTerm = searchInput.value.trim(); refreshSearch(); };
 
 /* ------------------------------------------------------------ boot */
 document.getElementById('app-version').textContent = 'v' + APP_VERSION;

@@ -244,3 +244,91 @@ test('creating a linked resource saves the node and edge in a single cloud write
     assert.equal(await page.evaluate(() => selectedId), 'cs-nap');
   } finally { await browser.close(); }
 });
+
+async function searchPage(browser, respond) {
+  const page = await browser.newPage();
+  const html = await readFile(join(ROOT, 'builder/index.html'), 'utf8');
+  const graph = {nodes:['入睡故事','安静休息','音乐'].map((name,i) => ({
+    id:'n'+i, label:'Resource', props:{name}
+  })), edges:[]};
+  await page.route('https://kg.test/**', route => {
+    const req = route.request();
+    if (req.url().endsWith('/api/search')) return respond(route, req.postDataJSON().q);
+    if (req.url().endsWith('/api/graph')) return route.fulfill({json:{graph,version:'1'}});
+    return route.fulfill({contentType:'text/html',
+      body:html.replace('<body>', '<body data-cloud="true" data-account="DEMO" data-search="true">')});
+  });
+  await page.goto('https://kg.test/');
+  await page.waitForSelector('#btn-add-node:enabled');
+  return page;
+}
+
+test('cloud search shows keywords immediately and adds ranked, clickable related nodes', async () => {
+  const browser = await chromium.launch();
+  try {
+    let reply;
+    const pending = new Promise(resolve => { reply = resolve; });
+    const page = await searchPage(browser, async (route, q) => {
+      assert.equal(q, '入睡');
+      assert.equal(route.request().headers()['x-kg-account'], 'DEMO');
+      await pending;
+      await route.fulfill({json:{available:true, ids:['n1','n0','missing']}});
+    });
+    await page.fill('#search', '入睡');
+    const hits = page.locator('#search-results button');
+    assert.deepEqual(await hits.allTextContents(), ['入睡故事']);
+    reply();
+    await hits.nth(1).waitFor({timeout:3000});
+    assert.deepEqual(await hits.allTextContents(), ['入睡故事','安静休息']);
+    await hits.nth(1).click();
+    assert.equal(await page.evaluate(() => selectedId), 'n1');
+    await page.fill('#search', '');
+    assert.equal(await hits.count(), 0);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('cloud search ignores stale replies and keeps keyword matches on failure', async () => {
+  const browser = await chromium.launch();
+  try {
+    let release;
+    const delay = new Promise(resolve => { release = resolve; });
+    const page = await searchPage(browser, async (route, q) => {
+      if (q === '入睡') {
+        await delay;
+        return route.fulfill({json:{available:true, ids:['n1']}});
+      }
+      return route.abort();
+    });
+    const first = page.waitForRequest('**/api/search', {timeout:3000});
+    await page.fill('#search', '入睡');
+    await first;
+    await page.fill('#search', '音乐');
+    const response = page.waitForResponse('**/api/search', {timeout:3000});
+    release();
+    await response;
+    await page.getByText('仅显示关键词结果').waitFor({timeout:2500});
+    assert.deepEqual(await page.locator('#search-results button').allTextContents(), ['音乐']);
+    await page.click('#btn-schema');
+    assert.equal(await page.locator('#search-results').textContent(), '');
+  } finally {
+    await browser.close();
+  }
+});
+
+test('cloud search remains accessible on phones and collapses after selection', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await searchPage(browser, route => route.fulfill({json:{available:false, ids:[]}}));
+    await page.setViewportSize({width:390, height:844});
+    await page.locator('#search').waitFor({timeout:3000});
+    await page.fill('#search', '故事');
+    await page.getByText('仅显示关键词结果').waitFor({timeout:3000});
+    await page.click('#search-results button');
+    assert.equal(await page.isVisible('#search-results'), false);
+    assert.equal(await page.evaluate(() => selectedId), 'n0');
+  } finally {
+    await browser.close();
+  }
+});

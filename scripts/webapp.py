@@ -4,6 +4,7 @@ import json
 import os
 import re
 from datetime import timedelta
+from threading import Lock
 
 from flask import Flask, abort, redirect, request, session
 from werkzeug.security import check_password_hash
@@ -11,6 +12,7 @@ from werkzeug.security import check_password_hash
 import psycopg
 
 import kg
+import search_service
 
 
 def version(graph):
@@ -104,12 +106,16 @@ def create_app():
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
+    def search_scope():
+        return "demo" if session["account"] == "DEMO" else "live"
+
     @app.get("/")
     def index():
         account = session.get("account")
         if not account:
             return login_page
-        return builder.replace('data-cloud="true"', f'data-cloud="true" data-account="{account}"', 1)
+        flag = ' data-search="true"' if search_scope() in search_service.databases() else ""
+        return builder.replace('data-cloud="true"', f'data-cloud="true" data-account="{account}"{flag}', 1)
 
     @app.post("/login")
     def login():
@@ -128,6 +134,26 @@ def create_app():
     def logout():
         session.clear()
         return redirect("/", 303)
+
+    # Reserve the other Gunicorn thread in each worker for ordinary web requests.
+    search_slot = Lock()
+
+    @app.post("/api/search")
+    def search():
+        scope = search_scope()
+        if scope in search_service.databases():
+            data = request.get_json()
+            query = data.get("q") if isinstance(data, dict) else None
+            if not isinstance(query, str) or not query.strip() or len(query) > 256:
+                abort(400)
+            if search_slot.acquire(blocking=False):
+                try:
+                    return {"ids": search_service.lookup(scope, query.strip()), "available": True}
+                except (OSError, ValueError):
+                    pass  # missing socket, timeout or incomplete reply
+                finally:
+                    search_slot.release()
+        return {"ids": [], "available": False}
 
     @app.route("/api/graph", methods=["GET", "PUT"])
     def graph():
