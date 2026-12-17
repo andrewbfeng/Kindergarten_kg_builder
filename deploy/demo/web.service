@@ -1,0 +1,12 @@
+[Unit]
+Description=Isolated DEMO website and signed session routing
+After=network.target docker.service
+
+[Service]
+@common@
+LoadCredential=signer:@credentials_dir@/signer
+LoadCredential=stamp:@credentials_dir@/stamp
+ExecStart=@web_venv@/bin/gunicorn --bind 127.0.0.1:@demo_port@ --workers @workers@ --threads @threads@ --timeout 30 demo_gate:create_app()
+
+[Install]
+WantedBy=multi-user.target
