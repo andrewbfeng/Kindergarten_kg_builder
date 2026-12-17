@@ -620,3 +620,158 @@ test('teachers can save a new mind map branch before adding ideas', async () => 
     await browser.close();
   }
 });
+
+test('retired philosophy fields stay out of the UI without losing older values', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.goto(URL_);
+    await page.evaluate(() => {
+      Object.assign(nodeById('ph-rhythm').props, {priority:'核心', tags:['旧标签']});
+      select('ph-rhythm');
+    });
+    assert.doesNotMatch(await page.innerText('#detail .props'), /优先级|标签/);
+    await page.click('#btn-edit');
+    assert.equal(await page.locator('#f_priority, #f_tags').count(), 0);
+    await page.fill('#f_statement', '倾听儿童的表达');
+    await page.click('#m-save');
+    const saved = await page.evaluate(() => nodeById('ph-rhythm').props);
+    assert.equal(saved.statement, '倾听儿童的表达');
+    await page.fill('#search', '旧标签');
+    assert.equal(await page.evaluate(() => keywordMatch(nodeById('ph-rhythm'))), false);
+    await page.fill('#search', '倾听儿童的表达');
+    assert.equal(await page.evaluate(() => keywordMatch(nodeById('ph-rhythm'))), true);
+    assert.equal(saved.priority, '核心');
+    assert.deepEqual(saved.tags, ['旧标签']);
+    await page.click('#btn-add-node');
+    await page.selectOption('#f__label', 'Philosophy');
+    assert.equal(await page.locator('#f_priority, #f_tags').count(), 0);
+    await page.selectOption('#f__label', 'Resource');
+    assert.equal(await page.locator('#f_tags').count(), 1);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('teachers can mark and unmark community resources independently of subtype', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({viewport:{width:390,height:844}});
+    await page.goto(URL_);
+    await page.click('#btn-add-node');
+    await page.selectOption('#f__label', 'Resource');
+    assert.equal(await page.locator('#f__subtype option[value="Community"]').count(), 0);
+    await page.selectOption('#f__subtype', 'Human');
+    await page.fill('#f_name', '消防员');
+    const box = page.getByRole('checkbox', {name:/社区资源/});
+    assert.equal(await box.count(), 1);
+    assert.equal(await box.isChecked(), false);
+    await box.check();
+    await page.click('#m-save');
+    const id = await page.evaluate(() => selectedId);
+    await page.reload();
+    await page.evaluate(id => select(id), id);
+    const node = () => page.evaluate(id => nodeById(id), id);
+    assert.equal((await node()).subtype, 'Human');
+    assert.equal((await node()).props.is_community, true);
+    assert.match(await page.innerText('#detail'), /园外.*社区资源/);
+    await page.click('#btn-edit');
+    assert.equal(await box.isChecked(), true);
+    await box.uncheck();
+    await page.click('#m-save');
+    assert.equal((await node()).props.is_community, false);
+    assert.equal((await node()).subtype, 'Human');
+    assert.match(await page.innerText('#detail'), /园内/);
+    assert.doesNotMatch(await page.innerText('#detail .props'), /false|true/);
+    assert.ok(await page.evaluate(() => toCypher(graph).includes('`is_community`: false')));
+  } finally {
+    await browser.close();
+  }
+});
+
+test('legacy Community imports keep links and can be classified without losing the flag', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.goto(URL_);
+    await page.evaluate(() => {
+      const old = structuredClone(graph);
+      for (const n of old.nodes) if (n.label === 'Resource') delete n.props.is_community;
+      old.nodes.find(n => n.id === 'rs-nap-room').subtype = 'Community';
+      importGraph(JSON.stringify(old));
+    });
+    await page.click('#imp-replace');
+    await page.reload();
+    const park = await page.evaluate(() => {
+      select('rs-nap-room');
+      return nodeById('rs-nap-room');
+    });
+    assert.equal(park.subtype, null);
+    assert.equal(park.props.is_community, true);
+    assert.equal(await page.evaluate(() => nodeById('rs-sink').props.is_community), false);
+    await page.click('#btn-edit');
+    assert.ok(await page.isChecked('#f_is_community'));
+    await page.selectOption('#f__subtype', 'Space');
+    await page.click('#m-save');
+    await page.evaluate(() => select('cs-nap'));
+    assert.match(await page.innerText('[data-goto="rs-nap-room"]'), /园外/);
+    assert.ok(await page.evaluate(() => nodeById('rs-nap-room').props.is_community));
+  } finally {
+    await browser.close();
+  }
+});
+
+test('import rejects text masquerading as a community checkbox value', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.goto(URL_);
+    const error = await page.evaluate(() => {
+      const n = {id:'bad', label:'Resource', props:{name:'图书馆',is_community:'false'}};
+      try { importGraph(JSON.stringify({nodes:[n],edges:[]})); }
+      catch (err) { return err.message; }
+    });
+    assert.match(error, /社区资源/);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('community and in-school resources are distinguishable when searching and linking', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.goto(URL_);
+    await page.evaluate(() => select('cs-nap'));
+    await page.click('[data-add-rel="USES_RESOURCE"]');
+    assert.match(await page.innerText('#e_other option[value="rs-music"]'), /园外.*社区资源/);
+    assert.match(await page.innerText('#e_other option[value="rs-sink"]'), /园内/);
+    await page.click('#m-cancel');
+    for (const [keyword, id] of [['园内','rs-sink'], ['园外','rs-music'], ['社区资源','rs-music']]) {
+      await page.fill('#search', keyword);
+      const hits = await page.evaluate(() => graph.nodes.filter(keywordMatch).map(n => n.id));
+      assert.ok(hits.includes(id));
+      assert.ok(!hits.includes(id === 'rs-sink' ? 'rs-music' : 'rs-sink'));
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test('cloud results show a separate scope marker alongside the original resource name', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await searchPage(browser, route => route.fulfill({json:{available:false, ids:[]}}));
+    await page.evaluate(() => { nodeById('n2').props.is_community = true; });
+    await page.fill('#search', '园外');
+    const hit = page.locator('#search-results button');
+    assert.equal(await hit.count(), 1);
+    assert.equal(await hit.getAttribute('data-scope'), '园外');
+    assert.equal(await hit.textContent(), '音乐');
+    await page.fill('#search', '入睡');
+    assert.equal(await hit.getAttribute('data-scope'), '园内');
+    assert.equal(await hit.textContent(), '入睡故事');
+  } finally {
+    await browser.close();
+  }
+});

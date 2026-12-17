@@ -19,6 +19,7 @@ Your data is saved in your own browser, separately for each address (online, off
 - **＋ 新建节点**: add a case, activity, resource, philosophy, theory or guiding principle, using forms generated from the ontology
 - Choose the case subtype independently of its form (**主题式活动** or **项目式学习**). Under **活动**, use **＋ 添加** to link each session in order. Store only protected media addresses such as `s3://bucket/key`, one per line.
 - Record what sparked the case in **案例缘起**. Use **主题网络** to brainstorm activities, formats and questions. Rename branches, add ideas or create a branch of your own. After the activities, fill in **案例总结与反思** and update **成熟度** (草稿 / 试行 / 结项 / 获奖).
+- Choose a resource type first. Check **社区资源（园外）** for a resource provided by the community, such as a public library (**空间场地**) or a visiting firefighter (**人力资源**). Search for **园内** or **园外** to find resources by source.
 - Select a case to see the four required link groups (资源 / 指导原则 / 理念 / 理论). Use **＋ 添加** to link to an existing node or create a new one
 - Neo4j-style force graph: drag, zoom, click to highlight neighbours, search, and filter by type or relationship
 - **本体结构 Schema** shows the ontology itself, for explaining the model

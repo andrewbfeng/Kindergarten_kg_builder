@@ -38,7 +38,7 @@ Enter stable things first, so cases can link to them instead of creating duplica
 
 **Links (select the case, then use the "＋ 添加" buttons in the right panel)**
 8. Which sessions actually took place, and in what order? → HAS_ACTIVITY
-9. **Resources**: what room, equipment, materials, tools or people does it need? Is each one essential or optional? Could something replace it? → USES_RESOURCE
+9. **Resources**: what room, equipment, materials, tools or people does it need? Which ones come from the community? Mark those resources **社区资源（园外）**. Is each one essential or optional? Could something replace it? → USES_RESOURCE
 10. **Guiding principles**: which rule or guideline does this satisfy? Is any safety bottom line involved? → GOVERNED_BY
 11. **Philosophy**: which of our principles does this show? How? → ALIGNS_WITH
 12. **Theory**: why does it work? Which step is backed by what (a paper, a theory, another kindergarten, a colleague)? → SUPPORTED_BY (fill in *step* and *rationale*)

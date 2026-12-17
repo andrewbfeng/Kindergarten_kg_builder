@@ -237,3 +237,30 @@ def test_case_network_round_trip_and_search_text(client, monkeypatch):
         content, = conn.execute("SELECT content FROM kg_node WHERE id = 'bridge'").fetchone()
     assert "关键问题：桥为什么会塌？、怎样加固？" in content
     assert props["origin"] in content and props["summary_reflection"] in content
+
+
+@pytest.mark.skipif(not os.getenv("KG_TEST_DSN"), reason="needs disposable database")
+def test_only_resource_scope_accepts_a_boolean(client, monkeypatch):
+    monkeypatch.setattr(kg, "DSN", os.environ["KG_TEST_DSN"])
+    kg.cmd_init(None)
+    with kg.connect() as conn:
+        conn.execute("TRUNCATE kg_edge, kg_chunk, kg_node")
+    login(client)
+    data = client.get("/api/graph").json
+    resource = {"id": "r", "label": "Resource", "subtype": "Human", "props": {"name": "消防员"}}
+    data["graph"]["nodes"].append(resource)
+    for flag in (True, False):
+        resource["props"]["is_community"] = flag
+        result = client.put("/api/graph", json=data)
+        assert result.status_code == 200
+        data = client.get("/api/graph").json
+        resource = data["graph"]["nodes"][0]
+        assert resource["subtype"] == "Human"
+        assert resource["props"]["is_community"] is flag
+    for value in ("true", "false", 1, 0, None, []):
+        resource["props"]["is_community"] = value
+        assert client.put("/api/graph", json=data).status_code == 400
+    resource["props"].update(is_community=True, description=False)
+    assert client.put("/api/graph", json=data).status_code == 400
+    resource.update(label="Philosophy", subtype="CoreValue", props={"name": "探索", "is_community": True})
+    assert client.put("/api/graph", json=data).status_code == 400

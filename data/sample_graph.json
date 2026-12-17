@@ -5,20 +5,20 @@
     {"id": "gp-regulation", "label": "GuidingPrinciple", "subtype": "NationalGuideline", "props": {"name": "幼儿园工作规程", "issuer": "教育部", "level": "国家", "requirement": "幼儿园应当制定合理的一日生活作息制度，保证幼儿充足的睡眠和户外活动时间。(示例摘录，请与原文核对)", "strength": "底线(必须)"}},
     {"id": "gp-internal-safety", "label": "GuidingPrinciple", "subtype": "InternalRule", "props": {"name": "午睡巡视制度", "level": "园所", "requirement": "午睡期间保教人员不得离开睡眠室，每15分钟巡视一次并记录。", "strength": "底线(必须)", "check_method": "巡视记录表每日检查"}},
 
-    {"id": "ph-child-first", "label": "Philosophy", "subtype": "CoreValue", "props": {"name": "儿童为本", "statement": "一切从儿童的需要出发。", "priority": "核心", "origin": "园长"}},
-    {"id": "ph-rhythm", "label": "Philosophy", "subtype": "PracticeRule", "props": {"name": "尊重每个孩子的节奏", "statement": "生活环节不催促、不比较，允许孩子按自己的节奏完成。", "do": "提前提醒、给予等待时间、个别引导", "dont": "集体催促、公开比较快慢", "priority": "重要", "origin": "园长"}},
-    {"id": "ph-environment", "label": "Philosophy", "subtype": "EducationView", "props": {"name": "环境是第三位老师", "statement": "通过精心准备的环境支持孩子自主学习，而不是靠教师的反复说教。", "priority": "重要", "origin": "园长"}},
+    {"id": "ph-child-first", "label": "Philosophy", "subtype": "CoreValue", "props": {"name": "儿童为本", "statement": "一切从儿童的需要出发。", "origin": "园长"}},
+    {"id": "ph-rhythm", "label": "Philosophy", "subtype": "PracticeRule", "props": {"name": "尊重每个孩子的节奏", "statement": "生活环节不催促、不比较，允许孩子按自己的节奏完成。", "do": "提前提醒、给予等待时间、个别引导", "dont": "集体催促、公开比较快慢", "origin": "园长"}},
+    {"id": "ph-environment", "label": "Philosophy", "subtype": "EducationView", "props": {"name": "环境是第三位老师", "statement": "通过精心准备的环境支持孩子自主学习，而不是靠教师的反复说教。", "origin": "园长"}},
 
     {"id": "th-montessori", "label": "TheorySupport", "subtype": "Theory", "props": {"name": "有准备的环境 (Prepared Environment)", "author": "Maria Montessori", "key_points": "环境应有序、美观、适合儿童尺度，使儿童能独立操作、自主选择。", "credibility": "高(学术/官方)"}},
     {"id": "th-sleep", "label": "TheorySupport", "subtype": "Paper", "props": {"name": "光线与褪黑素分泌", "author": "睡眠医学相关研究", "key_points": "暗光与暖色光有利于褪黑素分泌，帮助入睡；强光会抑制入睡。", "credibility": "中(同行经验)", "citation": "待补充具体文献"}},
     {"id": "th-scaffold", "label": "TheorySupport", "subtype": "Theory", "props": {"name": "最近发展区与支架", "author": "Lev Vygotsky", "key_points": "在成人或同伴的适度支持(支架)下，儿童能完成独立完成不了的任务；支持应逐步撤除。", "credibility": "高(学术/官方)"}},
     {"id": "th-colleague-song", "label": "TheorySupport", "subtype": "ExpertKnowledge", "props": {"name": "用儿歌提示步骤的经验", "contributor": "王老师", "key_points": "把步骤编进儿歌，孩子边唱边做，比口头提醒更有效，且时长稳定约20秒。", "credibility": "中(同行经验)"}},
 
-    {"id": "rs-nap-room", "label": "Resource", "subtype": "Space", "props": {"name": "午睡室(可调光)", "location": "二楼东侧", "specs": "可调光暖色灯 2700K，遮光窗帘", "age_suitability": ["全园"], "condition": "良好"}},
-    {"id": "rs-music", "label": "Resource", "subtype": "Digital", "props": {"name": "轻音乐/白噪音曲库", "description": "午睡、安静环节使用的音乐清单", "condition": "良好"}},
-    {"id": "rs-sink", "label": "Resource", "subtype": "Facility", "props": {"name": "儿童洗手池", "location": "各班盥洗室", "specs": "高度 50-55cm，配感应水龙头", "condition": "良好"}},
-    {"id": "rs-steps-chart", "label": "Resource", "subtype": "Tool", "props": {"name": "七步洗手图示", "location": "洗手池上方", "description": "图文并茂的步骤卡", "condition": "良好"}},
-    {"id": "rs-blocks", "label": "Resource", "subtype": "Material", "props": {"name": "单元积木", "location": "建构区", "quantity": "约400块", "age_suitability": ["中班 4-5", "大班 5-6"], "condition": "需维护"}},
+    {"id": "rs-nap-room", "label": "Resource", "subtype": "Space", "props": {"is_community": false, "name": "午睡室(可调光)", "location": "二楼东侧", "specs": "可调光暖色灯 2700K，遮光窗帘", "age_suitability": ["全园"], "condition": "良好"}},
+    {"id": "rs-music", "label": "Resource", "subtype": "Digital", "props": {"is_community": true, "name": "轻音乐/白噪音曲库", "description": "社区图书馆提供的午睡、安静环节音乐清单", "condition": "良好"}},
+    {"id": "rs-sink", "label": "Resource", "subtype": "Facility", "props": {"is_community": false, "name": "儿童洗手池", "location": "各班盥洗室", "specs": "高度 50-55cm，配感应水龙头", "condition": "良好"}},
+    {"id": "rs-steps-chart", "label": "Resource", "subtype": "Tool", "props": {"is_community": false, "name": "七步洗手图示", "location": "洗手池上方", "description": "图文并茂的步骤卡", "condition": "良好"}},
+    {"id": "rs-blocks", "label": "Resource", "subtype": "Material", "props": {"is_community": false, "name": "单元积木", "location": "建构区", "quantity": "约400块", "age_suitability": ["中班 4-5", "大班 5-6"], "condition": "需维护"}},
 
     {"id": "cs-daily", "label": "Case", "subtype": "ChildGrowthTheme", "props": {"name": "一日生活环节", "purpose": "保证一日生活有序、科学，培养幼儿生活自理能力", "origin": "孩子开始尝试独立完成一日生活中的小事。", "theme_network": [{"title": "主要活动", "ideas": ["餐前准备", "午睡过渡"]}, {"title": "活动形式", "ideas": ["生活实践"]}, {"title": "关键问题", "ideas": ["哪些事情可以自己完成？"]}], "maturity": "试行"}},
     {"id": "cs-nap", "label": "Case", "subtype": "ChildGrowthTheme", "props": {"name": "午睡前的“渐暗”过渡", "purpose": "帮助幼儿平稳入睡，养成良好的作息习惯", "age_group": ["小班 3-4", "中班 4-5"], "domain": ["健康"], "teacher": "李老师", "origin": "午饭后孩子还很兴奋，难以立刻安静入睡。", "theme_network": [{"title": "主要活动", "ideas": ["餐后散步", "渐暗灯光", "播放轻音乐", "讲睡前故事"]}, {"title": "活动形式", "ideas": ["全班过渡", "个别陪伴"]}, {"title": "关键问题", "ideas": ["灯光怎样变化更舒服？", "还不困时能做什么？"]}], "summary_reflection": "试行两周，平均入睡时间由约30分钟降至约15分钟。灯光要慢慢调暗，允许暂时睡不着的孩子安静看书。", "maturity": "结项"}},

@@ -59,18 +59,18 @@
     "Resource": {
       "zh": "资源",
       "color": "#27AE60",
-      "definition": "What the kindergarten has: spaces, facilities, tools, toys, materials, people and community resources.",
+      "definition": "按用途选择资源类型，再标明资源来自园内还是园外。",
       "subtypes": {
         "Space": "空间场地 – classroom, nap room, special-light room, playground, garden",
         "Facility": "设施设备 – lighting, sinks, air purifier, projector, piano",
         "Material": "材料/教玩具 – toys, blocks, picture books, art supplies",
         "Tool": "工具 – timers, picture cards, checklists, songs/routines used as tools",
         "Digital": "数字资源 – videos, audio, apps, courseware",
-        "Human": "人力资源 – staff with special skills, nurses, parent volunteers",
-        "Community": "社区资源 – nearby park, library, fire station, museum"
+        "Human": "人力资源 – staff with special skills, nurses, parent volunteers"
       },
       "properties": [
         {"key": "name", "zh": "资源名称", "type": "text", "required": true},
+        {"key": "is_community", "zh": "社区资源", "type": "boolean", "default": false},
         {"key": "description", "zh": "描述", "type": "longtext"},
         {"key": "location", "zh": "位置", "type": "text"},
         {"key": "quantity", "zh": "数量", "type": "text"},
@@ -99,9 +99,7 @@
         {"key": "explanation", "zh": "内涵解读", "type": "longtext"},
         {"key": "do", "zh": "应该这样做", "type": "longtext"},
         {"key": "dont", "zh": "不应该这样做", "type": "longtext"},
-        {"key": "origin", "zh": "来源/提出人", "type": "text", "hint": "principal, year, story behind it"},
-        {"key": "priority", "zh": "优先级", "type": "enum", "options": ["核心", "重要", "一般"], "default": "重要"},
-        {"key": "tags", "zh": "标签", "type": "tags"}
+        {"key": "origin", "zh": "来源/提出人", "type": "text", "hint": "principal, year, story behind it"}
       ]
     },
     "TheorySupport": {

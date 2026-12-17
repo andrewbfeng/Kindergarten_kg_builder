@@ -42,12 +42,17 @@ def load_json(path: str | Path) -> dict:
 ONTOLOGY = load_json(ONTOLOGY_PATH)
 
 
-def node_props(n: dict) -> dict:
-    """Accept the earlier spelling on input, write the current form on save."""
+def canonical_node(n: dict) -> dict:
+    """Read older graph formats without changing the original record."""
     props = n.get("props", {})
     if n.get("label") == "Case" and props.get("case_format") == "主题活动":
-        return {**props, "case_format": "主题式活动"}
-    return props
+        return {**n, "props": {**props, "case_format": "主题式活动"}}
+    if n.get("label") == "Resource":
+        community = n.get("subtype") == "Community"
+        if community or "is_community" not in props:
+            return {**n, "subtype": None if community else n.get("subtype"),
+                    "props": {"is_community": community, **props}}
+    return n
 
 
 # --------------------------------------------------------------------- validate
@@ -80,13 +85,16 @@ def validate(graph: dict, *, draft: bool = False) -> list[str]:
         if not spec:
             errors.append(f"{nid}: unknown label {n.get('label')!r}")
             continue
+        n = canonical_node(n)
         subtype = n.get("subtype")
         if subtype and subtype not in spec["subtypes"] and subtype not in spec.get("legacySubtypes", {}):
             errors.append(f"{nid}: unknown subtype {n['subtype']!r} for {n['label']}")
-        props = node_props(n)
+        props = n.get("props", {})
         for p in spec["properties"]:
             key = p["key"]
             value = props.get(key)
+            if p["type"] == "boolean" and key in props and not isinstance(value, bool):
+                errors.append(f"{nid}: expected a boolean for {key}")
             if p["type"] == "mindmap" and key in props and not valid_mindmap(value):
                 errors.append(f"{nid}: invalid branches for {key}")
             legacy = key == "maturity" and value == "最佳实践"
@@ -125,12 +133,16 @@ def validate(graph: dict, *, draft: bool = False) -> list[str]:
 
 def node_content(n: dict) -> str:
     """Flatten a node into one text block: used for full-text and embeddings."""
+    n = canonical_node(n)
     spec = ONTOLOGY["labels"][n["label"]]
     parts = [f"[{spec['zh']}/{n['label']}" + (f"/{n['subtype']}" if n.get("subtype") else "") + "]"]
-    props = node_props(n)
+    props = n.get("props", {})
     for p in spec["properties"]:
         v = props.get(p["key"])
         if p["type"] == "references" or v in (None, "", []):
+            continue
+        if p["key"] == "is_community":
+            parts.append("资源归属: 园外 · 社区资源" if v else "资源归属: 园内")
             continue
         if p["type"] == "mindmap":
             v = "\n".join(branch["title"] + "：" + "、".join(branch["ideas"]) for branch in v)
@@ -178,7 +190,8 @@ def cmd_init(_args) -> None:
 
 def upsert_graph(cur, graph):
     for n in graph["nodes"]:
-        props = node_props(n)
+        n = canonical_node(n)
+        props = n.get("props", {})
         cur.execute(
             """INSERT INTO kg_node (id, label, subtype, name, props, content, created_by)
                VALUES (%s,%s,%s,%s,%s,%s,%s)
@@ -198,7 +211,7 @@ def upsert_graph(cur, graph):
 
 def read_graph(cur):
     cur.execute("SELECT id, label, subtype, props FROM kg_node ORDER BY label, id")
-    nodes = [{"id": i, "label": l, "subtype": s, "props": p} for i, l, s, p in cur.fetchall()]
+    nodes = [canonical_node({"id": i, "label": l, "subtype": s, "props": p}) for i, l, s, p in cur.fetchall()]
     cur.execute("SELECT id, type, src, dst, props FROM kg_edge ORDER BY id")
     edges = [{"id": i, "type": t, "from": s, "to": d, "props": p} for i, t, s, d, p in cur.fetchall()]
     return {"nodes": nodes, "edges": edges}
@@ -312,7 +325,8 @@ def to_cypher(graph: dict) -> str:
     for label in ONTOLOGY["labels"]:
         out.append(f"CREATE CONSTRAINT {label.lower()}_id IF NOT EXISTS FOR (n:{label}) REQUIRE n.id IS UNIQUE;")
     for n in graph["nodes"]:
-        props = {"id": n["id"], "subtype": n.get("subtype"), **node_props(n)}
+        n = canonical_node(n)
+        props = {"id": n["id"], "subtype": n.get("subtype"), **n.get("props", {})}
         if "theme_network" in props:
             # Neo4j properties cannot contain nested maps.
             props["theme_network"] = json.dumps(props["theme_network"], ensure_ascii=False)

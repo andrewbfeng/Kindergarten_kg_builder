@@ -145,3 +145,34 @@ def test_cypher_stores_nested_case_network_as_json(sample):
     case = next(n for n in sample["nodes"] if n["id"] == "cs-nap")
     network = json.dumps(case["props"]["theme_network"], ensure_ascii=False)
     assert f"`theme_network`: {json.dumps(network, ensure_ascii=False)}" in graph
+
+
+def test_philosophy_fields_and_examples(sample):
+    fields = kg.ONTOLOGY["labels"]["Philosophy"]["properties"]
+    assert [p["key"] for p in fields] == ["name", "statement", "explanation", "do", "dont", "origin"]
+    for node in sample["nodes"]:
+        if node["label"] == "Philosophy":
+            assert not {"priority", "tags"}.intersection(node["props"])
+    legacy = {"label": "Philosophy", "props": {"name": "倾听", "priority": "核心", "tags": ["旧标签"]}}
+    assert kg.node_content(legacy) == "[办园理念/Philosophy]\n理念名称: 倾听"
+
+
+def test_resource_scope_is_independent_of_subtype(sample):
+    spec = kg.ONTOLOGY["labels"]["Resource"]
+    assert set(spec["subtypes"]) == {"Space", "Facility", "Material", "Tool", "Digital", "Human"}
+    fields = {field["key"]: field for field in spec["properties"]}
+    assert fields["is_community"]["type"] == "boolean"
+    assert fields["is_community"]["default"] is False
+    resources = [n for n in sample["nodes"] if n["label"] == "Resource"]
+    assert {n["props"]["is_community"] for n in resources} == {True, False}
+    for subtype in spec["subtypes"]:
+        node = {"id": "r", "label": "Resource", "subtype": subtype, "props": {"name": "测试资源"}}
+        graph = {"nodes": [node], "edges": []}
+        for flag, scope in [(True, "园外"), (False, "园内")]:
+            node["props"]["is_community"] = flag
+            assert kg.validate(graph) == []
+            assert scope in kg.node_content(node)
+            assert f"`is_community`: {str(flag).lower()}" in kg.to_cypher(graph)
+        for bad in ("false", 1, 0, [], None):
+            node["props"]["is_community"] = bad
+            assert any("is_community" in e for e in kg.validate(graph, draft=True))

@@ -125,3 +125,25 @@ def test_case_subtype_registry_and_round_trip(db):
         saved = kg.read_graph(cur)
     ids = {case["id"] for case in cases}
     assert [n for n in saved["nodes"] if n["id"] in ids] == sorted(cases, key=lambda n: n["id"])
+
+
+def test_legacy_community_resource_survives_upgrade_and_export(db):
+    old = {"id": "rs-park", "label": "Resource", "subtype": "Community", "props": {"name": "社区公园"}}
+    graph = {"nodes": [old], "edges": []}
+    assert not kg.validate(graph)
+    assert "园外" in kg.node_content(old)
+    cypher = kg.to_cypher(graph)
+    assert "`is_community`: true" in cypher and "SET n:Community" not in cypher
+    db.execute("INSERT INTO kg_node (id, label, subtype, name, props) VALUES (%s,%s,%s,%s,%s)",
+               (old["id"], old["label"], old["subtype"], old["props"]["name"], json.dumps(old["props"])))
+    db.execute("INSERT INTO kg_edge (id, type, src, dst) VALUES ('park-link','USES_RESOURCE','cs-nap','rs-park')")
+    with db.cursor() as cur:
+        saved = kg.read_graph(cur)
+        park = next(n for n in saved["nodes"] if n["id"] == old["id"])
+        assert park["subtype"] is None and park["props"]["is_community"] is True
+        assert any(e["id"] == "park-link" and e["to"] == park["id"] for e in saved["edges"])
+        kg.upsert_graph(cur, graph)
+        cur.execute("SELECT subtype, props, content FROM kg_node WHERE id = 'rs-park'")
+        subtype, props, content = cur.fetchone()
+        assert subtype is None and props == {"name": "社区公园", "is_community": True}
+        assert "园外" in content
