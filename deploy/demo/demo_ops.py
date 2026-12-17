@@ -39,8 +39,8 @@ def validate(c):
             valid = isinstance(value, str) and re.fullmatch(pattern, value) and ".." not in value
         if not valid:
             raise ValueError("Invalid setting: " + key)
-    for keys in (("web_unit", "search_unit", "live_unit"), ("database", "live_database"),
-                 ("db_port", "live_db_port", "demo_port", "web_port", "http_port", "https_port"),
+    for keys in (("web_unit", "search_unit", "router_unit", "live_unit"), ("database", "live_database"),
+                 ("db_port", "live_db_port", "demo_port", "router_port", "web_port", "http_port", "https_port"),
                  ("owner", "reader")):
         if len({c[k] for k in keys}) != len(keys):
             raise ValueError("DEMO and live settings must be distinct")
@@ -50,6 +50,7 @@ def render(c, output):
     validate(c)
     output.mkdir(parents=True, exist_ok=True)
     for source, name in (("site.nginx", "demo.conf"), ("web.service", c["web_unit"] + ".service"),
+                         ("router.service", c["router_unit"] + ".service"),
                          ("search.service", c["search_unit"] + ".service")):
         template = (HERE / source).read_text()
         if source.endswith(".service"):
@@ -145,36 +146,48 @@ def backup(c):
     return output
 
 
-def probe(c):
-    """Probe loopback only. No login requests, account codes or graph writes."""
+def request_local(port, path, status, cookie=None, *, route=None, body=None):
+    headers = {"Cookie": "session=" + cookie, "X-KG-Account": "DEMO"} if cookie else {}
+    if body:
+        headers["Content-Type"] = "application/json"
+    conn = HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.request("POST" if body else "GET", path, headers=headers, body=body)
+        response = conn.getresponse()
+        if response.status != status or route and response.getheader("X-KG-Route") != route:
+            raise RuntimeError("Unexpected DEMO response at " + path)
+        return response.read()
+    finally:
+        conn.close()
+
+
+def check_routing(c):
+    """Both the actual login issuer and the independent router must accept the same session."""
     app = Flask(__name__)
     app.secret_key = credential(c, "signer")
     signer = app.session_interface.get_signing_serializer(app)
     stamp = hashlib.sha256(credential(c, "stamp").encode()).hexdigest()
     cookie = signer.dumps(dict(account="DEMO", stamp=stamp))
 
-    def check(path, status, *, authenticated=True, route=None, body=None):
-        headers = {"Cookie": "session=" + cookie, "X-KG-Account": "DEMO"} if authenticated else {}
-        if body:
-            headers["Content-Type"] = "application/json"
-        conn = HTTPConnection("127.0.0.1", c["demo_port"], timeout=5)
-        try:
-            conn.request("POST" if body else "GET", path, headers=headers, body=body)
-            response = conn.getresponse()
-            if response.status != status or route and response.getheader("X-KG-Route") != route:
-                raise RuntimeError("Unexpected DEMO response at " + path)
-            return response.read()
-        finally:
-            conn.close()
+    page = request_local(c["web_port"], "/", 200, cookie)
+    if b'<body data-cloud="true" data-account="DEMO"' not in page:
+        raise RuntimeError("Login service rejected DEMO session")
+    request_local(c["router_port"], "/_kg_route", 204, cookie, route="demo")
+    return cookie
 
-    check("/", 403, authenticated=False)
-    check("/_kg_route", 204, authenticated=False, route="legacy")
-    check("/_kg_route", 204, route="demo")
-    if b'data-account="DEMO" data-search="true"' not in check("/", 200):
+
+def probe(c):
+    """Probe loopback only. No login requests, account codes or graph writes."""
+    cookie = check_routing(c)
+    port = c["demo_port"]
+    request_local(port, "/", 403)
+    request_local(port, "/_kg_route", 204, route="legacy")
+    request_local(port, "/_kg_route", 204, cookie, route="demo")
+    if b'data-account="DEMO" data-search="true"' not in request_local(port, "/", 200, cookie):
         raise RuntimeError("Wrong DEMO page or search mode")
-    check("/api/graph", 200)
+    request_local(port, "/api/graph", 200, cookie)
     start = time.monotonic()
-    result = json.loads(check("/api/search", 200, body=json.dumps({"q": "活动"})))
+    result = json.loads(request_local(port, "/api/search", 200, cookie, body=json.dumps({"q": "活动"})))
     if result.get("available") is not True or not isinstance(result.get("ids"), list):
         raise RuntimeError("DEMO search unavailable")
     print(f"DEMO search {round((time.monotonic() - start) * 1000)} ms")
@@ -193,16 +206,38 @@ def fingerprint(c):
 
 def check_model(c, expected, proc=Path("/proc")):
     found = set()
-    model = str(Path(c["model_dir"]).resolve()) + "/"
+    # /proc maps the target blob of a cached symlink, often without any extension.
+    weights = set()
+    for file in Path(c["model_dir"]).glob("*.safetensors"):
+        stat = file.stat()
+        weights.add((os.major(stat.st_dev), os.minor(stat.st_dev), stat.st_ino))
+    if not weights:
+        raise RuntimeError("No model weights found")
+
+    def matches(row):
+        fields = row.split(None, 5)
+        if len(fields) < 6 or fields[4] == "0":
+            return False
+        major, minor = fields[3].split(":")
+        return (int(major, 16), int(minor, 16), int(fields[4])) in weights
+
     for maps in proc.glob("[0-9]*/maps"):
         try:
             with maps.open(errors="replace") as rows:
-                if any(model in row and ".safetensors" in row for row in rows):
+                if any(matches(row) for row in rows):
                     found.add(maps.parent.name)
         except (FileNotFoundError, ProcessLookupError):
             continue
     if found != ({expected} if expected else set()):
         raise RuntimeError("Unexpected model processes")
+
+
+def check_running_model(c):
+    pid = subprocess.check_output(["systemctl", "show", c["search_unit"], "-p", "MainPID", "--value"],
+                                  text=True, timeout=10).strip()
+    if not pid.isdigit() or int(pid) == 0:
+        raise RuntimeError("Search is not running")
+    check_model(c, pid)
 
 
 def healthy(c):
@@ -215,11 +250,11 @@ def healthy(c):
             if time.monotonic() >= deadline:
                 raise
             time.sleep(1)
-    subprocess.run(["systemctl", "is-active", c["web_unit"], c["search_unit"]], check=True, timeout=10)
-    pid = subprocess.check_output(["systemctl", "show", c["search_unit"], "-p", "MainPID", "--value"],
-                                  text=True, timeout=10).strip()
-    check_model(c, pid)
-    subprocess.run(["systemctl", "show", c["web_unit"], c["search_unit"], "-p", "Id", "-p",
+    units = (c["router_unit"], c["web_unit"], c["search_unit"])
+    for unit in units:
+        subprocess.run(["systemctl", "is-active", unit], check=True, timeout=10)
+    check_running_model(c)
+    subprocess.run(["systemctl", "show", *units, "-p", "Id", "-p",
                     "MainPID", "-p", "NRestarts", "-p", "MemoryCurrent", "-p", "MemoryPeak"],
                    check=True, timeout=10)
 
@@ -235,17 +270,30 @@ def release(c, name):
     return path
 
 
-def switch(c, target):
+def switch(c, target, folder, *, restoring=False):
     web, search = c["web_unit"], c["search_unit"]
-    subprocess.run(["systemctl", "stop", web, search], check=True, timeout=120)
-    check_model(c, None)
-    initialize(c, target)
     current = Path(c["root"]) / "current"
+    started = folder / "init-started"
+    if restoring and not started.exists() and current.resolve() == target:
+        # No registry change to undo. Keep the web available during search recovery.
+        subprocess.run(["systemctl", "start", web], check=True, timeout=120)
+        subprocess.run(["systemctl", "stop", search], check=True, timeout=120)
+    else:
+        subprocess.run(["systemctl", "stop", web, search], check=True, timeout=120)
+        if not restoring:
+            check_model(c, None)
+            started.touch()
+        initialize(c, target)
+        point_current(current, target)
+    check_model(c, None)
+    subprocess.run(["systemctl", "start", search, web], check=True, timeout=120)
+
+
+def point_current(current, target):
     staging = current.with_name(".next")
     staging.unlink(missing_ok=True)
     staging.symlink_to(target)
     staging.replace(current)
-    subprocess.run(["systemctl", "start", search, web], check=True, timeout=120)
 
 
 def pending(c):
@@ -259,7 +307,14 @@ def rollback(c, token=None):
     state = json.loads(path.read_text())
     if token and state["token"] != token:
         return  # timer from an older deployment
-    switch(c, release(c, state["old"]))
+    old = release(c, state["old"])
+    try:
+        switch(c, old, path.parent / state["token"], restoring=True)
+    except Exception:
+        # A persistent search or init failure must not strand the old web offline.
+        if (Path(c["root"]) / "current").resolve() == old:
+            subprocess.run(["systemctl", "start", c["web_unit"]], check=True, timeout=120)
+        raise
     healthy(c)
     path.unlink()
     print("Restored previous DEMO release")
@@ -276,8 +331,10 @@ def deploy(c, name):
         raise ValueError("Expected a different release and a valid current symlink")
     if (old / "db/schema.sql").read_bytes() != (new / "db/schema.sql").read_bytes():
         raise ValueError("Schema changes require a reviewed migration")
+    check_routing(c)
     folder = backup(c)
     print("Verified backup", folder)
+    check_running_model(c)
     before = fingerprint(c)
     config = folder / "settings.json"
     config.write_text(json.dumps(c))
@@ -290,7 +347,7 @@ def deploy(c, name):
                    check=True, timeout=15)
     os.link(marker, path)
     try:
-        switch(c, new)
+        switch(c, new, folder)
         if fingerprint(c) != before:
             raise RuntimeError("Graph changed during upgrade")
         healthy(c)

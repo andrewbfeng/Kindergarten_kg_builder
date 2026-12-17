@@ -6,6 +6,8 @@
   "challenge_dir": "/var/www/example",
   "web_port": 18001,
   "demo_port": 18002,
+  "router_port": 18003,
+  "router_unit": "example-router",
   "web_unit": "example-demo",
   "search_unit": "example-search",
   "live_unit": "example-live",

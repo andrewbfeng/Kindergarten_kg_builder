@@ -1,4 +1,6 @@
 """Adapter for the isolated DEMO web and search services."""
+from datetime import timedelta
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -24,6 +26,30 @@ def configure_database():
         user=os.environ["KG_DB_USER"], password=credential("database"))
 
 
+def create_router():
+    """Always-on session check, independent of both versioned DEMO processes."""
+    from flask import Flask, abort, request, session
+
+    app = Flask(__name__, static_folder=None)
+    app.secret_key = credential("signer")
+    app.config.update(PERMANENT_SESSION_LIFETIME=timedelta(hours=12), SESSION_REFRESH_EACH_REQUEST=False)
+    stamp = hashlib.sha256(credential("stamp").encode()).hexdigest()
+
+    @app.get("/_kg_route")
+    def route():
+        if app.config["SESSION_COOKIE_NAME"] not in request.cookies:
+            return "", 204, {"X-KG-Route": "legacy"}
+        account = session.get("account")
+        if not account:
+            abort(403)
+        if account == "DEMO" and session.get("stamp") != stamp:
+            abort(403)
+        # The selected upstream still validates its own session and account.
+        return "", 204, {"X-KG-Route": "demo" if account == "DEMO" else "legacy"}
+
+    return app
+
+
 def create_app():
     from flask import abort, request, session
     from webapp import create_app as teacher_app
@@ -38,8 +64,12 @@ def create_app():
         # webapp.protect has already checked the signature and current account stamp.
         demo = session.get("account") == "DEMO"
         if request.path == "/_kg_route":
-            if not demo and app.session_interface.open_session(app, request).get("account") == "DEMO":
-                abort(403)  # Never send a stale DEMO session to the legacy database.
+            if not demo and app.config["SESSION_COOKIE_NAME"] in request.cookies:
+                # protect() clears non-DEMO sessions. Distinguish a signed live
+                # account from a stale DEMO cookie or a mismatched signing key.
+                original = app.session_interface.open_session(app, request)
+                if not original.get("account") or original["account"] == "DEMO":
+                    abort(403)
             return "", 204, {"X-KG-Route": "demo" if demo else "legacy"}
         if not demo or request.path not in ("/", "/api/graph", "/api/search"):
             abort(403)

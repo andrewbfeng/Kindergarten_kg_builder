@@ -32,3 +32,4 @@ id_ed25519
 !/deploy/demo/common.inc
 !/deploy/demo/web.service
 !/deploy/demo/search.service
+!/deploy/demo/router.service

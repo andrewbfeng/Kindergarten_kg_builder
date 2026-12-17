@@ -233,6 +233,7 @@ def test_health_distinguishes_protected_root_from_authenticated_search(installat
 
     def probe(route="demo", available=True, anonymous=403):
         client.getresponse.side_effect = [
+            response(200, body=b'<body data-cloud="true" data-account="DEMO">'), response(204, "demo"),
             response(anonymous), response(204, "legacy"), response(204, route),
             response(200, body=b'data-account="DEMO" data-search="true"'),
             response(200), response(200, body=json.dumps({"available": available, "ids": []}).encode())]
@@ -257,9 +258,11 @@ def rollout(installation, monkeypatch, tmp_path):
 
     def record(event):
         events.append(event)
+    monkeypatch.setattr(ops, "check_routing", lambda c: None)
     monkeypatch.setattr(ops, "backup", lambda c: record("backup") or backup_dir)
     monkeypatch.setattr(ops, "initialize", lambda c, p: record("init " + p.name))
     monkeypatch.setattr(ops, "fingerprint", lambda c: "same")
+    monkeypatch.setattr(ops.subprocess, "check_output", lambda *a, **kw: "101\n")
     monkeypatch.setattr(ops, "check_model", lambda c, pid: record("model check"))
     monkeypatch.setattr(ops, "healthy", lambda c: record("health " + current.resolve().name))
     monkeypatch.setattr(ops.subprocess, "run", lambda args, **kw: record(" ".join(args)))
@@ -366,12 +369,20 @@ def test_failed_backup_does_not_arm_or_stop(rollout, monkeypatch):
     assert not events and not ops.pending(cfg).exists()
 
 
+def mapping_for(file):
+    s = file.stat()
+    return f"1000-2000 r--p 00000000 {os.major(s.st_dev):02x}:{os.minor(s.st_dev):02x} {s.st_ino} {file}\n"
+
+
 def test_worker_count_blocks_overlapping_model(installation, tmp_path):
     import demo_ops as ops
     proc = tmp_path / "proc"
+    installation["model_dir"] = str(tmp_path)
+    weights = tmp_path / "weights.safetensors"
+    weights.touch()
     for pid in ("101", "202"):
         (proc / pid).mkdir(parents=True)
-        (proc / pid / "maps").write_text(installation["model_dir"] + "/weights.safetensors\n")
+        (proc / pid / "maps").write_text(mapping_for(weights))
     with pytest.raises(RuntimeError):
         ops.check_model(installation, "101", proc)
     (proc / "202/maps").write_text("")
@@ -445,3 +456,189 @@ def test_wrong_timer_is_not_accepted_after_expiry(rollout, monkeypatch):
     with pytest.raises(RuntimeError):
         ops.accept(cfg)
     assert current.resolve().name == "first"
+
+
+def test_model_check_follows_cached_shards_and_counts_processes(installation, tmp_path):
+    import demo_ops as ops
+    model = tmp_path / "snapshot"
+    model.mkdir()
+    installation["model_dir"] = str(model)
+    blob = tmp_path / "cache" / "abc123"
+    blob.parent.mkdir()
+    blob.write_bytes(b"weights")
+    (model / "part-1.safetensors").symlink_to(blob)
+    mapping = mapping_for(blob)
+    proc = tmp_path / "proc"
+    (proc / "101").mkdir(parents=True)
+    (proc / "101/maps").write_text(mapping * 2)
+    ops.check_model(installation, "101", proc)
+    with pytest.raises(RuntimeError):
+        ops.check_model(installation, None, proc)
+    (proc / "202").mkdir()
+    (proc / "202/maps").write_text(mapping)
+    with pytest.raises(RuntimeError):
+        ops.check_model(installation, "101", proc)
+
+
+def test_unknown_signature_never_routes_a_login_to_the_legacy_database(credentials, monkeypatch):
+    import demo_gate
+    from flask import Flask
+
+    monkeypatch.setattr(os, "environ", os.environ.copy())
+    client = demo_gate.create_app().test_client()
+    issuer = Flask(__name__)
+    issuer.secret_key = secrets.token_hex()
+    signer = issuer.session_interface.get_signing_serializer(issuer)
+    cookie = signer.dumps({"account": "DEMO", "stamp": secrets.token_hex()})
+    client.set_cookie("session", cookie)
+    response = client.get("/_kg_route")
+    assert response.status_code == 403
+    assert "X-KG-Route" not in response.headers
+
+
+def test_independent_router_checks_login_sessions_without_database_or_demo_web(credentials, monkeypatch):
+    import demo_gate
+    from webapp import create_app
+    from werkzeug.security import generate_password_hash
+
+    signer = secrets.token_hex()
+    stamp = generate_password_hash("DEMO-local")
+    monkeypatch.setenv("KG_WEB_SECRET", signer)
+    monkeypatch.setenv("KG_TEACHER_HASH", generate_password_hash("local-admin"))
+    monkeypatch.setenv("KG_ACCESS_HASHES", json.dumps({"DEMO": stamp, "T01": generate_password_hash("T01-test")}))
+    monkeypatch.setenv("KG_DEMO_DSN", "dbname=unused")
+    login = create_app().test_client()
+    (credentials / "signer").write_text(signer)
+    (credentials / "stamp").write_text(stamp)
+    (credentials / "database").unlink()
+    router = demo_gate.create_router().test_client()
+    assert router.get("/_kg_route").headers["X-KG-Route"] == "legacy"
+    for code, expected in (("local-admin", "legacy"), ("T01-test", "legacy"), ("DEMO-local", "demo")):
+        assert login.post("/login", data={"password": code}).status_code == 303
+        router.set_cookie("session", login.get_cookie("session").value)
+        response = router.get("/_kg_route", headers={"X-KG-Account": "DEMO"})
+        assert response.status_code == 204 and response.headers["X-KG-Route"] == expected
+    assert router.get("/api/graph").status_code == 404
+    for file in ("stamp", "signer"):
+        (credentials / file).write_text(secrets.token_hex())
+        other = demo_gate.create_router().test_client()
+        other.set_cookie("session", login.get_cookie("session").value)
+        assert other.get("/_kg_route").status_code == 403
+
+
+def test_nginx_keeps_identity_service_outside_demo_restart(config, tmp_path):
+    import demo_ops as ops
+    ops.render(config, tmp_path)
+    nginx = (tmp_path / "demo.conf").read_text()
+    assert f'127.0.0.1:{config["router_port"]}/_kg_route' in nginx
+    unit = (tmp_path / (config["router_unit"] + ".service")).read_text()
+    assert "demo_gate:create_router()" in unit
+    assert "current" not in unit and "database:" not in unit and "KG_DB" not in unit
+    for key, value in (("router_unit", config["web_unit"]), ("router_unit", config["live_unit"]),
+                       ("router_port", config["demo_port"]), ("router_port", config["web_port"])):
+        with pytest.raises(ValueError):
+            ops.validate({**config, key: value})
+
+
+@pytest.mark.parametrize("wrong", ["issuer", "router", None])
+def test_health_checks_cookie_against_login_service_and_real_router(installation, monkeypatch, wrong):
+    import demo_ops as ops
+    from unittest.mock import MagicMock
+    cfg = installation
+    ports = []
+
+    def connection(host, port, timeout):
+        ports.append(port)
+        client = MagicMock()
+        response = client.getresponse.return_value
+        response.status = 200 if port == cfg["web_port"] else 204
+        response.read.return_value = (b'login' if wrong == 'issuer' else
+                                      b'<body data-cloud="true" data-account="DEMO">')
+        response.getheader.return_value = 'legacy' if wrong == 'router' else 'demo'
+        return client
+
+    monkeypatch.setattr(ops, "HTTPConnection", connection)
+    if wrong:
+        with pytest.raises(RuntimeError):
+            ops.check_routing(cfg)
+    else:
+        ops.check_routing(cfg)
+        assert ports == [cfg["web_port"], cfg["router_port"]]
+
+
+def test_disagreeing_session_configuration_blocks_rollout_before_stop(rollout, monkeypatch):
+    import demo_ops as ops
+    cfg, current, events = rollout
+
+    def mismatch(c):
+        raise RuntimeError("signature mismatch")
+
+    monkeypatch.setattr(ops, "check_routing", mismatch)
+    with pytest.raises(RuntimeError, match="signature mismatch"):
+        ops.deploy(cfg, "second")
+    assert not events and not ops.pending(cfg).exists()
+
+
+def test_extra_model_blocks_rollout_before_stopping_services(rollout, monkeypatch):
+    import demo_ops as ops
+    cfg, current, events = rollout
+
+    def duplicate(c, pid):
+        events.append(f"check {pid}")
+        raise RuntimeError("duplicate")
+
+    monkeypatch.setattr(ops, "check_model", duplicate)
+    with pytest.raises(RuntimeError, match="duplicate"):
+        ops.deploy(cfg, "second")
+    assert "check 101" in events
+    assert not any(s.startswith(("systemctl stop", "systemd-run", "init ")) for s in events)
+    assert not ops.pending(cfg).exists() and current.resolve().name == "first"
+
+
+@pytest.mark.parametrize("fault", ["model", "init"])
+def test_failed_rollback_recovers_old_web_and_allows_retry(rollout, monkeypatch, fault):
+    import demo_ops as ops
+    cfg, current, events = rollout
+
+    def check(c, pid):
+        if pid is None:
+            raise RuntimeError("model")
+
+    def init(c, release):
+        events.append("init " + release.name)
+        raise RuntimeError("init")
+
+    with monkeypatch.context() as failure:
+        if fault == "model":
+            failure.setattr(ops, "check_model", check)
+        else:
+            failure.setattr(ops, "initialize", init)
+        with pytest.raises(RuntimeError, match=fault):
+            ops.deploy(cfg, "second")
+    assert current.resolve().name == "first" and ops.pending(cfg).exists()
+    assert "systemctl start example-demo" in events
+    assert not any("start" in s and "example-search" in s for s in events)
+    assert "example-router" not in str(events) and "example-live" not in str(events)
+    ops.rollback(cfg)
+    assert not ops.pending(cfg).exists() and "health first" in events
+    assert "systemctl start example-search example-demo" in events
+    if fault == "model":
+        assert not any(s.startswith("init ") for s in events)
+
+
+@pytest.mark.parametrize("inactive", ["router_unit", "web_unit", "search_unit"])
+def test_healthy_requires_each_service_to_be_active(installation, monkeypatch, inactive):
+    import demo_ops as ops
+    from subprocess import CalledProcessError
+    cfg = installation
+    monkeypatch.setattr(ops, "probe", lambda c: None)
+    monkeypatch.setattr(ops, "check_running_model", lambda c: None)
+
+    def run(args, **kwargs):
+        # systemctl is-active succeeds if any listed unit is active.
+        if args[1:] == ["is-active", cfg[inactive]] and kwargs.get("check"):
+            raise CalledProcessError(3, args)
+
+    monkeypatch.setattr(ops.subprocess, "run", run)
+    with pytest.raises(CalledProcessError):
+        ops.healthy(cfg)
