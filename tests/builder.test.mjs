@@ -424,3 +424,66 @@ test('an import cannot put inline media into an activity address field', async (
     await browser.close();
   }
 });
+
+test('four case subtypes are offered and editing a legacy case preserves its classification', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.goto(URL_);
+    await page.click('#btn-add-node');
+    const choices = page.locator('#f__subtype option:enabled:not([value=""])');
+    const names = ['幼儿成长主题活动','魔方空间探究活动','四季节气节庆活动','兴趣培育社团活动'];
+    assert.deepEqual((await choices.allTextContents()).map(s => s.split(' · ')[0]), names);
+    await page.click('#m-cancel');
+    await page.evaluate(() => {
+      nodeById('cs-nap').subtype = 'DailyCare';
+      save();
+    });
+    await page.reload();
+    await page.evaluate(() => select('cs-nap'));
+    assert.match(await page.textContent('#detail .subtype'), /生活照料/);
+    await page.click('#btn-edit');
+    assert.equal(await page.inputValue('#f__subtype'), 'DailyCare');
+    assert.equal(await choices.count(), 4);
+    await page.fill('#f_name', '旧午睡案例');
+    await page.click('#m-save');
+    assert.equal(await page.evaluate(() => nodeById('cs-nap').subtype), 'DailyCare');
+    await page.click('#btn-edit');
+    await page.selectOption('#f__subtype', 'ChildGrowthTheme');
+    await page.click('#m-save');
+    assert.equal(await page.evaluate(() => nodeById('cs-nap').subtype), 'ChildGrowthTheme');
+  } finally {
+    await browser.close();
+  }
+});
+
+test('case form and subtype are independent, including imported theme cases', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.goto(URL_);
+    const old = {id:'legacy', label:'Case', subtype:'Festival',
+      props:{name:'过端午',purpose:'体验节俗',case_format:'主题活动'}};
+    await page.click('#btn-import');
+    await page.fill('#i-text', JSON.stringify({nodes:[old], edges:[]}));
+    await page.click('#i-paste');
+    await page.click('#imp-replace');
+    await page.evaluate(() => select('legacy'));
+    await page.click('#btn-edit');
+    assert.deepEqual(await page.locator('#f_case_format option').allTextContents(), ['—','主题式活动','项目式学习']);
+    assert.equal(await page.inputValue('#f_case_format'), '主题式活动');
+    await page.selectOption('#f__subtype', 'SeasonalFestival');
+    await page.click('#m-save');
+    await page.reload();
+    await page.evaluate(() => select('legacy'));
+    await page.click('#btn-edit');
+    assert.equal(await page.inputValue('#f_case_format'), '主题式活动');
+    await page.selectOption('#f_case_format', '项目式学习');
+    await page.click('#m-save');
+    const saved = await page.evaluate(() => nodeById('legacy'));
+    assert.equal(saved.subtype, 'SeasonalFestival');
+    assert.equal(saved.props.case_format, '项目式学习');
+  } finally {
+    await browser.close();
+  }
+});

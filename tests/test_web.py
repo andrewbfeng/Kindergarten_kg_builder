@@ -210,4 +210,7 @@ def test_activity_save_validates_choices_and_keeps_addresses(client, monkeypatch
     assert client.put("/api/graph", json=data).status_code == 200
     saved = client.get("/api/graph").json["graph"]
     assert next(n for n in saved["nodes"] if n["id"] == "a")["props"] == activity
+    assert next(n for n in saved["nodes"] if n["id"] == "c")["props"]["case_format"] == "主题式活动"
+    with kg.connect() as conn:
+        assert conn.execute("SELECT props->>'case_format' FROM kg_node WHERE id='c'").fetchone() == ("主题式活动",)
     assert saved["edges"] == data["graph"]["edges"]
