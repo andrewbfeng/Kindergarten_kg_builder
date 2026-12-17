@@ -37,9 +37,11 @@ def valid_graph(graph):
             props = row.get("props", {})
             if not isinstance(props, dict):
                 return False
-            if any(not isinstance(v, str) and not (isinstance(v, list) and all(isinstance(t, str) for t in v))
-                   for v in props.values()):
-                return False
+            for field, value in props.items():
+                if kind == "nodes" and row.get("label") == "Case" and field == "theme_network":
+                    continue  # kg.validate checks the branch and idea structure.
+                if not isinstance(value, str) and not (isinstance(value, list) and all(isinstance(t, str) for t in value)):
+                    return False
             if kind == "nodes":
                 if not isinstance(row.get("label"), str) or not isinstance(row.get("subtype"), (str, type(None))):
                     return False
@@ -50,7 +52,8 @@ def valid_graph(graph):
                     return False
                 for field in spec["properties"]:
                     value = props.get(field["key"])
-                    if value is not None and isinstance(value, list) != bool(field.get("multi") or field["type"] == "tags"):
+                    multiple = field.get("multi") or field["type"] in ("tags", "mindmap")
+                    if value is not None and isinstance(value, list) != bool(multiple):
                         return False
             elif not all(isinstance(row.get(k), str) for k in ("type", "from", "to")) or row["from"] == row["to"]:
                 return False

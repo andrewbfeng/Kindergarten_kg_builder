@@ -28,16 +28,16 @@ Enter stable things first, so cases can link to them instead of creating duplica
 ## Questions per case (ask in this order; each maps to a field or link)
 
 **Case itself → properties**
-1. What is the activity called? In which part of the day? → *name, subtype*
-2. Why do you do it? What should the children get from it? → *purpose* \*
-3. Which age group? Which development domain? → *age_group, domain*
-4. Walk me through it step by step. → *steps*
-5. How long does it take? Whole class or small group? → *duration, group_size*
-6. What did you expect, and what actually happened? Any numbers or observations? → *expected_outcome, actual_outcome*
-7. What must a new teacher be careful about? → *key_points*
-8. Is it a draft, a trial or a proven best practice? → *maturity*
+1. What is the case called? Which subtype and form fit it? → *name, subtype, case_format*
+2. What question, interest or experience sparked it? → *origin*
+3. What should children gain? → *purpose* \*
+4. Which age group and development domains does it cover? → *age_group, domain*
+5. What activities could we try? How could we organize them? What questions could children explore? Add ideas under each branch or create a new one. → *theme_network*
+6. What did children discover? What would you change next time? → *summary_reflection*
+7. What stage has the case reached (草稿, 试行, 结项 or 获奖)? → *maturity*
 
 **Links (select the case, then use the "＋ 添加" buttons in the right panel)**
+8. Which sessions actually took place, and in what order? → HAS_ACTIVITY
 9. **Resources**: what room, equipment, materials, tools or people does it need? Is each one essential or optional? Could something replace it? → USES_RESOURCE
 10. **Guiding principles**: which rule or guideline does this satisfy? Is any safety bottom line involved? → GOVERNED_BY
 11. **Philosophy**: which of our principles does this show? How? → ALIGNS_WITH

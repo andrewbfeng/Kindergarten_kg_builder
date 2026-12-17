@@ -51,6 +51,18 @@ def node_props(n: dict) -> dict:
 
 
 # --------------------------------------------------------------------- validate
+def valid_mindmap(value) -> bool:
+    def text(item):
+        return isinstance(item, str) and bool(item.strip())
+
+    return isinstance(value, list) and all(
+        isinstance(branch, dict) and branch.keys() == {"title", "ideas"}
+        and text(branch["title"]) and isinstance(branch["ideas"], list)
+        and all(text(idea) for idea in branch["ideas"])
+        for branch in value
+    )
+
+
 def validate(graph: dict, *, draft: bool = False) -> list[str]:
     """Return a list of problems; empty list means the graph fits the ontology."""
     errors: list[str] = []
@@ -75,7 +87,11 @@ def validate(graph: dict, *, draft: bool = False) -> list[str]:
         for p in spec["properties"]:
             key = p["key"]
             value = props.get(key)
-            if key in ("case_format", "organization") and value is not None and value not in p["options"]:
+            if p["type"] == "mindmap" and key in props and not valid_mindmap(value):
+                errors.append(f"{nid}: invalid branches for {key}")
+            legacy = key == "maturity" and value == "最佳实践"
+            if (key in ("case_format", "organization", "maturity") and value is not None
+                    and not legacy and value not in p["options"]):
                 errors.append(f"{nid}: invalid choice for {key}")
             if p["type"] == "references" and value is not None:
                 if not isinstance(value, list) or any(
@@ -116,7 +132,9 @@ def node_content(n: dict) -> str:
         v = props.get(p["key"])
         if p["type"] == "references" or v in (None, "", []):
             continue
-        if isinstance(v, list):
+        if p["type"] == "mindmap":
+            v = "\n".join(branch["title"] + "：" + "、".join(branch["ideas"]) for branch in v)
+        elif isinstance(v, list):
             v = "、".join(map(str, v))
         parts.append(f"{p['zh']}: {v}")
     return "\n".join(parts)
@@ -295,6 +313,9 @@ def to_cypher(graph: dict) -> str:
         out.append(f"CREATE CONSTRAINT {label.lower()}_id IF NOT EXISTS FOR (n:{label}) REQUIRE n.id IS UNIQUE;")
     for n in graph["nodes"]:
         props = {"id": n["id"], "subtype": n.get("subtype"), **node_props(n)}
+        if "theme_network" in props:
+            # Neo4j properties cannot contain nested maps.
+            props["theme_network"] = json.dumps(props["theme_network"], ensure_ascii=False)
         extra = f":{n['subtype']}" if n.get("subtype") else ""
         out.append(f"MERGE (n:{n['label']} {{id: {cypher_value(n['id'])}}}) SET n{extra} SET n += {cypher_map(props)};")
     labels = {n["id"]: n["label"] for n in graph["nodes"]}

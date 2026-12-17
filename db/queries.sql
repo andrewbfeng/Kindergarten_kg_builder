@@ -18,10 +18,10 @@ SELECT DISTINCT t.src_name FROM kg_triple t JOIN parts p ON t.dst = p.id WHERE t
 -- 4. Cases still missing links (use in review meetings)
 SELECT * FROM kg_case_gaps WHERE no_resource OR no_principle OR no_philosophy OR no_theory;
 
--- 5. Filter on properties: best-practice cases for 小班 in the 健康 domain
---    Cypher: MATCH (c:Case) WHERE c.maturity='最佳实践' AND '小班 3-4' IN c.age_group RETURN c.name
+-- 5. Filter on properties: completed cases for 小班 in the 健康 domain
+--    Cypher: MATCH (c:Case) WHERE c.maturity='结项' AND '小班 3-4' IN c.age_group RETURN c.name
 SELECT name FROM kg_node
-WHERE label = 'Case' AND props @> '{"maturity":"最佳实践","age_group":["小班 3-4"],"domain":["健康"]}';
+WHERE label = 'Case' AND props @> '{"maturity":"结项","age_group":["小班 3-4"],"domain":["健康"]}';
 
 -- 6. 2-hop neighbourhood (what the visualizer shows when you focus a node)
 SELECT n.label, n.name, h.hops FROM kg_neighbourhood('cs-nap', 2) h JOIN kg_node n ON n.id = h.node_id ORDER BY h.hops;

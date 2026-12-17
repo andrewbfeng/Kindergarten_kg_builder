@@ -106,3 +106,42 @@ def test_legacy_case_format_is_canonical_in_search_text_and_cypher():
     assert '`case_format`: "主题式活动"' in kg.to_cypher({"nodes": [case], "edges": []})
     case["props"]["case_format"] = "其他"
     assert any("invalid choice for case_format" in e for e in kg.validate({"nodes": [case]}))
+
+
+def test_case_planning_fields_and_maturity(sample):
+    fields = {p["key"]: p for p in kg.ONTOLOGY["labels"]["Case"]["properties"]}
+    assert set(fields) == {"name", "case_format", "origin", "purpose", "age_group", "domain",
+                           "theme_network", "summary_reflection", "teacher", "maturity"}
+    assert fields["origin"]["zh"] == "案例缘起"
+    assert fields["summary_reflection"]["zh"] == "案例总结与反思"
+    assert fields["theme_network"]["type"] == "mindmap"
+    assert fields["theme_network"]["branches"] == ["主要活动", "活动形式", "关键问题"]
+    assert fields["maturity"]["options"] == ["草稿", "试行", "结项", "获奖"]
+    assert fields["maturity"]["default"] == "草稿"
+    cases = [n["props"] for n in sample["nodes"] if n["label"] == "Case"]
+    assert all(p.keys() <= fields.keys() and p["maturity"] in fields["maturity"]["options"] for p in cases)
+    assert any(p.get("origin") and p.get("theme_network") and p.get("summary_reflection") for p in cases)
+
+
+def test_case_mindmap_and_maturity_validation(sample):
+    case = next(n for n in sample["nodes"] if n["id"] == "cs-nap")
+    props = case["props"]
+    for stage in ("草稿", "试行", "结项", "获奖", "最佳实践"):
+        props["maturity"] = stage
+        assert kg.validate(sample, draft=True) == []
+    props["maturity"] = "未知"
+    assert any("maturity" in err for err in kg.validate(sample, draft=True))
+    props["maturity"] = "草稿"
+    for bad in ("文字", {}, [1], [{"title": " ", "ideas": ["讨论"]}],
+                [{"title": "问题", "ideas": "不是列表"}], [{"title": "问题", "ideas": [1]}],
+                [{"title": "问题", "ideas": [""]}], [{"title": "问题", "ideas": [], "extra": {}}]):
+        props["theme_network"] = bad
+        assert any("theme_network" in err for err in kg.validate(sample, draft=True)), bad
+
+
+def test_cypher_stores_nested_case_network_as_json(sample):
+    import json
+    graph = kg.to_cypher(sample)
+    case = next(n for n in sample["nodes"] if n["id"] == "cs-nap")
+    network = json.dumps(case["props"]["theme_network"], ensure_ascii=False)
+    assert f"`theme_network`: {json.dumps(network, ensure_ascii=False)}" in graph
