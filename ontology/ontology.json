@@ -5,7 +5,7 @@
     "Case": {
       "zh": "案例",
       "color": "#F2994A",
-      "definition": "What a teacher actually does in a care / education activity. Usually a best practice worth repeating.",
+      "definition": "记录案例从何而来、计划探索什么，以及活动后的发现与反思。",
       "subtypes": {
         "ChildGrowthTheme": "幼儿成长主题活动",
         "CubeSpaceInquiry": "魔方空间探究活动",
@@ -25,20 +25,14 @@
       "properties": [
         {"key": "name", "zh": "案例名称", "type": "text", "required": true},
         {"key": "case_format", "zh": "形式", "type": "enum", "options": ["主题式活动", "项目式学习"]},
-        {"key": "summary", "zh": "简述", "type": "longtext"},
+        {"key": "origin", "zh": "案例缘起", "type": "longtext", "hint": "孩子的哪个问题、兴趣或生活经历引发了这次活动？"},
         {"key": "purpose", "zh": "目的/目标", "type": "longtext", "required": true, "hint": "Why do we do this? What should children gain?"},
         {"key": "age_group", "zh": "适用年龄段", "type": "enum", "options": ["小班 3-4", "中班 4-5", "大班 5-6", "托班 2-3", "混龄"], "multi": true},
         {"key": "domain", "zh": "发展领域", "type": "enum", "options": ["健康", "语言", "社会", "科学", "艺术"], "multi": true},
-        {"key": "steps", "zh": "实施步骤", "type": "longtext", "hint": "Step 1 … Step 2 … (one per line)"},
-        {"key": "duration", "zh": "时长", "type": "text", "hint": "e.g. 20 min"},
-        {"key": "group_size", "zh": "组织形式/人数", "type": "text", "hint": "whole class / small group / individual"},
-        {"key": "expected_outcome", "zh": "预期成效", "type": "longtext"},
-        {"key": "actual_outcome", "zh": "实际成效", "type": "longtext", "hint": "What actually happened, observed evidence"},
-        {"key": "key_points", "zh": "关键要点/注意事项", "type": "longtext"},
-        {"key": "reflection", "zh": "反思与改进", "type": "longtext"},
+        {"key": "theme_network", "zh": "主题网络", "type": "mindmap", "branches": ["主要活动", "活动形式", "关键问题"]},
+        {"key": "summary_reflection", "zh": "案例总结与反思", "type": "longtext", "hint": "孩子有哪些发现？下次会如何调整？"},
         {"key": "teacher", "zh": "提供教师", "type": "text"},
-        {"key": "maturity", "zh": "成熟度", "type": "enum", "options": ["草稿", "试行", "最佳实践"], "default": "草稿"},
-        {"key": "tags", "zh": "标签", "type": "tags"}
+        {"key": "maturity", "zh": "成熟度", "type": "enum", "options": ["草稿", "试行", "结项", "获奖"], "default": "草稿"}
       ]
     },
     "Activity": {
