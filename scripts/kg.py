@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -63,6 +64,16 @@ def validate(graph: dict, *, draft: bool = False) -> list[str]:
             errors.append(f"{nid}: unknown subtype {n['subtype']!r} for {n['label']}")
         props = n.get("props", {})
         for p in spec["properties"]:
+            key = p["key"]
+            value = props.get(key)
+            if key in ("case_format", "organization") and value is not None and value not in p["options"]:
+                errors.append(f"{nid}: invalid choice for {key}")
+            if p["type"] == "references" and value is not None:
+                if not isinstance(value, list) or any(
+                    not isinstance(ref, str) or not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s/]\S*", ref)
+                    for ref in value
+                ):
+                    errors.append(f"{nid}: expected a list of addresses for {key}")
             if p.get("required") and (not draft or p["key"] == "name") and not props.get(p["key"]):
                 errors.append(f"{nid} ({props.get('name', '?')}): missing required property '{p['key']}' ({p['zh']})")
     seen = set()
@@ -93,7 +104,7 @@ def node_content(n: dict) -> str:
     parts = [f"[{spec['zh']}/{n['label']}" + (f"/{n['subtype']}" if n.get("subtype") else "") + "]"]
     for p in spec["properties"]:
         v = n.get("props", {}).get(p["key"])
-        if v in (None, "", []):
+        if p["type"] == "references" or v in (None, "", []):
             continue
         if isinstance(v, list):
             v = "、".join(map(str, v))

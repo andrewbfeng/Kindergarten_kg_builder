@@ -1,5 +1,5 @@
 {
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Kindergarten knowledge graph ontology. Labels = node classes (Neo4j labels), subtypes = sub-nodes / categories, properties = attributes, relationships = typed edges with allowed source/target labels.",
   "labels": {
     "Case": {
@@ -18,6 +18,7 @@
       },
       "properties": [
         {"key": "name", "zh": "案例名称", "type": "text", "required": true},
+        {"key": "case_format", "zh": "案例形式", "type": "enum", "options": ["主题活动", "项目式学习"]},
         {"key": "summary", "zh": "简述", "type": "longtext"},
         {"key": "purpose", "zh": "目的/目标", "type": "longtext", "required": true, "hint": "Why do we do this? What should children gain?"},
         {"key": "age_group", "zh": "适用年龄段", "type": "enum", "options": ["小班 3-4", "中班 4-5", "大班 5-6", "托班 2-3", "混龄"], "multi": true},
@@ -32,6 +33,27 @@
         {"key": "teacher", "zh": "提供教师", "type": "text"},
         {"key": "maturity", "zh": "成熟度", "type": "enum", "options": ["草稿", "试行", "最佳实践"], "default": "草稿"},
         {"key": "tags", "zh": "标签", "type": "tags"}
+      ]
+    },
+    "Activity": {
+      "zh": "活动",
+      "color": "#00857A",
+      "definition": "一次具体活动。主题活动可包含不同类目的活动，项目式学习可按问题逐次深入。",
+      "subtypes": {},
+      "properties": [
+        {"key": "name", "zh": "活动名称", "type": "text", "required": true},
+        {"key": "category", "zh": "活动类目", "type": "text", "hint": "老师自填，如参访、饲养、搭建"},
+        {"key": "time", "zh": "活动时间", "type": "text", "hint": "如 2026-05-08 09:30–10:00"},
+        {"key": "location", "zh": "活动地点", "type": "text"},
+        {"key": "organization", "zh": "组织形式", "type": "enum", "options": ["个别", "小组", "集体", "亲子"]},
+        {"key": "question", "zh": "探究问题", "type": "longtext", "hint": "这次想解决什么问题？"},
+        {"key": "content", "zh": "活动内容", "type": "longtext"},
+        {"key": "photos", "zh": "活动记录 · 照片地址", "type": "references", "multi": true},
+        {"key": "videos", "zh": "活动记录 · 录像地址", "type": "references", "multi": true},
+        {"key": "audio", "zh": "活动记录 · 音频地址", "type": "references", "multi": true},
+        {"key": "dialogue", "zh": "语言表征 · 师幼对话", "type": "longtext", "hint": "请隐去姓名等个人信息"},
+        {"key": "work_description", "zh": "作品表征 · 作品说明", "type": "longtext", "hint": "如绘画、泥塑等创作"},
+        {"key": "works", "zh": "作品表征 · 作品地址", "type": "references", "multi": true}
       ]
     },
     "Resource": {
@@ -133,6 +155,14 @@
     }
   },
   "relationships": {
+    "HAS_ACTIVITY": {
+      "zh": "包含活动",
+      "from": ["Case"], "to": ["Activity"],
+      "meaning": "一个案例可以包含多次活动，按开展顺序记录。",
+      "properties": [
+        {"key": "sequence", "zh": "活动次序", "type": "text", "hint": "第几次活动，如 1、2、3"}
+      ]
+    },
     "USES_RESOURCE": {
       "zh": "使用资源",
       "from": ["Case"], "to": ["Resource"],

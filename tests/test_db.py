@@ -65,3 +65,39 @@ def test_example_queries_run(db):
     sql = (kg.ROOT / "db" / "queries.sql").read_text(encoding="utf-8")
     for stmt in [s for s in sql.split(";") if any(l.strip() and not l.strip().startswith("--") for l in s.splitlines())]:
         db.execute(stmt).fetchall()
+
+
+def test_project_activities_round_trip_with_media_and_representations(db):
+    fields = db.execute("SELECT properties FROM kg_label WHERE label = 'Activity'").fetchone()[0]
+    spec = {p["key"]: p for p in fields}
+    assert spec["category"]["type"] == "text"
+    assert spec["organization"]["options"] == ["个别", "小组", "集体", "亲子"]
+    props = {
+        "name": "第二次搭建", "category": "桥梁搭建", "time": "2026-05-08 09:30",
+        "location": "建构区", "organization": "小组", "content": "在桥下加入支撑",
+        "question": "怎样让桥更稳？", "dialogue": "桥中间为什么会塌？",
+        "work_description": "虹桥的绘画和泥塑",
+        "photos": ["s3://school/a,b.jpg", "s3://school/c.jpg"],
+        "videos": ["s3://school/bridge.mp4"], "audio": ["s3://school/talk.m4a"],
+        "works": ["s3://school/drawing.jpg", "https://example.org/clay.jpg"],
+    }
+    assert props.keys() <= spec.keys()
+    for key in ("photos", "videos", "audio", "works"):
+        assert spec[key]["multi"] is True
+    graph = {"nodes": [
+        {"id": "bridge", "label": "Case", "props": {"name": "了解虹桥", "purpose": "探索结构",
+                                                  "case_format": "项目式学习"}},
+        {"id": "first", "label": "Activity", "props": {"name": "第一次搭建", "category": "桥梁搭建"}},
+        {"id": "second", "label": "Activity", "props": props},
+    ], "edges": [
+        {"id": "r1", "type": "HAS_ACTIVITY", "from": "bridge", "to": "first", "props": {"sequence": "1"}},
+        {"id": "r2", "type": "HAS_ACTIVITY", "from": "bridge", "to": "second", "props": {"sequence": "2"}},
+    ]}
+    assert kg.validate(graph) == []
+    with db.transaction(), db.cursor() as cur:
+        kg.upsert_graph(cur, graph)
+        result = kg.read_graph(cur)
+    assert next(n for n in result["nodes"] if n["id"] == "second")["props"] == props
+    assert [e for e in result["edges"] if e["from"] == "bridge"] == graph["edges"]
+    content, = db.execute("SELECT content FROM kg_node WHERE id = 'second'").fetchone()
+    assert all(props[key] in content for key in ("question", "content", "dialogue", "work_description"))

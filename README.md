@@ -1,6 +1,6 @@
 # Kindergarten KG Builder · 幼儿园知识图谱
 
-A knowledge graph of kindergarten practice: **cases**, the **resources** they use, the **guiding principles** that govern them,
+A knowledge graph of kindergarten practice: **cases**, their **activities**, the **resources** they use, the **guiding principles** that govern them,
 the **philosophy** they embody, and the **theory** that supports them.
 It is stored in **PostgreSQL + pgvector** today and modelled as a property graph, so it can move to **Neo4j** later without redesign.
 
@@ -16,8 +16,9 @@ Teachers have individual codes for a shared graph. The demo code opens a separat
 (`start-builder.command` optionally serves it on `http://localhost` instead.)
 
 Your data is saved in your own browser, separately for each address (online, offline file, localhost). Nothing is sent to a server. Use **导出 JSON** / **导入 JSON** to back it up or move it.
-- **＋ 新建节点**: add a case, resource, philosophy, theory or guiding principle, using forms generated from the ontology
-- Select a case to see the four link groups (资源 / 指导原则 / 理念 / 理论). Use **＋ 添加** to link to an existing node or create a new one
+- **＋ 新建节点**: add a case, activity, resource, philosophy, theory or guiding principle, using forms generated from the ontology
+- Choose **主题活动** or **项目式学习** in a case. Under **活动**, use **＋ 添加** to link each session in order. Store only protected media addresses such as `s3://bucket/key`, one per line.
+- Select a case to see the four required link groups (资源 / 指导原则 / 理念 / 理论). Use **＋ 添加** to link to an existing node or create a new one
 - Neo4j-style force graph: drag, zoom, click to highlight neighbours, search, and filter by type or relationship
 - **本体结构 Schema** shows the ontology itself, for explaining the model
 - Red dots and the **待完善案例** panel show cases missing a link

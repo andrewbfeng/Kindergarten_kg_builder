@@ -30,3 +30,10 @@ SELECT n.label, n.name, h.hops FROM kg_neighbourhood('cs-nap', 2) h JOIN kg_node
 --    :q is the instructed query vector from scripts/kg.py search (Qwen3-Embedding-0.6B)
 -- SELECT n.id, n.name, 1 - (n.embedding <=> :q) AS score
 -- FROM kg_node n WHERE n.embedding IS NOT NULL ORDER BY n.embedding <=> :q LIMIT 5;
+
+-- 8. Activities for each case in teaching order, with records and representations in JSONB.
+SELECT c.name AS case_name, c.props->>'case_format' AS case_format,
+       e.props->>'sequence' AS activity_order, a.name AS activity_name, a.props AS activity_details
+FROM kg_edge e JOIN kg_node c ON c.id = e.src JOIN kg_node a ON a.id = e.dst
+WHERE e.type = 'HAS_ACTIVITY'
+ORDER BY c.id, CASE WHEN e.props->>'sequence' ~ '^[0-9]{1,9}$' THEN (e.props->>'sequence')::int END, a.id;

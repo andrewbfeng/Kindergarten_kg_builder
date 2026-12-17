@@ -19,7 +19,7 @@
 - If several instances share it, or you want to ask "who else uses this?", make it a **node** and link to it. Examples: a nap room, a national guideline, Vygotsky's theory.
 - For now, *purpose* and *outcome* are **properties** of Case, as you suggested. Later you can turn common goals (e.g. the five domains of the 指南) into their own `Goal` nodes. That only needs a new label and a new relationship, with no table changes.
 
-## 2. The five node classes
+## 2. The six node classes
 
 Legend: **\*** = required.
 
@@ -40,6 +40,7 @@ What a teacher actually does in a care or education activity. Usually a best pra
 | Property | 中文 | Type | Notes |
 |---|---|---|---|
 | name\* | 案例名称 | text | |
+| case_format | 案例形式 | choice | 主题活动 or 项目式学习, independent of subtype |
 | summary | 简述 | long text | one or two sentences |
 | purpose\* | 目的/目标 | long text | why we do it, what children gain |
 | age_group | 适用年龄段 | multi-choice | 托班 / 小班 / 中班 / 大班 / 混龄 |
@@ -87,15 +88,36 @@ Properties: name\*, issuer, level (国家 / 省市 / 区县 / 集团 / 园所), 
 
 > Record a long document as one node, and each clause you actually use as a `Clause` node linked to it with `PART_OF`. Cases then link to the precise clause.
 
+### 2.6 Activity 活动 (teal)
+
+Each Activity records one session. Teachers enter a free-form category. Use separate nodes for repeated sessions, even if their categories match.
+
+| Property | 中文 | Storage |
+|---|---|---|
+| name* | 活动名称 | text, required |
+| category | 活动类目 | teacher-entered text |
+| time, location | 时间、地点 | text, including date and time ranges |
+| organization | 组织形式 | 个别 / 小组 / 集体 / 亲子 |
+| question, content | 探究问题、活动内容 | long text |
+| photos, videos, audio | 照片、录像、音频 | separate arrays of addresses |
+| dialogue | 语言表征 | anonymized teacher–child dialogue |
+| work_description, works | 作品表征 | description and an array of addresses for drawings, sculptures, etc. |
+
+- **主题活动** — “了解蝴蝶” can include a field trip, raising caterpillars and watching a documentary.
+- **项目式学习** — “了解虹桥” can include two bridge-building sessions. Record each question, such as “为什么会塌？” and “怎样让桥更稳？”, on the corresponding Activity.
+
+Store protected addresses such as `s3://archive/bridge.jpg` or `https://example.org/archive/bridge.jpg`, one per line. The builder stores the addresses as text and never uploads or fetches the files. Keep credentials, signed URLs and identifying details out of the graph. Addresses are included in graph exports and omitted from embedding text.
+
 ## 3. Relationships
 
 | Relationship | 中文 | From → To | Relationship properties | Meaning |
 |---|---|---|---|---|
+| **HAS_ACTIVITY** | 包含活动 | Case → Activity | sequence (活动次序) | Optional, ordered numerically within the case |
 | **USES_RESOURCE** | 使用资源 | Case → Resource | usage, necessity (必需/可选/可替代) | The case needs this resource (e.g. a room with special lights) |
 | **GOVERNED_BY** | 遵循 | Case / Resource / Philosophy → GuidingPrinciple | how | Must comply with this bottom line |
 | **ALIGNS_WITH** | 体现理念 | Case / Resource → Philosophy | how | Lies within the scope of the philosophy |
 | **SUPPORTED_BY** | 理论支撑 | Case / Philosophy / Resource → TheorySupport | step, rationale | The theory justifies the case, or one *step* of it |
-| **PART_OF** | 属于/子项 | X → X (same class) | — | Hierarchy: clause→document, sub-belief→core value, nap case→daily routine |
+| **PART_OF** | 属于/子项 | X → X (same class, except Activity) | — | Hierarchy: clause→document, sub-belief→core value, nap case→daily routine |
 | **RELATED_TO** | 相关 | Case → Case | relation (变式/前置/后续/替代) | Variants, follow-ups and alternatives |
 
 ```

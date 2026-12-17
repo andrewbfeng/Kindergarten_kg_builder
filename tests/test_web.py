@@ -185,3 +185,29 @@ def test_busy_model_leaves_a_web_thread_free_for_saves(client, monkeypatch):
     monkeypatch.setattr(search_service, "lookup", lookup)
     assert client.post("/api/search", json={"q": "午睡"}).json["ids"] == ["cs-nap"]
     assert calls == ["午睡"]
+
+
+@pytest.mark.skipif(not os.getenv("KG_TEST_DSN"), reason="needs disposable database")
+def test_activity_save_validates_choices_and_keeps_addresses(client, monkeypatch):
+    monkeypatch.setattr(kg, "DSN", os.environ["KG_TEST_DSN"])
+    kg.cmd_init(None)
+    with kg.connect() as conn:
+        conn.execute("TRUNCATE kg_edge, kg_chunk, kg_node")
+    login(client)
+    data = client.get("/api/graph").json
+    case = {"name": "了解蝴蝶", "case_format": "主题活动"}
+    activity = {"name": "看纪录片", "organization": "集体", "videos": ["s3://archive/a,b.mp4"]}
+    data["graph"] = {
+        "nodes": [{"id": "c", "label": "Case", "props": case}, {"id": "a", "label": "Activity", "props": activity}],
+        "edges": [{"id": "e", "type": "HAS_ACTIVITY", "from": "c", "to": "a", "props": {"sequence": "1"}}],
+    }
+    for props, key, bad in [(activity, "organization", "其他"), (case, "case_format", "其他"),
+                            (activity, "videos", "x"), (activity, "videos", ["data:video/mp4;base64,AAA"])]:
+        original = props[key]
+        props[key] = bad
+        assert client.put("/api/graph", json=data).status_code == 400, key
+        props[key] = original
+    assert client.put("/api/graph", json=data).status_code == 200
+    saved = client.get("/api/graph").json["graph"]
+    assert next(n for n in saved["nodes"] if n["id"] == "a")["props"] == activity
+    assert saved["edges"] == data["graph"]["edges"]
