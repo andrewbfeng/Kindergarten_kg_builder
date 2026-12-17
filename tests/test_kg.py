@@ -49,7 +49,10 @@ def test_cypher_export(sample):
     cypher = kg.to_cypher(sample)
     for label in kg.ONTOLOGY["labels"]:
         assert f"FOR (n:{label}) REQUIRE n.id IS UNIQUE" in cypher
-    assert 'MERGE (n:Case {id: "cs-nap"}) SET n:DailyCare' in cypher
+    assert 'MERGE (n:Case {id: "cs-nap"}) SET n:ChildGrowthTheme' in cypher
+    legacy = dict(next(n for n in sample["nodes"] if n["id"] == "cs-nap"), subtype="DailyCare")
+    legacy_cypher = kg.to_cypher({"nodes": [legacy], "edges": []})
+    assert 'MERGE (n:Case {id: "cs-nap"}) SET n:DailyCare' in legacy_cypher
     assert ('MATCH (a:Case {id: "cs-nap"}), (b:Resource {id: "rs-nap-room"}) '
             'MERGE (a)-[r:USES_RESOURCE]->(b)') in cypher
     merges = [l for l in cypher.splitlines() if l.startswith(("MERGE", "MATCH"))]
@@ -58,7 +61,8 @@ def test_cypher_export(sample):
 
 def test_activity_belongs_to_a_case_without_replacing_its_subtype():
     case_fields = {p["key"]: p for p in kg.ONTOLOGY["labels"]["Case"]["properties"]}
-    assert case_fields["case_format"]["options"] == ["主题活动", "项目式学习"]
+    assert case_fields["case_format"]["zh"] == "形式"
+    assert case_fields["case_format"]["options"] == ["主题式活动", "项目式学习"]
     graph = {"nodes": [
         {"id": "c", "label": "Case", "subtype": "LearningActivity",
          "props": {"name": "了解蝴蝶", "purpose": "观察生长", "case_format": "主题活动"}},
@@ -80,3 +84,64 @@ def test_media_addresses_stay_out_of_embedding_text():
     content = kg.node_content(node)
     assert "桥面怎样加固" in content
     assert "s3://" not in content
+
+
+def test_examples_use_current_case_subtypes_and_old_graphs_still_validate(sample):
+    current = kg.ONTOLOGY["labels"]["Case"]["subtypes"]
+    cases = [n for n in sample["nodes"] if n["label"] == "Case"]
+    assert all(n["subtype"] in current for n in cases)
+    assert "ChildGrowthTheme" in {n["subtype"] for n in cases}
+    assert {n["props"]["case_format"] for n in cases if "case_format" in n["props"]} == {"主题式活动", "项目式学习"}
+    for old in ("DailyCare", "LearningActivity", "Play", "Outdoor", "HealthSafety", "Transition",
+                "HomeSchool", "Festival"):
+        cases[0]["subtype"] = old
+        assert kg.validate(sample) == []
+    cases[0]["subtype"] = "UnknownCase"
+    assert any("unknown subtype" in error for error in kg.validate(sample))
+
+
+def test_legacy_case_format_is_canonical_in_search_text_and_cypher():
+    case = {"id": "old", "label": "Case", "props": {"name": "旧案例", "case_format": "主题活动"}}
+    assert "形式: 主题式活动" in kg.node_content(case)
+    assert '`case_format`: "主题式活动"' in kg.to_cypher({"nodes": [case], "edges": []})
+    case["props"]["case_format"] = "其他"
+    assert any("invalid choice for case_format" in e for e in kg.validate({"nodes": [case]}))
+
+
+def test_case_planning_fields_and_maturity(sample):
+    fields = {p["key"]: p for p in kg.ONTOLOGY["labels"]["Case"]["properties"]}
+    assert set(fields) == {"name", "case_format", "origin", "purpose", "age_group", "domain",
+                           "theme_network", "summary_reflection", "teacher", "maturity"}
+    assert fields["origin"]["zh"] == "案例缘起"
+    assert fields["summary_reflection"]["zh"] == "案例总结与反思"
+    assert fields["theme_network"]["type"] == "mindmap"
+    assert fields["theme_network"]["branches"] == ["主要活动", "活动形式", "关键问题"]
+    assert fields["maturity"]["options"] == ["草稿", "试行", "结项", "获奖"]
+    assert fields["maturity"]["default"] == "草稿"
+    cases = [n["props"] for n in sample["nodes"] if n["label"] == "Case"]
+    assert all(p.keys() <= fields.keys() and p["maturity"] in fields["maturity"]["options"] for p in cases)
+    assert any(p.get("origin") and p.get("theme_network") and p.get("summary_reflection") for p in cases)
+
+
+def test_case_mindmap_and_maturity_validation(sample):
+    case = next(n for n in sample["nodes"] if n["id"] == "cs-nap")
+    props = case["props"]
+    for stage in ("草稿", "试行", "结项", "获奖", "最佳实践"):
+        props["maturity"] = stage
+        assert kg.validate(sample, draft=True) == []
+    props["maturity"] = "未知"
+    assert any("maturity" in err for err in kg.validate(sample, draft=True))
+    props["maturity"] = "草稿"
+    for bad in ("文字", {}, [1], [{"title": " ", "ideas": ["讨论"]}],
+                [{"title": "问题", "ideas": "不是列表"}], [{"title": "问题", "ideas": [1]}],
+                [{"title": "问题", "ideas": [""]}], [{"title": "问题", "ideas": [], "extra": {}}]):
+        props["theme_network"] = bad
+        assert any("theme_network" in err for err in kg.validate(sample, draft=True)), bad
+
+
+def test_cypher_stores_nested_case_network_as_json(sample):
+    import json
+    graph = kg.to_cypher(sample)
+    case = next(n for n in sample["nodes"] if n["id"] == "cs-nap")
+    network = json.dumps(case["props"]["theme_network"], ensure_ascii=False)
+    assert f"`theme_network`: {json.dumps(network, ensure_ascii=False)}" in graph

@@ -8,53 +8,56 @@
 | Term in this project | Plain meaning | Example | Neo4j term | Postgres |
 |---|---|---|---|---|
 | **Node class** (label, 节点类型) | A *kind* of thing | Case, Resource | Label `:Case` | `kg_node.label` |
-| **Subtype** (子类型) | A category inside a class | Case → DailyCare | Extra label `:DailyCare` | `kg_node.subtype` |
+| **Subtype** (子类型) | A category inside a class | Case → ChildGrowthTheme | Extra label `:ChildGrowthTheme` | `kg_node.subtype` |
 | **Instance** (实例 / node) | One concrete thing we record | "午睡前的渐暗过渡" | A node | one row in `kg_node` |
-| **Property** (属性) | A fact *about one* instance, which stays with it | purpose, outcome, location | Node property | `kg_node.props` (JSONB) |
+| **Property** (属性) | A fact *about one* instance, which stays with it | purpose, origin, location | Node property | `kg_node.props` (JSONB) |
 | **Relationship** (关系) | A link between two instances | Case **USES_RESOURCE** Nap room | Relationship | one row in `kg_edge` |
 | **Relationship property** | A fact about the *link* itself | *how* the room is used | Relationship property | `kg_edge.props` |
 
 **Rule of thumb: property or node?**
-- If the value is used only by this one instance, make it a **property**. Examples: a case's purpose, steps, outcome.
+- If the value is used only by this one instance, make it a **property**. Examples: a case's origin, purpose and reflections.
 - If several instances share it, or you want to ask "who else uses this?", make it a **node** and link to it. Examples: a nap room, a national guideline, Vygotsky's theory.
-- For now, *purpose* and *outcome* are **properties** of Case, as you suggested. Later you can turn common goals (e.g. the five domains of the 指南) into their own `Goal` nodes. That only needs a new label and a new relationship, with no table changes.
+- You can turn common goals (e.g. the five domains of the 指南) into their own `Goal` nodes. That only needs a new label and a new relationship, with no table changes.
 
 ## 2. The six node classes
 
 Legend: **\*** = required.
 
 ### 2.1 Case 案例 (orange)
-What a teacher actually does in a care or education activity. Usually a best practice.
+A case records what sparked an exploration, how the teacher planned it and what the children discovered.
 
-| Subtypes | |
+| Subtype | 中文 |
 |---|---|
-| DailyCare 生活照料 | arrival, meals, nap, toileting, hand-washing, dressing, departure |
-| LearningActivity 教学活动 | planned learning activity |
-| Play 游戏活动 | corner/area play, role play, block play |
-| Outdoor 户外活动 | outdoor sports, nature |
-| HealthSafety 健康安全 | health check, drills, illness |
-| Transition 过渡环节 | between activities, settling-in, entering primary school |
-| HomeSchool 家园共育 | parent communication & activities |
-| Festival 节日/主题活动 | festivals, themed events |
+| ChildGrowthTheme | 幼儿成长主题活动 |
+| CubeSpaceInquiry | 魔方空间探究活动 |
+| SeasonalFestival | 四季节气节庆活动 |
+| InterestClub | 兴趣培育社团活动 |
+
+Choose a subtype and a form independently. Each of the four subtypes can use either form.
+Existing cases can keep their original subtype until a teacher selects a new one.
+The builder labels these values 旧分类 and excludes them from the choices for new cases.
+Older exports using 主题活动 are accepted and saved as 主题式活动.
 
 | Property | 中文 | Type | Notes |
 |---|---|---|---|
 | name\* | 案例名称 | text | |
-| case_format | 案例形式 | choice | 主题活动 or 项目式学习, independent of subtype |
-| summary | 简述 | long text | one or two sentences |
+| case_format | 形式 | choice | 主题式活动 or 项目式学习, independent of subtype |
+| origin | 案例缘起 | long text | the question, interest or event that started the case |
 | purpose\* | 目的/目标 | long text | why we do it, what children gain |
 | age_group | 适用年龄段 | multi-choice | 托班 / 小班 / 中班 / 大班 / 混龄 |
 | domain | 发展领域 | multi-choice | 健康 / 语言 / 社会 / 科学 / 艺术 |
-| steps | 实施步骤 | long text | one step per line |
-| duration | 时长 | text | |
-| group_size | 组织形式/人数 | text | whole class / group / individual |
-| expected_outcome | 预期成效 | long text | |
-| actual_outcome | 实际成效 | long text | observed evidence, numbers if possible |
-| key_points | 关键要点/注意事项 | long text | |
-| reflection | 反思与改进 | long text | |
+| theme_network | 主题网络 | mind map | suggested branches 主要活动, 活动形式 and 关键问题 |
+| summary_reflection | 案例总结与反思 | long text | observations and what to change next time |
 | teacher | 提供教师 | text | |
-| maturity | 成熟度 | choice | 草稿 → 试行 → 最佳实践 |
-| tags | 标签 | tags | |
+| maturity | 成熟度 | choice | 草稿 (default), 试行, 结项, 获奖 |
+
+The case name is the root of the map. JSON and PostgreSQL store an ordered list of branches,
+for example `[{"title":"关键问题","ideas":["怎样让搭好的建筑更稳？"]}]`. Teachers can save a
+named branch with an empty list of ideas. The builder omits untouched suggestions.
+Cypher exports encode the list as a JSON string because Neo4j properties cannot hold nested maps.
+
+Editing an older case preserves retired fields in the data. The old maturity value 最佳实践
+stays in place until the teacher selects another value. It does not imply an award.
 
 ### 2.2 Resource 资源 (green)
 What the kindergarten has.
@@ -103,7 +106,7 @@ Each Activity records one session. Teachers enter a free-form category. Use sepa
 | dialogue | 语言表征 | anonymized teacher–child dialogue |
 | work_description, works | 作品表征 | description and an array of addresses for drawings, sculptures, etc. |
 
-- **主题活动** — “了解蝴蝶” can include a field trip, raising caterpillars and watching a documentary.
+- **主题式活动** — “了解蝴蝶” can include a field trip, raising caterpillars and watching a documentary.
 - **项目式学习** — “了解虹桥” can include two bridge-building sessions. Record each question, such as “为什么会塌？” and “怎样让桥更稳？”, on the corresponding Activity.
 
 Store protected addresses such as `s3://archive/bridge.jpg` or `https://example.org/archive/bridge.jpg`, one per line. The builder stores the addresses as text and never uploads or fetches the files. Keep credentials, signed URLs and identifying details out of the graph. Addresses are included in graph exports and omitted from embedding text.
@@ -137,7 +140,7 @@ the `kg_case_gaps` SQL view lists them.
 ## 4. Worked example (in `data/sample_graph.json`)
 
 ```
-(Case: 午睡前的“渐暗”过渡  purpose=帮助幼儿平稳入睡 … actual_outcome=入睡时间 30→15 分钟)
+(Case: 午睡前的“渐暗”过渡  purpose=帮助幼儿平稳入睡 … summary_reflection=试行两周，平均入睡时间由约30分钟降至约15分钟…)
    -[USES_RESOURCE {usage: 逐步调暗灯光, necessity: 必需}]-> (Resource/Space: 午睡室(可调光))
    -[USES_RESOURCE {necessity: 可选}]->                       (Resource/Digital: 轻音乐曲库)
    -[GOVERNED_BY {how: 保证午睡时长}]->                         (GuidingPrinciple: 幼儿园工作规程)
@@ -153,4 +156,4 @@ the `kg_case_gaps` SQL view lists them.
 ## 5. Extending later
 - **New class** (e.g. `Goal`, `Child observation`, `Teacher`): add it under `labels` in the JSON, then add relationships that use it. No DDL change is needed.
 - **New property**: add it to the class's `properties` list. Old nodes simply don't have it yet.
-- **To Neo4j**: run `python scripts/kg.py cypher graph.json > graph.cypher` (or use the builder's 导出 Cypher button) and run the output in Neo4j Browser. Labels, relationship types and properties carry over 1:1.
+- **To Neo4j**: run `python scripts/kg.py cypher graph.json > graph.cypher` (or use the builder's 导出 Cypher button) and run the output in Neo4j Browser. See §2.1 for the JSON encoding of theme networks.

@@ -101,3 +101,27 @@ def test_project_activities_round_trip_with_media_and_representations(db):
     assert [e for e in result["edges"] if e["from"] == "bridge"] == graph["edges"]
     content, = db.execute("SELECT content FROM kg_node WHERE id = 'second'").fetchone()
     assert all(props[key] in content for key in ("question", "content", "dialogue", "work_description"))
+
+
+def test_case_subtype_registry_and_round_trip(db):
+    expected = {
+        "ChildGrowthTheme": "幼儿成长主题活动",
+        "CubeSpaceInquiry": "魔方空间探究活动",
+        "SeasonalFestival": "四季节气节庆活动",
+        "InterestClub": "兴趣培育社团活动",
+    }
+    assert kg.ONTOLOGY["labels"]["Case"]["subtypes"] == expected
+    assert db.execute("SELECT subtypes FROM kg_label WHERE label = 'Case'").fetchone() == (expected,)
+    properties, = db.execute("SELECT properties FROM kg_label WHERE label = 'Case'").fetchone()
+    formats = [p for p in properties if p["key"] == "case_format"]
+    assert len(formats) == 1 and formats[0]["options"] == ["主题式活动", "项目式学习"]
+    cases = [{"id": key + str(i), "label": "Case", "subtype": key,
+              "props": {"name": name, "purpose": "探索", "case_format": form}}
+             for key, name in expected.items() for i, form in enumerate(formats[0]["options"])]
+    graph = {"nodes": cases, "edges": []}
+    assert kg.validate(graph) == []
+    with db.cursor() as cur:
+        kg.upsert_graph(cur, graph)
+        saved = kg.read_graph(cur)
+    ids = {case["id"] for case in cases}
+    assert [n for n in saved["nodes"] if n["id"] in ids] == sorted(cases, key=lambda n: n["id"])
