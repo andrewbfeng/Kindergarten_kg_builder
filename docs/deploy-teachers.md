@@ -60,6 +60,24 @@ GitHub Actions 自动创建这两个库并运行隔离测试。
 仅限本机或 SSH 隧道访问。运行 node tests/cloud-smoke.mjs 验证两位教师的操作。
 请勿将测试服务接入生产数据库或公开到互联网。
 
+## 升级活动本体（#20）
+
+先备份正式库和演示库。用各库的架构所有者分别设置 `KG_DSN`，在新版仓库执行
+`python scripts/kg.py init`，为两个库各更新一次注册表。保留已有节点、关系和向量。
+无需重新导入示例。受限的网站账号不负责修改注册表。
+
+在两个库中分别运行以下查询，确认有“活动”和“包含活动”，再同步上文的运行文件，包括
+`ontology/ontology.json`、`scripts/kg.py` 和 `builder/index.html`。重启 kg-web 和已启用的 kg-search，刷新页面。
+
+```sql
+SELECT label, zh, properties FROM kg_label WHERE label = 'Activity';
+SELECT rel_type, from_labels, to_labels FROM kg_rel_type WHERE rel_type = 'HAS_ACTIVITY';
+```
+
+在演示库创建一个案例，选择“主题活动”或“项目式学习”。在案例的“活动”分组添加活动，
+检查次序、活动记录和表征在重新登录后仍然保留。媒体地址会随图谱共享和导出，
+请使用权限受控的固定地址，勿粘贴签名链接、访问密钥或幼儿个人信息。
+
 ## 可选的教师端语义搜索（#18）
 
 默认关闭。启用后，搜索框立即列出关键词命中，停止输入 350 毫秒后再显示最多 5 条相近内容。

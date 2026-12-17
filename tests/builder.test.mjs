@@ -332,3 +332,95 @@ test('cloud search remains accessible on phones and collapses after selection', 
     await browser.close();
   }
 });
+
+test('activity is a sixth class and cases list optional activities in teaching order', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.goto(URL_);
+    await page.click('#btn-schema');
+    assert.match(await page.textContent('#detail'), /6 类节点/);
+    assert.ok(await page.evaluate(() => currentData().edges.some(e =>
+      e.type === 'HAS_ACTIVITY' && e.from === 'L:Case' && e.to === 'L:Activity')));
+    await page.click('#btn-schema');
+    await page.click('#btn-add-node');
+    await page.fill('#f_name', '了解虹桥');
+    await page.selectOption('#f_case_format', '项目式学习');
+    await page.fill('#f_purpose', '观察结构');
+    await page.click('#m-save');
+    const add = page.locator('[data-add-rel="HAS_ACTIVITY"]');
+    assert.ok(await add.isVisible());
+    assert.equal(await page.locator('.section.missing').count(), 4);
+    for (const seq of ['10', '2']) {
+      await add.click();
+      assert.equal(await page.inputValue('#f_sequence'), seq === '10' ? '1' : '11');
+      await page.fill('#f_sequence', seq);
+      await page.selectOption('#e_other', 'NEW:Activity');
+      await page.click('#m-save');
+      assert.ok(await page.isDisabled('#f__label'));
+      assert.equal(await page.isVisible('#f__subtype'), false);
+      await page.fill('#f_name', '第' + seq + '次搭建');
+      await page.fill('#f_category', '搭建');
+      await page.fill('#f_question', '拱桥怎么更稳？');
+      await page.selectOption('#f_organization', '小组');
+      await page.click('#m-save');
+    }
+    const activities = page.locator('.section').filter({has:add}).locator('.name');
+    assert.match(await activities.first().textContent(), /第2次搭建/);
+    assert.match(await activities.last().textContent(), /第10次搭建/);
+    await activities.first().click();
+    assert.match(await page.textContent('#detail'), /拱桥怎么更稳/);
+    assert.match(await page.evaluate(() => selectedId), /^ac-/);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('activity records use one address per line and survive editing and reload', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.goto(URL_);
+    await page.click('#btn-add-node');
+    await page.selectOption('#f__label', 'Activity');
+    await page.fill('#f_name', '参观蝴蝶基地');
+    const photos = ['s3://archive/a,b.jpg', 'https://example.org/蝶.jpg'];
+    for (const key of ['photos', 'audio', 'videos', 'works']) {
+      assert.equal(await page.locator('#f_' + key).evaluate(el => el.tagName), 'TEXTAREA');
+    }
+    await page.fill('#f_photos', photos.join('\n\n'));
+    await page.fill('#f_works', 'data:image/png;base64,AAAA');
+    await page.click('#m-save');
+    assert.match(await page.textContent('#form-err'), /作品地址/);
+    await page.fill('#f_works', 's3://archive/clay.jpg');
+    await page.fill('#f_dialogue', '毛毛虫会变成什么？');
+    await page.click('#m-save');
+    const id = await page.evaluate(() => selectedId);
+    await page.reload();
+    const saved = await page.evaluate(id => { select(id); return nodeById(id).props; }, id);
+    assert.deepEqual(saved.photos, photos);
+    assert.deepEqual(saved.works, ['s3://archive/clay.jpg']);
+    assert.equal(saved.dialogue, '毛毛虫会变成什么？');
+    await page.click('#btn-edit');
+    assert.equal(await page.inputValue('#f_photos'), photos.join('\n'));
+  } finally {
+    await browser.close();
+  }
+});
+
+test('an import cannot put inline media into an activity address field', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.goto(URL_);
+    await page.click('#btn-import');
+    await page.fill('#i-text', JSON.stringify({nodes:[{
+      id:'a', label:'Activity', props:{name:'参观', photos:['data:image/png;base64,AAAA']}
+    }], edges:[]}));
+    await page.click('#i-paste');
+    assert.match(await page.locator('#form-err').allTextContents().then(a => a.join('')), /照片地址/);
+    assert.equal(await page.evaluate(() => !!nodeById('a')), false);
+  } finally {
+    await browser.close();
+  }
+});
