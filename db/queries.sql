@@ -32,7 +32,7 @@ SELECT n.label, n.name, h.hops FROM kg_neighbourhood('cs-nap', 2) h JOIN kg_node
 -- FROM kg_node n WHERE n.embedding IS NOT NULL ORDER BY n.embedding <=> :q LIMIT 5;
 
 -- 8. Activities for each case in teaching order, with records and representations in JSONB.
-SELECT c.name AS case_name, c.props->>'case_format' AS case_format,
+SELECT c.name AS case_name, c.subtype AS case_subtype, c.props->>'case_format' AS case_format,
        e.props->>'sequence' AS activity_order, a.name AS activity_name, a.props AS activity_details
 FROM kg_edge e JOIN kg_node c ON c.id = e.src JOIN kg_node a ON a.id = e.dst
 WHERE e.type = 'HAS_ACTIVITY'

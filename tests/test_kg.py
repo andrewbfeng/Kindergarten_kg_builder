@@ -49,7 +49,10 @@ def test_cypher_export(sample):
     cypher = kg.to_cypher(sample)
     for label in kg.ONTOLOGY["labels"]:
         assert f"FOR (n:{label}) REQUIRE n.id IS UNIQUE" in cypher
-    assert 'MERGE (n:Case {id: "cs-nap"}) SET n:DailyCare' in cypher
+    assert 'MERGE (n:Case {id: "cs-nap"}) SET n:ChildGrowthTheme' in cypher
+    legacy = dict(next(n for n in sample["nodes"] if n["id"] == "cs-nap"), subtype="DailyCare")
+    legacy_cypher = kg.to_cypher({"nodes": [legacy], "edges": []})
+    assert 'MERGE (n:Case {id: "cs-nap"}) SET n:DailyCare' in legacy_cypher
     assert ('MATCH (a:Case {id: "cs-nap"}), (b:Resource {id: "rs-nap-room"}) '
             'MERGE (a)-[r:USES_RESOURCE]->(b)') in cypher
     merges = [l for l in cypher.splitlines() if l.startswith(("MERGE", "MATCH"))]
@@ -58,7 +61,8 @@ def test_cypher_export(sample):
 
 def test_activity_belongs_to_a_case_without_replacing_its_subtype():
     case_fields = {p["key"]: p for p in kg.ONTOLOGY["labels"]["Case"]["properties"]}
-    assert case_fields["case_format"]["options"] == ["主题活动", "项目式学习"]
+    assert case_fields["case_format"]["zh"] == "形式"
+    assert case_fields["case_format"]["options"] == ["主题式活动", "项目式学习"]
     graph = {"nodes": [
         {"id": "c", "label": "Case", "subtype": "LearningActivity",
          "props": {"name": "了解蝴蝶", "purpose": "观察生长", "case_format": "主题活动"}},
@@ -80,3 +84,25 @@ def test_media_addresses_stay_out_of_embedding_text():
     content = kg.node_content(node)
     assert "桥面怎样加固" in content
     assert "s3://" not in content
+
+
+def test_examples_use_current_case_subtypes_and_old_graphs_still_validate(sample):
+    current = kg.ONTOLOGY["labels"]["Case"]["subtypes"]
+    cases = [n for n in sample["nodes"] if n["label"] == "Case"]
+    assert all(n["subtype"] in current for n in cases)
+    assert "ChildGrowthTheme" in {n["subtype"] for n in cases}
+    assert {n["props"]["case_format"] for n in cases if "case_format" in n["props"]} == {"主题式活动", "项目式学习"}
+    for old in ("DailyCare", "LearningActivity", "Play", "Outdoor", "HealthSafety", "Transition",
+                "HomeSchool", "Festival"):
+        cases[0]["subtype"] = old
+        assert kg.validate(sample) == []
+    cases[0]["subtype"] = "UnknownCase"
+    assert any("unknown subtype" in error for error in kg.validate(sample))
+
+
+def test_legacy_case_format_is_canonical_in_search_text_and_cypher():
+    case = {"id": "old", "label": "Case", "props": {"name": "旧案例", "case_format": "主题活动"}}
+    assert "形式: 主题式活动" in kg.node_content(case)
+    assert '`case_format`: "主题式活动"' in kg.to_cypher({"nodes": [case], "edges": []})
+    case["props"]["case_format"] = "其他"
+    assert any("invalid choice for case_format" in e for e in kg.validate({"nodes": [case]}))

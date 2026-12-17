@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS kg_label (
     label        text PRIMARY KEY,               -- 'Case'
     zh           text,                           -- '案例'
     definition   text,
-    subtypes     jsonb NOT NULL DEFAULT '{}',    -- {"DailyCare": "..."}
+    subtypes     jsonb NOT NULL DEFAULT '{}',    -- {"ChildGrowthTheme": "幼儿成长主题活动"}
     properties   jsonb NOT NULL DEFAULT '[]'     -- property definitions
 );
 

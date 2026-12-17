@@ -7,6 +7,12 @@
       "color": "#F2994A",
       "definition": "What a teacher actually does in a care / education activity. Usually a best practice worth repeating.",
       "subtypes": {
+        "ChildGrowthTheme": "幼儿成长主题活动",
+        "CubeSpaceInquiry": "魔方空间探究活动",
+        "SeasonalFestival": "四季节气节庆活动",
+        "InterestClub": "兴趣培育社团活动"
+      },
+      "legacySubtypes": {
         "DailyCare": "生活照料 – arrival, meals, nap, toileting, hand-washing, dressing, departure",
         "LearningActivity": "教学活动 – planned group/individual learning activity",
         "Play": "游戏活动 – area/corner play, role play, block play, free play",
@@ -18,7 +24,7 @@
       },
       "properties": [
         {"key": "name", "zh": "案例名称", "type": "text", "required": true},
-        {"key": "case_format", "zh": "案例形式", "type": "enum", "options": ["主题活动", "项目式学习"]},
+        {"key": "case_format", "zh": "形式", "type": "enum", "options": ["主题式活动", "项目式学习"]},
         {"key": "summary", "zh": "简述", "type": "longtext"},
         {"key": "purpose", "zh": "目的/目标", "type": "longtext", "required": true, "hint": "Why do we do this? What should children gain?"},
         {"key": "age_group", "zh": "适用年龄段", "type": "enum", "options": ["小班 3-4", "中班 4-5", "大班 5-6", "托班 2-3", "混龄"], "multi": true},
@@ -38,7 +44,7 @@
     "Activity": {
       "zh": "活动",
       "color": "#00857A",
-      "definition": "一次具体活动。主题活动可包含不同类目的活动，项目式学习可按问题逐次深入。",
+      "definition": "一次具体活动。主题式活动可包含不同类目的活动，项目式学习可按问题逐次深入。",
       "subtypes": {},
       "properties": [
         {"key": "name", "zh": "活动名称", "type": "text", "required": true},

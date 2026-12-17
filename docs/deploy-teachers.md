@@ -60,7 +60,7 @@ GitHub Actions 自动创建这两个库并运行隔离测试。
 仅限本机或 SSH 隧道访问。运行 node tests/cloud-smoke.mjs 验证两位教师的操作。
 请勿将测试服务接入生产数据库或公开到互联网。
 
-## 升级活动本体（#20）
+## 升级活动与案例本体（#20、#22、#23）
 
 先备份正式库和演示库。用各库的架构所有者分别设置 `KG_DSN`，在新版仓库执行
 `python scripts/kg.py init`，为两个库各更新一次注册表。保留已有节点、关系和向量。
@@ -70,11 +70,14 @@ GitHub Actions 自动创建这两个库并运行隔离测试。
 `ontology/ontology.json`、`scripts/kg.py` 和 `builder/index.html`。重启 kg-web 和已启用的 kg-search，刷新页面。
 
 ```sql
-SELECT label, zh, properties FROM kg_label WHERE label = 'Activity';
+SELECT label, zh, subtypes, properties FROM kg_label WHERE label IN ('Activity', 'Case');
 SELECT rel_type, from_labels, to_labels FROM kg_rel_type WHERE rel_type = 'HAS_ACTIVITY';
 ```
 
-在演示库创建一个案例，选择“主题活动”或“项目式学习”。在案例的“活动”分组添加活动，
+在演示库新建案例，确认子类型有幼儿成长主题活动、魔方空间探究活动、四季节气节庆活动、
+兴趣培育社团活动四项，形式可独立选择“主题式活动”或“项目式学习”。
+旧案例保留原分类，老师可在编辑时改选。原先的“主题活动”随案例保存统一为“主题式活动”。
+在案例的“活动”分组添加活动，
 检查次序、活动记录和表征在重新登录后仍然保留。媒体地址会随图谱共享和导出，
 请使用权限受控的固定地址，勿粘贴签名链接、访问密钥或幼儿个人信息。
 
