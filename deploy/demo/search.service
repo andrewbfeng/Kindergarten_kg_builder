@@ -1,0 +1,15 @@
+[Unit]
+Description=Single offline DEMO search and indexing process
+After=network.target docker.service
+
+[Service]
+@common@
+RuntimeDirectory=@runtime_dir@
+RuntimeDirectoryMode=0700
+Environment=KG_EMBED_MODEL=@model_dir@ HF_HUB_OFFLINE=1 HF_HOME=/run/@runtime_dir@/hf
+Environment=OMP_NUM_THREADS=@threads@ TOKENIZERS_PARALLELISM=false
+MemoryMax=@memory_mib@M
+ExecStart=@search_venv@/bin/python -m demo_gate
+
+[Install]
+WantedBy=multi-user.target

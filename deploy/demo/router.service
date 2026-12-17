@@ -1,0 +1,21 @@
+[Unit]
+Description=Shared login session router
+After=network.target
+
+[Service]
+DynamicUser=yes
+WorkingDirectory=@root@/ops
+Environment=PYTHONDONTWRITEBYTECODE=1
+LoadCredential=signer:@credentials_dir@/signer
+LoadCredential=stamp:@credentials_dir@/stamp
+ExecStart=@web_venv@/bin/gunicorn --bind 127.0.0.1:@router_port@ --workers 1 --threads @threads@ --timeout 30 demo_gate:create_router()
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

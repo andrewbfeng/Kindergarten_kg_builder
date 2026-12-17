@@ -20,3 +20,16 @@ kg-web.env*
 *.pfx
 id_rsa
 id_ed25519
+
+# Keep machine-specific configuration, credentials, dumps and rendered units local.
+*.dump
+*.env
+/deploy/demo/*
+!/deploy/demo/example.json
+!/deploy/demo/demo_gate.py
+!/deploy/demo/demo_ops.py
+!/deploy/demo/site.nginx
+!/deploy/demo/common.inc
+!/deploy/demo/web.service
+!/deploy/demo/search.service
+!/deploy/demo/router.service

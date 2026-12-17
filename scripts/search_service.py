@@ -11,7 +11,7 @@ import psycopg
 
 import kg
 
-SOCKET = "/run/kg-search/query.sock"
+SOCKET = os.getenv("KG_SEARCH_SOCKET", "/run/kg-search/query.sock")
 
 
 def databases():

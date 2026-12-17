@@ -1,0 +1,43 @@
+# Include once in http context, replacing the original site definition.
+limit_req_zone $binary_remote_addr zone=kg_login:1m rate=10r/m;
+map $kg_verified $kg_backend {
+    default "";
+    legacy 127.0.0.1:@web_port@;
+    demo 127.0.0.1:@demo_port@;
+}
+server {
+    listen @http_port@;
+    server_name @site@;
+    location ^~ /.well-known/acme-challenge/ { root @challenge_dir@; }
+    location / { return 301 https://@site@:@https_port@$request_uri; }
+}
+server {
+    listen @https_port@ ssl;
+    server_name @site@;
+    ssl_certificate @certificate_dir@/fullchain.pem;
+    ssl_certificate_key @certificate_dir@/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    client_max_body_size 4m;
+    proxy_set_header Host @site@;
+    proxy_set_header X-Forwarded-Proto https;
+    location = /login {
+        client_max_body_size 4k;
+        limit_req zone=kg_login burst=8 nodelay;
+        limit_req_status 429;
+        proxy_pass http://127.0.0.1:@web_port@;
+    }
+    location = /logout { proxy_pass http://127.0.0.1:@web_port@; }
+    location = /_kg_route {
+        internal;
+        proxy_pass_request_body off;
+        proxy_pass_request_headers off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Cookie $http_cookie;
+        proxy_pass http://127.0.0.1:@router_port@/_kg_route;
+    }
+    location / {
+        auth_request /_kg_route;
+        auth_request_set $kg_verified $upstream_http_x_kg_route;
+        proxy_pass http://$kg_backend;
+    }
+}
