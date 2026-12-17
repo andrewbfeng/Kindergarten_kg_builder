@@ -10,6 +10,10 @@ It is stored in **PostgreSQL + pgvector** today and modelled as a property graph
 The authenticated [teacher website](docs/deploy-teachers.md) uses the shared PostgreSQL database.
 Teachers have individual codes for a shared graph. The demo code opens a separate database with sample data. Keep children's personal information out of the graph.
 
+## School AI integration (MCP)
+[Connect a school AI client · 学校 AI 接入指南](docs/mcp.md) for read-only keyword search, node details and relationships.
+Use Streamable HTTP over HTTPS or start the local stdio bridge. Both use the same cloud graph and a dedicated Bearer token. Only the cloud service connects to PostgreSQL.
+
 ## Browser-only version (no install)
 **Online:** https://andrewbfeng.github.io/Kindergarten_kg_builder/builder/ (always the latest `main`).
 **Offline:** download `index.html` from the [latest release](https://github.com/andrewbfeng/Kindergarten_kg_builder/releases/latest) and open it in Chrome, Edge or Safari. It is one file.
