@@ -38,8 +38,10 @@ def valid_graph(graph):
             if not isinstance(props, dict):
                 return False
             for field, value in props.items():
-                if kind == "nodes" and row.get("label") == "Case" and field == "theme_network":
-                    continue  # kg.validate checks the branch and idea structure.
+                if kind == "nodes" and (row.get("label"), field) in (
+                    ("Case", "theme_network"), ("Resource", "is_community")
+                ):
+                    continue  # kg.validate checks these against the ontology.
                 if not isinstance(value, str) and not (isinstance(value, list) and all(isinstance(t, str) for t in value)):
                     return False
             if kind == "nodes":

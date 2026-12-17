@@ -60,18 +60,22 @@ Editing an older case preserves retired fields in the data. The old maturity val
 stays in place until the teacher selects another value. It does not imply an award.
 
 ### 2.2 Resource 资源 (green)
-What the kindergarten has.
+Resources available to the kindergarten, including those provided by community partners.
 
-Subtypes: **Space** 空间场地 (classroom, nap room, special-light room) · **Facility** 设施设备 (lights, sinks, projector) · **Material** 材料/教玩具 (toys, blocks, books) · **Tool** 工具 (timers, picture cards, songs used as tools) · **Digital** 数字资源 · **Human** 人力资源 (nurse, staff with special skills) · **Community** 社区资源 (park, library, fire station).
+Subtypes: **Space** 空间场地 (classroom, nap room, special-light room) · **Facility** 设施设备 (lights, sinks, projector) · **Material** 材料/教玩具 (toys, blocks, books) · **Tool** 工具 (timers, picture cards, songs used as tools) · **Digital** 数字资源 · **Human** 人力资源 (nurse, staff with special skills).
 
-Properties: name\*, description, location, quantity, specs (e.g. "dimmable 2700K warm light"), age_suitability, safety_notes, availability, condition (良好 / 需维护 / 缺少), owner, tags.
+Properties: name\*, **is_community** (boolean, default false), description, location, quantity, specs (e.g. "dimmable 2700K warm light"), age_suitability, safety_notes, availability, condition (良好 / 需维护 / 缺少), owner, tags.
+
+Choose the subtype by what the resource is. Mark `is_community` true for outside resources (园外), false for in-school resources (园内). A school library and a public library are both **Space**. Only the latter has the checkbox selected.
+
+Older records with subtype `Community` open with the box checked and the subtype left blank. Choose the appropriate subtype when editing. Other older resources default to 园内. IDs and relationships stay intact.
 
 ### 2.3 Philosophy 办园理念 (purple)
 Experience summarised by the principal. It guides what we do and how we do it.
 
 Subtypes: **CoreValue** 核心价值 · **EducationView** 教育观/儿童观 · **PracticeRule** 实践准则 · **CurriculumView** 课程观.
 
-Properties: name\*, statement\* (one-line principle), explanation, **do** (应该这样做), **dont** (不应该这样做), origin (who said it, when, the story behind it), priority, tags.
+Properties: name\*, statement\* (one-line principle), explanation, **do** (应该这样做), **dont** (不应该这样做), origin (who said it, when, the story behind it).
 
 > The *do / don't* pair is what makes a philosophy usable to check a case against.
 
