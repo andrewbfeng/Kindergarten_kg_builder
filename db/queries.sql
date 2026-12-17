@@ -18,10 +18,10 @@ SELECT DISTINCT t.src_name FROM kg_triple t JOIN parts p ON t.dst = p.id WHERE t
 -- 4. Cases still missing links (use in review meetings)
 SELECT * FROM kg_case_gaps WHERE no_resource OR no_principle OR no_philosophy OR no_theory;
 
--- 5. Filter on properties: best-practice cases for 小班 in the 健康 domain
---    Cypher: MATCH (c:Case) WHERE c.maturity='最佳实践' AND '小班 3-4' IN c.age_group RETURN c.name
+-- 5. Filter on properties: completed cases for 小班 in the 健康 domain
+--    Cypher: MATCH (c:Case) WHERE c.maturity='结项' AND '小班 3-4' IN c.age_group RETURN c.name
 SELECT name FROM kg_node
-WHERE label = 'Case' AND props @> '{"maturity":"最佳实践","age_group":["小班 3-4"],"domain":["健康"]}';
+WHERE label = 'Case' AND props @> '{"maturity":"结项","age_group":["小班 3-4"],"domain":["健康"]}';
 
 -- 6. 2-hop neighbourhood (what the visualizer shows when you focus a node)
 SELECT n.label, n.name, h.hops FROM kg_neighbourhood('cs-nap', 2) h JOIN kg_node n ON n.id = h.node_id ORDER BY h.hops;
@@ -32,7 +32,7 @@ SELECT n.label, n.name, h.hops FROM kg_neighbourhood('cs-nap', 2) h JOIN kg_node
 -- FROM kg_node n WHERE n.embedding IS NOT NULL ORDER BY n.embedding <=> :q LIMIT 5;
 
 -- 8. Activities for each case in teaching order, with records and representations in JSONB.
-SELECT c.name AS case_name, c.props->>'case_format' AS case_format,
+SELECT c.name AS case_name, c.subtype AS case_subtype, c.props->>'case_format' AS case_format,
        e.props->>'sequence' AS activity_order, a.name AS activity_name, a.props AS activity_details
 FROM kg_edge e JOIN kg_node c ON c.id = e.src JOIN kg_node a ON a.id = e.dst
 WHERE e.type = 'HAS_ACTIVITY'

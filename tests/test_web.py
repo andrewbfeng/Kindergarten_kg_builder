@@ -210,4 +210,30 @@ def test_activity_save_validates_choices_and_keeps_addresses(client, monkeypatch
     assert client.put("/api/graph", json=data).status_code == 200
     saved = client.get("/api/graph").json["graph"]
     assert next(n for n in saved["nodes"] if n["id"] == "a")["props"] == activity
+    assert next(n for n in saved["nodes"] if n["id"] == "c")["props"]["case_format"] == "主题式活动"
+    with kg.connect() as conn:
+        assert conn.execute("SELECT props->>'case_format' FROM kg_node WHERE id='c'").fetchone() == ("主题式活动",)
     assert saved["edges"] == data["graph"]["edges"]
+
+
+@pytest.mark.skipif(not os.getenv("KG_TEST_DSN"), reason="needs disposable database")
+def test_case_network_round_trip_and_search_text(client, monkeypatch):
+    monkeypatch.setattr(kg, "DSN", os.environ["KG_TEST_DSN"])
+    kg.cmd_init(None)
+    with kg.connect() as conn:
+        conn.execute("TRUNCATE kg_edge, kg_chunk, kg_node")
+    login(client)
+    data = client.get("/api/graph").json
+    props = {"name": "了解虹桥", "origin": "散步时发现了拱桥", "purpose": "探索结构",
+             "maturity": "结项", "summary_reflection": "孩子提出增加桥墩"}
+    data["graph"]["nodes"].append({"id": "bridge", "label": "Case", "props": props})
+    for bad in ("桥", [{"title": "问题", "ideas": [1]}], [{"ideas": []}]):
+        props["theme_network"] = bad
+        assert client.put("/api/graph", json=data).status_code == 400
+    props["theme_network"] = [{"title": "关键问题", "ideas": ["桥为什么会塌？", "怎样加固？"]}]
+    assert client.put("/api/graph", json=data).status_code == 200
+    assert client.get("/api/graph").json["graph"]["nodes"][0]["props"] == props
+    with kg.connect() as conn:
+        content, = conn.execute("SELECT content FROM kg_node WHERE id = 'bridge'").fetchone()
+    assert "关键问题：桥为什么会塌？、怎样加固？" in content
+    assert props["origin"] in content and props["summary_reflection"] in content

@@ -424,3 +424,199 @@ test('an import cannot put inline media into an activity address field', async (
     await browser.close();
   }
 });
+
+test('four case subtypes are offered and editing a legacy case preserves its classification', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.goto(URL_);
+    await page.click('#btn-add-node');
+    const choices = page.locator('#f__subtype option:enabled:not([value=""])');
+    const names = ['幼儿成长主题活动','魔方空间探究活动','四季节气节庆活动','兴趣培育社团活动'];
+    assert.deepEqual((await choices.allTextContents()).map(s => s.split(' · ')[0]), names);
+    await page.click('#m-cancel');
+    await page.evaluate(() => {
+      nodeById('cs-nap').subtype = 'DailyCare';
+      save();
+    });
+    await page.reload();
+    await page.evaluate(() => select('cs-nap'));
+    assert.match(await page.textContent('#detail .subtype'), /生活照料/);
+    await page.click('#btn-edit');
+    assert.equal(await page.inputValue('#f__subtype'), 'DailyCare');
+    assert.equal(await choices.count(), 4);
+    await page.fill('#f_name', '旧午睡案例');
+    await page.click('#m-save');
+    assert.equal(await page.evaluate(() => nodeById('cs-nap').subtype), 'DailyCare');
+    await page.click('#btn-edit');
+    await page.selectOption('#f__subtype', 'ChildGrowthTheme');
+    await page.click('#m-save');
+    assert.equal(await page.evaluate(() => nodeById('cs-nap').subtype), 'ChildGrowthTheme');
+  } finally {
+    await browser.close();
+  }
+});
+
+test('case form and subtype are independent, including imported theme cases', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.goto(URL_);
+    const old = {id:'legacy', label:'Case', subtype:'Festival',
+      props:{name:'过端午',purpose:'体验节俗',case_format:'主题活动'}};
+    await page.click('#btn-import');
+    await page.fill('#i-text', JSON.stringify({nodes:[old], edges:[]}));
+    await page.click('#i-paste');
+    await page.click('#imp-replace');
+    await page.evaluate(() => select('legacy'));
+    await page.click('#btn-edit');
+    assert.deepEqual(await page.locator('#f_case_format option').allTextContents(), ['—','主题式活动','项目式学习']);
+    assert.equal(await page.inputValue('#f_case_format'), '主题式活动');
+    await page.selectOption('#f__subtype', 'SeasonalFestival');
+    await page.click('#m-save');
+    await page.reload();
+    await page.evaluate(() => select('legacy'));
+    await page.click('#btn-edit');
+    assert.equal(await page.inputValue('#f_case_format'), '主题式活动');
+    await page.selectOption('#f_case_format', '项目式学习');
+    await page.click('#m-save');
+    const saved = await page.evaluate(() => nodeById('legacy'));
+    assert.equal(saved.subtype, 'SeasonalFestival');
+    assert.equal(saved.props.case_format, '项目式学习');
+  } finally {
+    await browser.close();
+  }
+});
+
+test('teachers plan a case with an editable theme network and revisit the map', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.goto(URL_);
+    await page.click('#btn-add-node');
+    for (const old of ['summary','steps','duration','group_size','expected_outcome','actual_outcome',
+                       'key_points','reflection','tags']) assert.equal(await page.locator('#f_' + old).count(), 0);
+    assert.deepEqual(await page.locator('#f_maturity option').allTextContents(), ['—','草稿','试行','结项','获奖']);
+    await page.fill('#f_name', '蝴蝶的一生');
+    await page.fill('#f_origin', '在菜叶上遇到毛毛虫');
+    await page.fill('#f_purpose', '观察生长');
+    await page.fill('#f_summary_reflection', '下次增加观察时间');
+    await page.selectOption('#f_maturity', '获奖');
+    const map = page.locator('#f_theme_network');
+    assert.equal(await map.locator('.map-root').textContent({timeout:1500}), '蝴蝶的一生');
+    assert.deepEqual(await map.locator('.map-title').evaluateAll(items => items.map(i => i.value)),
+      ['主要活动','活动形式','关键问题']);
+    const branches = map.locator('.map-branch');
+    await branches.first().locator('.map-idea').fill('参观基地');
+    await branches.first().getByRole('button', {name:'添加想法'}).click();
+    await branches.first().locator('.map-idea').last().fill('饲养毛毛虫');
+    await branches.nth(1).locator('.map-idea').fill('小组观察');
+    await branches.nth(2).locator('.map-idea').fill('为什么会变成蝴蝶？');
+    await map.getByRole('button', {name:'添加分支'}).click();
+    await branches.last().locator('.map-title').fill('家园合作');
+    await branches.last().locator('.map-idea').fill('<观察记录>');
+    await page.click('#m-save');
+    const id = await page.evaluate(() => selectedId);
+    await page.reload();
+    const props = await page.evaluate(id => { select(id); return nodeById(id).props; }, id);
+    assert.equal(props.origin, '在菜叶上遇到毛毛虫');
+    assert.equal(props.summary_reflection, '下次增加观察时间');
+    assert.equal(props.maturity, '获奖');
+    assert.deepEqual(props.theme_network, [
+      {title:'主要活动', ideas:['参观基地','饲养毛毛虫']}, {title:'活动形式', ideas:['小组观察']},
+      {title:'关键问题', ideas:['为什么会变成蝴蝶？']}, {title:'家园合作', ideas:['<观察记录>']}
+    ]);
+    assert.equal(await page.locator('#detail .map-branch').count(), 4);
+    assert.match(await page.textContent('#detail'), /<观察记录>/);
+    assert.ok(await page.evaluate(() => toCypher(graph).includes(JSON.stringify(JSON.stringify(nodeById(selectedId).props.theme_network)))));
+  } finally {
+    await browser.close();
+  }
+});
+
+test('edit, remove and cancel mind map changes on a narrow screen', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({viewport:{width:390,height:844}});
+    await page.goto(URL_);
+    await page.evaluate(() => select('cs-blocks'));
+    const original = await page.evaluate(() => nodeById('cs-blocks').props.theme_network);
+    await page.click('#btn-edit');
+    const map = page.locator('#f_theme_network');
+    const branches = map.locator('.map-branch');
+    assert.ok(await map.evaluate(el => el.scrollWidth <= el.clientWidth));
+    assert.equal(await branches.first().getByRole('button', {name:'删除分支'}).count(), 1);
+    await branches.first().getByRole('button', {name:'删除分支'}).click();
+    await page.click('#m-cancel');
+    assert.deepEqual(await page.evaluate(() => nodeById('cs-blocks').props.theme_network), original);
+    await page.click('#btn-edit');
+    await branches.last().getByRole('button', {name:'删除分支'}).click();
+    await branches.first().getByRole('button', {name:'删除想法'}).first().click();
+    await branches.first().locator('.map-title').fill('');
+    await page.click('#m-save');
+    assert.match(await page.textContent('#form-err'), /分支名称/);
+    await branches.first().locator('.map-title').fill('搭建计划');
+    await page.click('#m-save');
+    const saved = await page.evaluate(() => nodeById('cs-blocks').props.theme_network);
+    assert.deepEqual(saved, [{title:'搭建计划',ideas:original[0].ideas.slice(1)},original[1]]);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('editing older cases retains retired values without assigning an award', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.goto(URL_);
+    const original = {name:'旧版', purpose:'自主', maturity:'最佳实践', summary:'原简述',
+      reflection:'原反思', steps:'原步骤', tags:['历史']};
+    await page.evaluate(props => { nodeById('cs-nap').props = props; select('cs-nap'); }, original);
+    await page.click('#btn-edit');
+    assert.equal(await page.inputValue('#f_maturity'), '最佳实践');
+    await page.fill('#f_name', '旧版修订');
+    await page.click('#m-save');
+    assert.deepEqual(await page.evaluate(() => nodeById('cs-nap').props), {...original, name:'旧版修订'});
+    await page.click('#btn-edit');
+    await page.selectOption('#f_maturity','结项');
+    await page.click('#m-save');
+    assert.equal(await page.evaluate(() => nodeById('cs-nap').props.maturity), '结项');
+  } finally {
+    await browser.close();
+  }
+});
+
+test('malformed theme networks cannot replace the current graph', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.goto(URL_);
+    const result = await page.evaluate(() => {
+      const bad = {id:'bad', label:'Case', props:{name:'导入',theme_network:[{title:'活动',ideas:'错误'}]}};
+      try { importGraph(JSON.stringify({nodes:[bad], edges:[]})); }
+      catch (error) { return error.message; }
+      return '';
+    });
+    assert.match(result, /主题网络/);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('teachers can save a new mind map branch before adding ideas', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.goto(URL_);
+    await page.click('#btn-add-node');
+    await page.fill('#f_name', '主题探索');
+    await page.fill('#f_purpose', '观察');
+    await page.getByRole('button', {name:'添加分支'}).click();
+    await page.locator('#f_theme_network .map-title').last().fill('待邀请的嘉宾');
+    await page.click('#m-save');
+    assert.deepEqual(await page.evaluate(() => nodeById(selectedId).props.theme_network),
+      [{title:'待邀请的嘉宾', ideas:[]}]);
+  } finally {
+    await browser.close();
+  }
+});

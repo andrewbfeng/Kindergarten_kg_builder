@@ -42,7 +42,27 @@ def load_json(path: str | Path) -> dict:
 ONTOLOGY = load_json(ONTOLOGY_PATH)
 
 
+def node_props(n: dict) -> dict:
+    """Accept the earlier spelling on input, write the current form on save."""
+    props = n.get("props", {})
+    if n.get("label") == "Case" and props.get("case_format") == "主题活动":
+        return {**props, "case_format": "主题式活动"}
+    return props
+
+
 # --------------------------------------------------------------------- validate
+def valid_mindmap(value) -> bool:
+    def text(item):
+        return isinstance(item, str) and bool(item.strip())
+
+    return isinstance(value, list) and all(
+        isinstance(branch, dict) and branch.keys() == {"title", "ideas"}
+        and text(branch["title"]) and isinstance(branch["ideas"], list)
+        and all(text(idea) for idea in branch["ideas"])
+        for branch in value
+    )
+
+
 def validate(graph: dict, *, draft: bool = False) -> list[str]:
     """Return a list of problems; empty list means the graph fits the ontology."""
     errors: list[str] = []
@@ -60,13 +80,18 @@ def validate(graph: dict, *, draft: bool = False) -> list[str]:
         if not spec:
             errors.append(f"{nid}: unknown label {n.get('label')!r}")
             continue
-        if n.get("subtype") and n["subtype"] not in spec["subtypes"]:
+        subtype = n.get("subtype")
+        if subtype and subtype not in spec["subtypes"] and subtype not in spec.get("legacySubtypes", {}):
             errors.append(f"{nid}: unknown subtype {n['subtype']!r} for {n['label']}")
-        props = n.get("props", {})
+        props = node_props(n)
         for p in spec["properties"]:
             key = p["key"]
             value = props.get(key)
-            if key in ("case_format", "organization") and value is not None and value not in p["options"]:
+            if p["type"] == "mindmap" and key in props and not valid_mindmap(value):
+                errors.append(f"{nid}: invalid branches for {key}")
+            legacy = key == "maturity" and value == "最佳实践"
+            if (key in ("case_format", "organization", "maturity") and value is not None
+                    and not legacy and value not in p["options"]):
                 errors.append(f"{nid}: invalid choice for {key}")
             if p["type"] == "references" and value is not None:
                 if not isinstance(value, list) or any(
@@ -102,11 +127,14 @@ def node_content(n: dict) -> str:
     """Flatten a node into one text block: used for full-text and embeddings."""
     spec = ONTOLOGY["labels"][n["label"]]
     parts = [f"[{spec['zh']}/{n['label']}" + (f"/{n['subtype']}" if n.get("subtype") else "") + "]"]
+    props = node_props(n)
     for p in spec["properties"]:
-        v = n.get("props", {}).get(p["key"])
+        v = props.get(p["key"])
         if p["type"] == "references" or v in (None, "", []):
             continue
-        if isinstance(v, list):
+        if p["type"] == "mindmap":
+            v = "\n".join(branch["title"] + "：" + "、".join(branch["ideas"]) for branch in v)
+        elif isinstance(v, list):
             v = "、".join(map(str, v))
         parts.append(f"{p['zh']}: {v}")
     return "\n".join(parts)
@@ -150,7 +178,7 @@ def cmd_init(_args) -> None:
 
 def upsert_graph(cur, graph):
     for n in graph["nodes"]:
-        props = n.get("props", {})
+        props = node_props(n)
         cur.execute(
             """INSERT INTO kg_node (id, label, subtype, name, props, content, created_by)
                VALUES (%s,%s,%s,%s,%s,%s,%s)
@@ -284,7 +312,10 @@ def to_cypher(graph: dict) -> str:
     for label in ONTOLOGY["labels"]:
         out.append(f"CREATE CONSTRAINT {label.lower()}_id IF NOT EXISTS FOR (n:{label}) REQUIRE n.id IS UNIQUE;")
     for n in graph["nodes"]:
-        props = {"id": n["id"], "subtype": n.get("subtype"), **n.get("props", {})}
+        props = {"id": n["id"], "subtype": n.get("subtype"), **node_props(n)}
+        if "theme_network" in props:
+            # Neo4j properties cannot contain nested maps.
+            props["theme_network"] = json.dumps(props["theme_network"], ensure_ascii=False)
         extra = f":{n['subtype']}" if n.get("subtype") else ""
         out.append(f"MERGE (n:{n['label']} {{id: {cypher_value(n['id'])}}}) SET n{extra} SET n += {cypher_map(props)};")
     labels = {n["id"]: n["label"] for n in graph["nodes"]}

@@ -17,7 +17,8 @@ Teachers have individual codes for a shared graph. The demo code opens a separat
 
 Your data is saved in your own browser, separately for each address (online, offline file, localhost). Nothing is sent to a server. Use **导出 JSON** / **导入 JSON** to back it up or move it.
 - **＋ 新建节点**: add a case, activity, resource, philosophy, theory or guiding principle, using forms generated from the ontology
-- Choose **主题活动** or **项目式学习** in a case. Under **活动**, use **＋ 添加** to link each session in order. Store only protected media addresses such as `s3://bucket/key`, one per line.
+- Choose the case subtype independently of its form (**主题式活动** or **项目式学习**). Under **活动**, use **＋ 添加** to link each session in order. Store only protected media addresses such as `s3://bucket/key`, one per line.
+- Record what sparked the case in **案例缘起**. Use **主题网络** to brainstorm activities, formats and questions. Rename branches, add ideas or create a branch of your own. After the activities, fill in **案例总结与反思** and update **成熟度** (草稿 / 试行 / 结项 / 获奖).
 - Select a case to see the four required link groups (资源 / 指导原则 / 理念 / 理论). Use **＋ 添加** to link to an existing node or create a new one
 - Neo4j-style force graph: drag, zoom, click to highlight neighbours, search, and filter by type or relationship
 - **本体结构 Schema** shows the ontology itself, for explaining the model
@@ -80,7 +81,7 @@ cypher-shell -u neo4j -p <pw> -f graph.cypher
 | Postgres | Neo4j |
 |---|---|
 | `kg_node.label` | node label (`:Case`) |
-| `kg_node.subtype` | second label (`:DailyCare`) + `subtype` property |
+| `kg_node.subtype` | second label (`:ChildGrowthTheme`) + `subtype` property |
 | `kg_node.props` | node properties |
 | `kg_edge.type` / `props` | relationship type / properties |
 
