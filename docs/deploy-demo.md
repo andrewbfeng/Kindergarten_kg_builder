@@ -82,6 +82,10 @@ systemd-analyze verify "$STAGE/$ROUTER_UNIT.service" "$STAGE/$WEB_UNIT.service" 
 执行 `nginx -t`，通过后再 reload。首次切流失败时恢复原 Nginx 和服务定义，
 停止本次启动的三个单元，再按原顺序恢复。启动旧搜索前确认新进程已退出。
 
+## 可选的 MCP 接入
+
+按[云端配置](mcp.md#云端配置)单独迁移演示库、更新运维目录中的网关、设置 Web 和 MCP 的 `KG_MCP_SCOPE=demo`。仅升级版本目录不会替换网关。Nginx 如已有 `/mcp` 路由，替换模板时要保留。接管失败时先停用 MCP 入口。恢复备份时排除令牌表数据，防止已撤销的令牌复活。
+
 ## 常规升级与验收
 
 在干净检出中核对待发的完整 Git 提交。仅打包运行文件，经受控渠道传输并在两端核对 SHA-256。

@@ -1,7 +1,8 @@
 """Read-only MCP tools for one explicitly configured kindergarten graph."""
+import hashlib
+import logging
 import os
 import re
-import secrets
 from typing import Annotated
 
 import psycopg
@@ -89,18 +90,35 @@ def create_server(dsn):
     return server
 
 
+async def token_account(dsn, digest):
+    async with await psycopg.AsyncConnection.connect(dsn, connect_timeout=3) as conn:
+        await conn.set_read_only(True)
+        await conn.execute("SET LOCAL statement_timeout = '3s'")
+        cursor = await conn.execute("SELECT account FROM public.kg_mcp_token WHERE digest=%s", (digest,))
+        row = await cursor.fetchone()
+        return row[0] if row else None
+
+
 class BearerAuth:
-    def __init__(self, app, token):
+    def __init__(self, app, dsn, graph):
         self.app = app
-        self.token = token.encode()
+        self.dsn = dsn
+        self.graph = graph
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http":
             auth = Headers(scope=scope).getlist("authorization")
             scheme, _, value = auth[0].partition(" ") if len(auth) == 1 else ("", "", "")
-            if scheme.lower() != "bearer" or not secrets.compare_digest(value.encode(), self.token):
+            account = None
+            if scheme.lower() == "bearer" and re.fullmatch(r"kg_[A-Za-z0-9_-]{43}", value):
+                try:
+                    account = await token_account(self.dsn, hashlib.sha256(value.encode()).hexdigest())
+                except psycopg.Error:
+                    return await Response(status_code=503)(scope, receive, send)
+            if not account or (account == "DEMO") != (self.graph == "demo"):
                 response = Response(status_code=401, headers={"WWW-Authenticate": "Bearer"})
                 return await response(scope, receive, send)
+            logging.getLogger(__name__).info("MCP authenticated scope=%s account=%s", self.graph, account)
         await self.app(scope, receive, send)
 
 
@@ -113,9 +131,11 @@ def create_app():
         database = None
     if not database:
         raise ValueError("KG_MCP_DSN must specify a database")
-    token = os.getenv("KG_MCP_TOKEN", "")
-    if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", token):
-        raise ValueError("KG_MCP_TOKEN must contain 32–128 URL-safe characters")
+    if "KG_MCP_TOKEN" in os.environ:
+        raise ValueError("Remove the shared KG_MCP_TOKEN from the server")
+    graph = os.getenv("KG_MCP_SCOPE")
+    if graph not in ("live", "demo"):
+        raise ValueError("Set KG_MCP_SCOPE to live or demo")
     app = create_server(dsn).streamable_http_app()
-    app.add_middleware(BearerAuth, token=token)
+    app.add_middleware(BearerAuth, dsn=dsn, graph=graph)
     return app

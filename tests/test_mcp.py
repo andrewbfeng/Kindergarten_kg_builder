@@ -1,6 +1,7 @@
 """School AI integration, using the MCP SDK and a disposable graph."""
 import argparse
 import asyncio
+import hashlib
 import os
 import secrets
 
@@ -108,9 +109,15 @@ def test_no_default_database_or_anonymous_http(monkeypatch, dsn, token):
 def test_http_authenticates_before_processing_mcp(monkeypatch):
     import kg_mcp
 
-    token = secrets.token_urlsafe(32)
+    token = "kg_" + secrets.token_urlsafe(32)
+
+    async def lookup(dsn, digest):
+        return "T01" if digest == hashlib.sha256(token.encode()).hexdigest() else None
+
+    monkeypatch.setattr(kg_mcp, "token_account", lookup)
     monkeypatch.setenv("KG_MCP_DSN", "dbname=unused")
-    monkeypatch.setenv("KG_MCP_TOKEN", token)
+    monkeypatch.setenv("KG_MCP_SCOPE", "live")
+    monkeypatch.delenv("KG_MCP_TOKEN", raising=False)
     app = kg_mcp.create_app()
 
     async def run():
@@ -150,9 +157,21 @@ def cloud(graph, tmp_path, monkeypatch):
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
                     "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
                     "-keyout", key, "-out", cert], capture_output=True, check=True)
-    token = secrets.token_urlsafe(32)
+    import psycopg
+    from werkzeug.security import generate_password_hash
+    import webapp
+
+    with psycopg.connect(graph) as conn:
+        conn.execute((kg.ROOT / "db/mcp_tokens.sql").read_text())
+        conn.execute("TRUNCATE kg_mcp_token")
+    monkeypatch.setenv("KG_WEB_SECRET", secrets.token_hex())
+    monkeypatch.setenv("KG_TEACHER_HASH", generate_password_hash("owner-test"))
+    monkeypatch.setenv("KG_MCP_SCOPE", "live")
+    monkeypatch.delenv("KG_MCP_TOKEN", raising=False)
+    teacher = webapp.create_app().test_client()
+    assert teacher.post("/login", data={"password": "owner-test"}).status_code == 303
+    token = teacher.post("/api/mcp-token", headers={"X-KG-Account": "OWNER"}).json["token"]
     monkeypatch.setenv("KG_MCP_DSN", graph)
-    monkeypatch.setenv("KG_MCP_TOKEN", token)
     monkeypatch.setenv("KG_DSN", "dbname=wrong")
     monkeypatch.setenv("KG_DEMO_DSN", "dbname=wrong")
     with socket.socket() as sock:

@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 from datetime import timedelta
 from threading import Lock
 
@@ -91,6 +92,8 @@ def create_app():
     login_page = (kg.ROOT / "web/login.html").read_text()
     builder = (kg.ROOT / "builder/index.html").read_text().replace("<body>", '<body data-cloud="true">', 1)
 
+    mcp_scope = os.getenv("KG_MCP_SCOPE")
+
     @app.before_request
     def protect():
         if request.method not in ("GET", "HEAD") and request.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
@@ -120,6 +123,8 @@ def create_app():
         if not account:
             return login_page
         flag = ' data-search="true"' if search_scope() in search_service.databases() else ""
+        if mcp_scope == search_scope():
+            flag += ' data-mcp="true"'
         return builder.replace('data-cloud="true"', f'data-cloud="true" data-account="{account}"{flag}', 1)
 
     @app.post("/login")
@@ -139,6 +144,62 @@ def create_app():
     def logout():
         session.clear()
         return redirect("/", 303)
+
+    @app.route("/api/mcp-token", methods=["GET", "POST", "PUT", "DELETE"])
+    def mcp_token():
+        account = session["account"]
+        if mcp_scope != search_scope():
+            abort(404)
+        if (request.headers.get("X-KG-Account") != account or
+                request.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"):
+            abort(403)
+        database = demo_dsn if account == "DEMO" else kg.DSN
+        try:
+            with psycopg.connect(database, connect_timeout=3) as conn:
+                conn.execute("SET LOCAL statement_timeout = '5s'")
+                return manage_token(conn, account)
+        except psycopg.Error:
+            abort(503)
+
+    def manage_token(conn, account):
+        if request.method in ("GET", "HEAD"):
+            row = conn.execute("""
+                SELECT generation, suffix, created_at FROM public.kg_mcp_token WHERE account=%s
+            """, (account,)).fetchone()
+            return {"current": token_info(row) if row else None}
+        # Compare and change in one statement so a stale tab cannot revoke a replacement.
+        if request.method in ("PUT", "DELETE"):
+            match = re.fullmatch(r'"([a-f0-9-]{36})"', request.headers.get("If-Match", ""))
+            if not match:
+                abort(409)
+            generation = match[1]
+        if request.method == "DELETE":
+            removed = conn.execute("""
+                DELETE FROM public.kg_mcp_token WHERE account=%s AND generation::text=%s
+            """, (account, generation))
+            if not removed.rowcount:
+                abort(409)
+            return "", 204
+
+        token = "kg_" + secrets.token_urlsafe(32)
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        if request.method == "PUT":
+            row = conn.execute("""
+                UPDATE public.kg_mcp_token
+                SET digest=%s, suffix=%s, generation=gen_random_uuid(), created_at=now()
+                WHERE account=%s AND generation::text=%s RETURNING generation, suffix, created_at
+            """, (digest, token[-4:], account, generation)).fetchone()
+        else:
+            row = conn.execute("""
+                INSERT INTO public.kg_mcp_token (account, digest, suffix) VALUES (%s, %s, %s)
+                ON CONFLICT (account) DO NOTHING RETURNING generation, suffix, created_at
+            """, (account, digest, token[-4:])).fetchone()
+        if not row:
+            abort(409)
+        return {"current": token_info(row), "token": token}, 201
+
+    def token_info(row):
+        return {"generation": str(row[0]), "suffix": row[1], "created_at": row[2].isoformat()}
 
     # Reserve the other Gunicorn thread in each worker for ordinary web requests.
     search_slot = Lock()

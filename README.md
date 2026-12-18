@@ -12,7 +12,7 @@ Teachers have individual codes for a shared graph. The demo code opens a separat
 
 ## School AI integration (MCP)
 [Connect a school AI client · 学校 AI 接入指南](docs/mcp.md) for read-only keyword search, node details and relationships.
-Use Streamable HTTP over HTTPS or start the local stdio bridge. Both use the same cloud graph and a dedicated Bearer token. Only the cloud service connects to PostgreSQL.
+Use Streamable HTTP over HTTPS or start the local stdio bridge. Both use the same cloud graph and a per-account Bearer token issued by the teacher website. Users can rotate or revoke their own token. Only the cloud service connects to PostgreSQL.
 
 ## Browser-only version (no install)
 **Online:** https://andrewbfeng.github.io/Kindergarten_kg_builder/builder/ (always the latest `main`).

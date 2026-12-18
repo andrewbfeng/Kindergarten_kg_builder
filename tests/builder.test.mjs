@@ -775,3 +775,72 @@ test('cloud results show a separate scope marker alongside the original resource
     await browser.close();
   }
 });
+
+test('personal MCP token appears once, supports rotation and revocation, and explains shared DEMO', async () => {
+  const browser = await chromium.launch();
+  try {
+    const html = await readFile(join(ROOT, 'builder/index.html'), 'utf8');
+    const page = await browser.newPage({viewport: {width:390, height:820}});
+    page.setDefaultTimeout(3500);
+    await page.goto(URL_);
+    assert.ok(!await page.isVisible('#mcp-open'));
+    const secret = 'kg_' + 'x'.repeat(39) + 'aB93';
+    let account = 'T01', current = null, enabled = false;
+    await page.route('https://kg.test/', route => route.fulfill({contentType:'text/html',
+      body:html.replace('<body>', `<body data-cloud="true" data-account="${account}" ${enabled?'data-mcp="true"':''}>`)}));
+    await page.route('https://kg.test/api/graph', route => route.fulfill({
+      json:{version:'1',graph:{nodes:[],edges:[]}}}));
+    const requests = [];
+    await page.route('https://kg.test/api/mcp-token', route => {
+      const req = route.request(), method = req.method();
+      requests.push(method);
+      assert.equal(req.headers()['x-kg-account'], account);
+      if (method === 'GET') return route.fulfill({json:{current}});
+      if (method !== 'POST') assert.equal(req.headers()['if-match'], '"'+current.generation+'"');
+      if (method === 'DELETE') {
+        current = null;
+        return route.fulfill({status:204});
+      }
+      const token = method === 'POST' ? secret : secret.slice(0,-4)+'jF78';
+      current = {suffix:token.slice(-4), generation:String(requests.length), created_at:'2026-01-01T00:00:00Z'};
+      return route.fulfill({status:201,json:{current,token}});
+    });
+    await page.goto('https://kg.test/');
+    assert.ok(!await page.isVisible('#mcp-open'));
+    enabled = true;
+    await page.reload();
+    const dialog = page.getByRole('dialog');
+    const click = name => dialog.getByRole('button', {name,exact:true}).click();
+    await page.click('#mcp-open');
+    await click('申请令牌');
+    await dialog.getByText(secret, {exact:true}).waitFor();
+    assert.match(await dialog.innerText(), /仅显示一次/);
+    assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await page.evaluate(() => Object.defineProperty(navigator,'clipboard',{
+      value:{writeText:async text => { window.copied = text; }}
+    }));
+    await click('复制令牌');
+    assert.equal(await page.evaluate(() => window.copied), secret);
+    await click('关闭');
+    assert.ok(!(await page.content()).includes(secret));
+    assert.ok(!await page.evaluate(s => JSON.stringify([localStorage,sessionStorage,graph]).includes(s), secret));
+    await page.click('#mcp-open');
+    await dialog.getByText(/••••aB93/).waitFor();
+    await click('重置令牌');
+    await click('取消');
+    await click('重置令牌');
+    await click('确认重置');
+    await dialog.getByText(/jF78$/).waitFor();
+    await page.keyboard.press('Escape');
+    await page.click('#mcp-open');
+    await click('撤销令牌');
+    await click('确认撤销');
+    await dialog.getByRole('button',{name:'申请令牌'}).waitFor();
+    assert.deepEqual(requests,['GET','POST','GET','PUT','GET','DELETE']);
+    account = 'DEMO';
+    await page.reload();
+    await page.click('#mcp-open');
+    assert.match(await dialog.innerText(), /共用/);
+    assert.match(await dialog.innerText(), /演示图谱/);
+  } finally { await browser.close(); }
+});
