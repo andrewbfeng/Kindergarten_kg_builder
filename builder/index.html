@@ -120,6 +120,16 @@
   [data-cloud]:not([data-account="DEMO"]) :is(#btn-sample,#btn-import),
   [data-cloud]:not([data-account="DEMO"],[data-account="OWNER"]) #btn-clear,
   body:not([data-cloud]) .cloud-only { display:none }
+  #mcp-open { color:#205ebd; border-color:#cadaf5 }
+  #mcp-dialog { width:min(420px,92vw); padding:22px; color:var(--text); border:0; border-radius:14px; box-shadow:0 16px 60px #14263b30 }
+  #mcp-dialog::backdrop { background:#14263b66 }
+  #mcp-dialog h2 { margin:0; font-size:19px }
+  #mcp-scope { margin:6px 0 20px; color:#526579 }
+  #mcp-value { display:block; background:#f0f5fc; padding:12px; border-radius:8px; font:15px/1.6 monospace; overflow-wrap:anywhere; user-select:all }
+  #mcp-value[hidden] { display:none }
+  #mcp-status { line-height:1.7 }
+  #mcp-dialog footer, #mcp-actions { display:flex; flex-wrap:wrap; gap:8px }
+  #mcp-dialog footer { margin-top:20px; justify-content:space-between }
   #account { white-space:nowrap; border-radius:6px; font-size:13px; padding:4px 8px; color:#126b56; background:#e8f6ee }
   [data-account="DEMO"] #account { color:#8b4e00; background:#fff0ce }
   [data-cloud] header h1 span { display:none }
@@ -160,6 +170,7 @@
     <button id="btn-png">导出图片</button>
     <button id="btn-sample">载入示例</button>
     <button id="btn-clear" class="danger">清空</button>
+    <button id="mcp-open" hidden>MCP 令牌</button>
     <form class="cloud-only" method="post" action="/logout"><button>退出</button></form>
     <input type="file" id="file" accept=".json,application/json" hidden>
   </header>
@@ -197,6 +208,13 @@
   <aside id="right"><div id="detail"></div></aside>
 </div>
 
+<dialog id="mcp-dialog" aria-labelledby="mcp-title">
+  <h2 id="mcp-title">MCP 访问令牌</h2>
+  <p id="mcp-scope"></p>
+  <code id="mcp-value" hidden></code>
+  <p id="mcp-status" role="status"></p>
+  <footer><button id="mcp-close" autofocus>关闭</button><div id="mcp-actions"></div></footer>
+</dialog>
 <div id="modal-bg"><div id="modal"></div></div>
 
 <script>
@@ -1155,10 +1173,97 @@ if (semantic) {
 }
 searchInput.oninput = () => { searchTerm = searchInput.value.trim(); refreshSearch(); };
 
+/* ----------------------------------------------------- personal MCP token */
+function setupMcpToken() {
+  const open = document.getElementById('mcp-open'), dialog = document.getElementById('mcp-dialog');
+  const status = document.getElementById('mcp-status'), value = document.getElementById('mcp-value');
+  const actions = document.getElementById('mcp-actions');
+  let current, sequence = 0;
+  open.hidden = false;
+  document.getElementById('mcp-scope').textContent = demo
+    ? 'DEMO 共用账号 · 仅限演示图谱。重置或撤销会影响使用此账号的所有人。'
+    : account + ' · 只读访问正式图谱。请勿与他人共享令牌。';
+
+  function button(label, style, handler) {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.className = style;
+    b.onclick = handler;
+    actions.append(b);
+  }
+  function show(message, text = '') {
+    status.textContent = message;
+    value.textContent = text;
+    value.hidden = !text;
+    actions.replaceChildren();
+  }
+  function summary() {
+    if (!current) {
+      show('尚未申请。每个账号可以拥有一枚有效令牌。');
+      button('申请令牌', 'primary', () => request('POST'));
+      return;
+    }
+    show('签发时间 · ' + new Date(current.created_at).toLocaleString(), 'kg_••••' + current.suffix);
+    button('重置令牌', '', () => confirmChange('PUT'));
+    button('撤销令牌', 'danger', () => confirmChange('DELETE'));
+  }
+  function confirmChange(method) {
+    const action = method === 'PUT' ? '重置' : '撤销';
+    show(action + '后，当前令牌将立即失效，已连接的 AI 将无法继续使用它。');
+    button('取消', '', summary);
+    button('确认' + action, 'danger', () => request(method));
+  }
+  async function request(method) {
+    const id = ++sequence;
+    show('正在处理…');
+    const headers = {...accountHeaders};
+    if (method === 'PUT' || method === 'DELETE') headers['If-Match'] = '"' + current.generation + '"';
+    try {
+      const res = await fetch('/api/mcp-token', {method, headers, cache:'no-store', signal:AbortSignal.timeout(10000)});
+      if (id !== sequence) return;
+      if (res.status === 409) return show('令牌已变更，请关闭后重新打开。');
+      if (res.status === 401 || res.status === 403) return show('登录身份已变化，请刷新页面。');
+      if (!res.ok) throw new Error();
+      const data = res.status === 204 ? {current:null} : await res.json();
+      if (id !== sequence) return;
+      current = data.current;
+      if (!data.token) return summary();
+      show('完整令牌仅显示一次。请复制到 AI 客户端的安全设置中，关闭后无法再次查看。', data.token);
+      button('复制令牌', 'primary', async () => {
+        try {
+          await navigator.clipboard.writeText(value.textContent);
+          if (id === sequence) status.textContent = '已复制。请妥善保管，关闭后无法再次查看。';
+        } catch {
+          if (id === sequence) status.textContent = '请选中上方令牌手动复制，关闭后无法再次查看。';
+        }
+      });
+    } catch {
+      if (id === sequence) show('无法确认令牌状态，请关闭后重新打开查看。');
+    }
+  }
+  function clear() {
+    sequence++;
+    current = null;
+    show('');
+  }
+  function close() {
+    clear();
+    dialog.close();
+  }
+  dialog.oncancel = clear;
+  window.addEventListener('pagehide', close);
+  document.getElementById('mcp-close').onclick = close;
+  open.onclick = () => {
+    dialog.showModal();
+    request('GET');
+  };
+}
+
 /* ------------------------------------------------------------ boot */
 document.getElementById('app-version').textContent = 'v' + APP_VERSION;
 setGraphActionsDisabled(cloud);
 if (cloud) {
+  if (document.body.dataset.mcp === 'true') setupMcpToken();
   document.getElementById('account').textContent = demo ? '演示图谱 · Demo' : '正式图谱 · ' + (account === 'OWNER' ? '管理员' : '教师 ' + account);
   document.getElementById('first-case').onclick = () => openNodeForm(null, 'Case');
   window.addEventListener('beforeunload', e => {

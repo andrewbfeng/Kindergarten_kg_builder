@@ -1,0 +1,224 @@
+"""Personal MCP credentials, using only the disposable test databases."""
+import hashlib
+import json
+import os
+import secrets
+
+import psycopg
+import pytest
+from werkzeug.security import generate_password_hash
+
+from conftest import ROOT, kg
+from webapp import create_app
+
+PATH = "/api/mcp-token"
+
+
+def login(app, account):
+    client = app.test_client()
+    assert client.post("/login", data={"password": account + "-test"}).status_code == 303
+    return client
+
+
+def headers(account, **extra):
+    return {"X-KG-Account": account, **extra}
+
+
+@pytest.fixture
+def website(monkeypatch):
+    monkeypatch.setenv("KG_WEB_SECRET", secrets.token_hex())
+    monkeypatch.setenv("KG_TEACHER_HASH", generate_password_hash("OWNER-test"))
+    monkeypatch.setenv("KG_ACCESS_HASHES", json.dumps({
+        k: generate_password_hash(k + "-test") for k in ("T01", "T02", "DEMO")
+    }))
+    monkeypatch.setenv("KG_DEMO_DSN", "dbname=unused")
+    monkeypatch.setenv("KG_MCP_SCOPE", "live")
+    return create_app()
+
+
+def test_management_requires_current_session_explicit_account_and_same_origin(website, monkeypatch):
+    for method in ("GET", "POST", "PUT", "DELETE"):
+        assert website.test_client().open(PATH, method=method, headers=headers("T01")).status_code == 401
+    teacher = login(website, "T01")
+    assert b'data-mcp="true"' in teacher.get("/").data
+    for method in ("GET", "POST", "PUT", "DELETE"):
+        for h in ({}, headers("T02"), headers("T01", **{"Sec-Fetch-Site": "cross-site"})):
+            assert teacher.open(PATH, method=method, headers=h).status_code in (401, 403)
+    demo = login(website, "DEMO")
+    assert b'data-mcp="true"' not in demo.get("/").data
+    assert demo.post(PATH, headers=headers("DEMO")).status_code == 404
+    monkeypatch.delenv("KG_MCP_SCOPE")
+    disabled = login(create_app(), "OWNER")
+    assert b'data-mcp="true"' not in disabled.get("/").data
+    assert disabled.post(PATH, headers=headers("OWNER")).status_code == 404
+
+
+def prepare_table(dsn):
+    with psycopg.connect(dsn) as conn:
+        conn.execute((ROOT / "db/mcp_tokens.sql").read_text())
+        conn.execute("TRUNCATE kg_mcp_token")
+
+
+@pytest.fixture
+def live(monkeypatch):
+    dsn = os.getenv("KG_TEST_DSN")
+    if not dsn:
+        pytest.skip("requires disposable PostgreSQL")
+    prepare_table(dsn)
+    monkeypatch.setattr(kg, "DSN", dsn)
+    return dsn
+
+
+def test_one_secret_per_account_shown_once(website, live):
+    seen = set()
+    for account in ("OWNER", "T01", "T02"):
+        client = login(website, account)
+        h = headers(account)
+        assert client.get(PATH, headers=h).json == {"current": None}
+        issue = client.post(PATH + "?account=OWNER", headers=h, json={"account": "OWNER"})
+        assert issue.status_code == 201 and issue.headers["Cache-Control"] == "no-store"
+        token = issue.json["token"]
+        assert len(token) >= 43 and token not in seen
+        seen.add(token)
+        assert client.post(PATH, headers=h).status_code == 409
+        current = client.get(PATH + "?account=T02", headers=h)
+        assert current.json == {"current": issue.json["current"]}
+        assert token not in current.text and current.json["current"]["suffix"] == token[-4:]
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        assert digest not in current.text
+        with psycopg.connect(live) as conn:
+            row = conn.execute("SELECT to_jsonb(t) FROM kg_mcp_token t WHERE account=%s", (account,)).fetchone()[0]
+            assert row["digest"] == digest and token not in str(row)
+
+
+def match(account, current):
+    return headers(account, **{"If-Match": '"' + current["generation"] + '"'})
+
+
+def test_reset_and_revoke_require_own_current_generation(website, live):
+    a, b = login(website, "T01"), login(website, "T02")
+    first = a.post(PATH, headers=headers("T01")).json
+    other = b.post(PATH, headers=headers("T02")).json
+    old = match("T01", first["current"])
+    for method in ("PUT", "DELETE"):
+        for h in (headers("T01"), match("T01", other["current"]), headers("T01", **{"If-Match": "*"})):
+            assert a.open(PATH, method=method, headers=h).status_code == 409
+    second = a.put(PATH, headers=old)
+    assert second.status_code == 201 and second.json["token"] != first["token"]
+    assert a.put(PATH, headers=old).status_code == 409
+    assert a.delete(PATH, headers=old).status_code == 409
+    assert a.delete(PATH, headers=match("T01", second.json["current"])).status_code == 204
+    assert a.get(PATH, headers=headers("T01")).json == {"current": None}
+    assert b.get(PATH, headers=headers("T02")).json == {"current": other["current"]}
+
+
+def test_isolated_demo_gate_only_manages_demo_tokens(website, live, monkeypatch, tmp_path):
+    monkeypatch.syspath_prepend(str(ROOT / "deploy/demo"))
+    import demo_gate
+
+    demo = os.getenv("KG_TEST_DEMO_DSN")
+    if not demo:
+        pytest.skip("requires disposable DEMO database")
+    assert live != demo
+    prepare_table(demo)
+    monkeypatch.setattr(os, "environ", os.environ.copy())
+    monkeypatch.setenv("KG_DEMO_DSN", demo)
+    monkeypatch.setenv("KG_MCP_SCOPE", "demo")
+    monkeypatch.setenv("CREDENTIALS_DIRECTORY", str(tmp_path))
+    (tmp_path / "signer").write_text(os.environ["KG_WEB_SECRET"])
+    (tmp_path / "stamp").write_text(json.loads(os.environ["KG_ACCESS_HASHES"])["DEMO"])
+    monkeypatch.setattr(demo_gate, "configure_database", lambda: None)
+    gate = demo_gate.create_app().test_client()
+    for who in ("T01", "DEMO"):
+        client = login(website, who)
+        gate.set_cookie("session", client.get_cookie("session").value)
+        if who != "DEMO":
+            assert gate.post(PATH, headers=headers(who)).status_code in (401, 403)
+    assert b'data-mcp="true"' in gate.get("/").data
+    result = gate.post(PATH, headers=headers("DEMO"))
+    assert result.status_code == 201
+    with psycopg.connect(live) as conn:
+        assert conn.execute("SELECT count(*) FROM kg_mcp_token").fetchone() == (0,)
+    with psycopg.connect(demo) as conn:
+        assert conn.execute("SELECT account FROM kg_mcp_token").fetchall() == [("DEMO",)]
+
+
+def test_http_auth_resolves_account_and_rechecks_revocation(website, live, monkeypatch, caplog):
+    import asyncio
+    import httpx
+    import kg_mcp
+
+    a, b = login(website, "T01"), login(website, "T02")
+    first = a.post(PATH, headers=headers("T01")).json
+    other = b.post(PATH, headers=headers("T02")).json
+    monkeypatch.setenv("KG_MCP_DSN", live)
+    monkeypatch.delenv("KG_MCP_TOKEN", raising=False)
+    app = kg_mcp.create_app()
+    monkeypatch.setenv("KG_MCP_SCOPE", "demo")
+    wrong_scope = kg_mcp.create_app()
+    caplog.set_level("INFO", logger="kg_mcp")
+
+    async def run():
+        async with app.router.lifespan_context(app), httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8000"
+        ) as client:
+            async def check(secret, expected):
+                res = await client.post("/mcp", headers={"Authorization": "Bearer " + secret,
+                                        "Accept": "application/json, text/event-stream"},
+                                        json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+                assert res.status_code == expected
+                assert secret not in res.text and secret not in caplog.text
+
+            await check(first["token"], 200)
+            assert "account=T01" in caplog.text
+            await check(other["token"], 200)
+            assert "account=T02" in caplog.text
+            await check("kg_" + secrets.token_urlsafe(32), 401)
+            second = a.put(PATH, headers=match("T01", first["current"])).json
+            await check(first["token"], 401)
+            await check(second["token"], 200)
+            a.delete(PATH, headers=match("T01", second["current"]))
+            await check(second["token"], 401)
+            await check(other["token"], 200)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=wrong_scope),
+                                     base_url="http://127.0.0.1:8000") as client:
+            await check(other["token"], 401)
+
+    asyncio.run(run())
+
+
+def test_shared_server_token_is_no_longer_accepted(monkeypatch):
+    import kg_mcp
+    monkeypatch.setenv("KG_MCP_DSN", "dbname=test")
+    monkeypatch.setenv("KG_MCP_SCOPE", "live")
+    monkeypatch.setenv("KG_MCP_TOKEN", secrets.token_urlsafe(32))
+    with pytest.raises(ValueError, match="KG_MCP_TOKEN"):
+        kg_mcp.create_app()
+
+
+def test_database_outage_is_safe_and_does_not_expose_diagnostics(website, monkeypatch, caplog):
+    import asyncio
+    import httpx
+    import kg_mcp
+
+    def offline(*args, **kwargs):
+        raise psycopg.OperationalError("private-database-details")
+
+    monkeypatch.setattr(psycopg, "connect", offline)
+    client = login(website, "T01")
+    response = client.post(PATH, headers=headers("T01"))
+    assert response.status_code == 503
+    assert "private-database-details" not in response.text + caplog.text
+    monkeypatch.setattr(kg_mcp, "token_account", offline)
+    monkeypatch.setenv("KG_MCP_DSN", "dbname=test")
+    monkeypatch.delenv("KG_MCP_TOKEN", raising=False)
+    app = kg_mcp.create_app()
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost:8000") as http:
+            auth = ("Authorization", "Bearer kg_" + secrets.token_urlsafe(32))
+            assert (await http.post("/mcp", headers=[auth, auth])).status_code == 401
+            result = await http.post("/mcp", headers=[auth])
+            assert result.status_code == 503
+            assert "private-database-details" not in result.text + caplog.text
+    asyncio.run(run())

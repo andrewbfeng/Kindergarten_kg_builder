@@ -19,7 +19,7 @@ Run everything with `./scripts/test.sh`.
 | `tests/test_demo_ops.py` | DEMO sessions, routing templates, DB identity, backup integrity, health checks, model count and rollback | Python 3.11+, Git, pytest, fake systemd and PostgreSQL commands |
 | `tests/test_embed.py` | `kg.py embed`/`search` with a stub model: fills missing vectors, skips unchanged ones, query instruction format, vector size | pytest; DB parts need `KG_TEST_DSN` |
 | `tests/test_search.py`, `tests/test_web.py` | Local model socket, indexing, account isolation and fallback | Set both `KG_TEST_DSN` and `KG_TEST_DEMO_DSN` to distinct disposable databases |
-| `tests/test_mcp.py` | MCP tool discovery, field filtering, authorization, HTTPS and a real stdio child process | MCP SDK, OpenSSL CLI and `KG_TEST_DSN` for integration tests |
+| `tests/test_mcp.py`, `tests/test_mcp_tokens.py` | Personal tokens, revocation, isolation, MCP tool discovery, field filtering, authorization, HTTPS and a real stdio child process | MCP SDK, OpenSSL CLI and both disposable test databases |
 | `tests/test_db.py` | schema, loader, edge trigger, export round-trip, gap view, example queries | Postgres + pgvector, `KG_TEST_DSN` |
 | `tests/builder.test.mjs` | builder smoke test in Chromium, export without dialog | Node 22, Playwright + Chromium |
 
