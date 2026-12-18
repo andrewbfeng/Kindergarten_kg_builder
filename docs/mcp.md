@@ -1,5 +1,7 @@
 # 学校 AI 接入云端知识图谱
 
+**使用者请从[Windows 与 macOS 接入指南](mcp-clients.md)开始。** 其中包含 Codex、Claude Code、VS Code Copilot、stdio 和自研 Python Agent 的配置与验证步骤。
+
 学校 AI 可直接访问云端 MCP 服务，也可以启动一个本地 stdio 转接进程。两条路径都实时查询同一份云端图谱。老师电脑无需安装 PostgreSQL、下载图谱或加载向量模型。断网时无法查询。
 
 ```text

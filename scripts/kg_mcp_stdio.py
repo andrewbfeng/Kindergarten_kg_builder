@@ -1,6 +1,7 @@
 """Bridge local stdio clients to the school's HTTPS MCP service."""
 import asyncio
 import os
+from contextlib import asynccontextmanager
 
 import httpx
 from mcp import ClientSession
@@ -24,7 +25,9 @@ async def serve(remote):
         await bridge.run(stdin, stdout, bridge.create_initialization_options())
 
 
-async def main():
+@asynccontextmanager
+async def connect():
+    """Open one authenticated session for a local bridge or a custom agent."""
     url = os.getenv("KG_MCP_URL", "")
     endpoint = httpx.URL(url)
     if endpoint.scheme != "https" or not endpoint.host or endpoint.userinfo or endpoint.query or endpoint.fragment:
@@ -37,7 +40,12 @@ async def main():
         async with streamable_http_client(url, http_client=http) as (read, write, _):
             async with ClientSession(read, write) as remote:
                 await remote.initialize()
-                await serve(remote)
+                yield remote
+
+
+async def main():
+    async with connect() as remote:
+        await serve(remote)
 
 
 if __name__ == "__main__":
