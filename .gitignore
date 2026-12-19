@@ -26,6 +26,11 @@ id_ed25519
 *.env
 /deploy/demo/*
 !/deploy/demo/example.json
+!/deploy/demo/shared.example.json
+!/deploy/demo/isolated.py
+!/deploy/demo/encoder.service
+!/deploy/demo/index.service
+!/deploy/demo/live-search.env.in
 !/deploy/demo/demo_gate.py
 !/deploy/demo/demo_ops.py
 !/deploy/demo/site.nginx

@@ -16,6 +16,7 @@ Run everything with `./scripts/test.sh`.
 | `tests/test_kg.py` | ontology validation, Cypher export | Python, pytest |
 | `tests/test_sync.py` | builder embeds the current ontology and sample data | Python, pytest |
 | `tests/test_deploy.py` | compose binds to localhost and reads the password from `.env`; `deploy/up.sh` refuses weak passwords; `deploy/backup.sh` writes and prunes dumps (fake `docker`); shellcheck | Python, pytest, `shellcheck-py` |
+| `tests/test_isolated.py` | Shared encoder protocol, credential separation and cross-scope rejection | Unix sockets and a stub model |
 | `tests/test_demo_ops.py` | DEMO sessions, routing templates, DB identity, backup integrity, health checks, model count and rollback | Python 3.11+, Git, pytest, fake systemd and PostgreSQL commands |
 | `tests/test_embed.py` | `kg.py embed`/`search` with a stub model: fills missing vectors, skips unchanged ones, query instruction format, vector size | pytest; DB parts need `KG_TEST_DSN` |
 | `tests/test_search.py`, `tests/test_web.py` | Local model socket, indexing, account isolation and fallback | Set both `KG_TEST_DSN` and `KG_TEST_DEMO_DSN` to distinct disposable databases |

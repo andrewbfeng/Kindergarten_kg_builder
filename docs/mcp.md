@@ -130,10 +130,41 @@ location = /mcp {
     proxy_read_timeout 20s;
     proxy_next_upstream off;
     proxy_buffering off;
+    access_log off;
 }
 ```
 
 6. 按上方用例验收。建议在 Nginx 对 `/mcp` 设置适合本校流量的限速。不要记录 Authorization、请求体、响应体或 URL 中的秘密。用两个独立账号分别测试，撤销一枚后，旧值应返回 401，另一枚仍可调用。检查 INFO 日志中的 `MCP authenticated`、环境和账号。校验存储暂时不可用时返回 503。
+
+## 双入口
+
+同一 HTTPS 站点可同时保留两套 MCP。使用同一张证书，Nginx 按精确路径转发。以下端口仅为示例，均只监听回环地址。客户端连接各自的 HTTPS 地址，不带末尾斜杠。
+
+| 用途 | 外部路径 | 进程内路径 | Web 和 MCP 的 `KG_MCP_SCOPE` |
+|---|---|---|---|
+| 演示 | `/mcp` | `127.0.0.1:18769/mcp` | `demo` |
+| 正式 | `/mcp-live` | `127.0.0.1:18770/mcp` | `live` |
+
+保留上面的 `location = /mcp`，在同一 HTTPS server 增加下面的精确路由。将两段存放在站点外的受控配置片段中，替换 `deploy/demo/site.nginx` 的渲染结果时重新包含。保留 #40 的网页并发限制、鉴权分流及超时。两个 MCP 路由都应单独限流，禁止失败后重试另一个后端。
+
+```nginx
+location = /mcp-live {
+    client_max_body_size 16k;
+    proxy_pass http://127.0.0.1:18770/mcp;
+    proxy_set_header Host 127.0.0.1:18770;
+    proxy_set_header Authorization $http_authorization;
+    proxy_set_header Cookie "";
+    proxy_connect_timeout 2s;
+    proxy_read_timeout 20s;
+    proxy_next_upstream off;
+    proxy_buffering off;
+    access_log off;
+}
+```
+
+- 从 [MCP 单元](../deploy/kg-mcp.service) 分别建立两个独立服务，替换各自的工作目录、端口、虚拟环境、EnvironmentFile 和受保护的数据库密码文件。每个实例仅有本库的 `KG_MCP_DSN`、专用角色和独立令牌表。保留 `--no-access-log`，不要注入 `KG_MCP_TOKEN`。按[过载保护](availability.md)分别计算两个连接池及进程数的总预算。
+- #40 默认仍为三项只读查询。每端独立选择是否[开启投稿审核](mcp-review.md#管理员开通)。仅迁移获准的库，按列授权。两套后端和 Web 都需要同版审核模块与并发保护模块，使用新版 `demo_gate.py` 放行 DEMO 的 `/api/reviews`。两端各自的 `KG_MCP_DRAFTS` 必须和本端范围一致，正式审核人员只在正式 Web 指定。投稿未通过时不会进入网页向量索引。MCP 的 `search_nodes` 仍按字面匹配，不占用[共享编码服务](shared-search.md)。
+- 先 `nginx -t` 再重载。分别检查无令牌、串用令牌、已撤销令牌均返回 401。本端令牌只能查询本库，另一端停服时本端仍可用。分别核对工具清单（默认三项，开启投稿时五项），测试稿只写在隔离测试库。回退投稿先关闭对应 MCP 的投稿，再关闭对应 Web 审核。发生身份或路由异常时关闭受影响的准确路径，保留另一端，不能恢复旧共享令牌。
 
 ## 停用与恢复
 

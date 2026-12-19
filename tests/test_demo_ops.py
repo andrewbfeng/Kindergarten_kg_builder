@@ -265,7 +265,14 @@ def rollout(installation, monkeypatch, tmp_path):
     monkeypatch.setattr(ops, "backup", lambda c: record("backup") or backup_dir)
     monkeypatch.setattr(ops, "initialize", lambda c, p: record("init " + p.name))
     monkeypatch.setattr(ops, "fingerprint", lambda c: "same")
-    monkeypatch.setattr(ops.subprocess, "check_output", lambda *a, **kw: "101\n")
+    def show(args, **kwargs):
+        if "RuntimeDirectory" in args:
+            names = {installation["search_unit"]: installation.get("encoder_runtime", installation["runtime_dir"]),
+                     installation.get("demo_index_unit"): installation["runtime_dir"],
+                     installation.get("live_index_unit"): installation.get("live_runtime")}
+            return names[args[2]] + "\n"
+        return "101\n"
+    monkeypatch.setattr(ops.subprocess, "check_output", show)
     monkeypatch.setattr(ops, "check_model", lambda c, pid: record("model check"))
     monkeypatch.setattr(ops, "healthy", lambda c: record("health " + current.resolve().name))
     monkeypatch.setattr(ops.subprocess, "run", lambda args, **kw: record(" ".join(args)))
@@ -657,3 +664,164 @@ def test_new_release_needs_review_and_capacity_modules_but_old_release_still_val
     for module in ("reviews", "service_guard"):
         (new / f"scripts/{module}.py").write_text("pass")
     assert ops.release(installation, "second") == new
+
+
+@pytest.fixture
+def shared(config):
+    config.update(json.loads((OPS / "shared.example.json").read_text()))
+    return config
+
+
+@pytest.mark.parametrize("fault", ["accept", "timer", "health"])
+def test_shared_rollout_never_cycles_encoder_or_live_index(rollout, shared, fault, monkeypatch):
+    import demo_ops as ops
+    cfg, current, events = rollout
+    assert shared is cfg
+    checked = []
+    monkeypatch.setattr(ops, "check_model", lambda c, pid: checked.append(pid))
+    if fault == "health":
+        def unhealthy(c):
+            if current.resolve().name == "second":
+                raise RuntimeError("unhealthy")
+        monkeypatch.setattr(ops, "healthy", unhealthy)
+        with pytest.raises(RuntimeError, match="unhealthy"):
+            ops.deploy(cfg, "second")
+    else:
+        ops.deploy(cfg, "second")
+        if fault == "timer":
+            saved = json.loads((ops.pending(cfg).parent / "demo-ready/settings.json").read_text())
+            ops.rollback(saved, "demo-ready")
+        else:
+            ops.accept(cfg)
+    assert current.resolve().name == ("second" if fault == "accept" else "first")
+    assert checked and set(checked) == {"101"}
+    changes = [s.split()[2:] for s in events if s.startswith(("systemctl stop", "systemctl start"))]
+    assert [cfg["web_unit"], cfg["demo_index_unit"]] in changes
+    assert all(set(args) <= {cfg["web_unit"], cfg["demo_index_unit"], "demo-ready.timer"}
+               for args in changes)
+    assert not ops.pending(cfg).exists()
+
+
+@pytest.mark.parametrize("field,source", [
+    ("demo_index_unit", "search_unit"), ("demo_index_unit", "live_index_unit"),
+    ("live_index_unit", "live_unit"), ("live_user", "web_unit"),
+    ("live_runtime", "runtime_dir"), ("encoder_runtime", "live_runtime"),
+    ("live_reader", "reader"), ("inference_group", "web_unit"),
+])
+def test_shared_rejects_aliases(shared, field, source):
+    import demo_ops as ops
+    ops.validate(shared)
+    shared[field] = shared[source]
+    with pytest.raises(ValueError):
+        ops.validate(shared)
+
+
+def test_shared_templates_separate_users_database_credentials_and_weights(shared, tmp_path):
+    import demo_ops as ops
+    ops.render(shared, tmp_path)
+
+    def unit(key):
+        return (tmp_path / (shared[key] + ".service")).read_text()
+    encoder = unit("search_unit")
+    assert "PrivateNetwork=yes" in encoder and "RestrictAddressFamilies=AF_UNIX" in encoder
+    assert "LoadCredential" not in encoder and "KG_DB_" not in encoder and "KG_DSN" not in encoder
+    assert "isolated.py encoder" in encoder and "HF_HUB_OFFLINE=1" in encoder
+    for scope in ("live", "demo"):
+        index = unit(scope + "_index_unit")
+        live = scope == "live"
+        expected = shared["live_password_file"] if live else shared["credentials_dir"] + "/database"
+        other = shared["credentials_dir"] if live else shared["live_password_file"]
+        assert "LoadCredential=database:" + expected in index and other not in index
+        assert "User=" + shared["live_user" if live else "web_unit"] + "\n" in index
+        assert "KG_DB_NAME=" + shared["live_database" if live else "database"] + " " in index
+        assert "RuntimeDirectoryMode=0700" in index and "UMask=0077" in index
+        assert "HF_HUB" not in index and "KG_EMBED_MODEL" not in index
+        assert "isolated.py " + scope in index and "/current/" not in index
+        assert "PartOf=" not in index and "Requires=" not in index and "Wants=" not in index
+        client = (tmp_path / "live-search.env").read_text() if live else unit("web_unit")
+        path = "/run/" + shared["live_runtime" if live else "runtime_dir"] + "/query.sock"
+        assert path in index and path in client
+        assert "/run/" + shared["encoder_runtime"] + "/encode.sock" in index
+    assert "KG_SEARCH=live" in (tmp_path / "live-search.env").read_text()
+    assert "limit_conn kg_web 16" in (tmp_path / "demo.conf").read_text()
+
+
+def test_live_only_mode_ignores_legacy_demo_dsn(monkeypatch):
+    import search_service
+    monkeypatch.setenv("KG_SEARCH", "live")
+    monkeypatch.setenv("KG_DEMO_DSN", "unused")
+    assert list(search_service.databases()) == ["live"]
+
+
+def test_old_settings_cannot_stop_shared_model(rollout, monkeypatch):
+    import demo_ops as ops
+    cfg, _, events = rollout
+    monkeypatch.setattr(ops.subprocess, "check_output",
+                        lambda args, **kw: "shared-encoder" if "RuntimeDirectory" in args else "101")
+    with pytest.raises(RuntimeError, match="runtime"):
+        ops.deploy(cfg, "second")
+    assert not any(s.startswith(("systemctl stop", "systemd-run")) for s in events)
+
+
+def test_rollback_with_wrong_settings_fails_before_any_stop(rollout, shared):
+    import demo_ops as ops
+    _, current, events = rollout
+    ops.deploy(shared, "second")
+    events.clear()
+    with pytest.raises(RuntimeError, match="settings"):
+        ops.rollback({**shared, "demo_index_unit": "wrong"})
+    assert not events
+    ops.rollback(shared)
+    assert current.resolve().name == "first"
+
+
+@pytest.mark.parametrize("key", ["live_index_unit", "search_unit"])
+def test_shared_accept_rejects_changed_pid(rollout, shared, monkeypatch, key):
+    import demo_ops as ops
+    _, current, events = rollout
+    ops.deploy(shared, "second")
+    show = ops.subprocess.check_output
+
+    def changed(args, **kwargs):
+        if args[2] == shared[key] and "MainPID" in args:
+            return "202"
+        return show(args, **kwargs)
+    monkeypatch.setattr(ops.subprocess, "check_output", changed)
+    with pytest.raises(RuntimeError, match="restarted"):
+        ops.accept(shared)
+    assert current.resolve().name == "first"
+    assert not any(shared[key] in s.split()[2:] for s in events if s.startswith("systemctl stop"))
+
+
+@pytest.mark.parametrize("cross", [False, True])
+def test_shared_health_checks_both_sockets_and_all_units(shared, monkeypatch, cross):
+    import demo_ops as ops
+    calls, active = [], []
+    monkeypatch.setattr(ops, "probe", lambda c: None)
+    monkeypatch.setattr(ops, "check_running_model", lambda c: None)
+    monkeypatch.setattr(ops.subprocess, "run", lambda args, **k: active.append(args[-1]) if "is-active" in args else None)
+    def query(runtime, scope):
+        calls.append((runtime, scope))
+        match = (runtime == shared["runtime_dir"]) == (scope == "demo")
+        return b"[]" if match or cross else b""
+    monkeypatch.setattr(ops, "query_socket", query)
+    if cross:
+        with pytest.raises(RuntimeError, match="scope"):
+            ops.healthy(shared)
+    else:
+        ops.healthy(shared)
+        assert set(active) == {shared[k] for k in shared if k.endswith("_unit")}
+        assert set(calls) == {(shared[k], scope) for k in ("runtime_dir", "live_runtime")
+                              for scope in ("demo", "live")}
+
+
+@pytest.mark.parametrize("field,value", [
+    ("inference_group", "root"), ("live_user", "root"), ("search_unit", "root"),
+    ("web_unit", "root"), ("live_password_file", "/etc/example-demo/database"),
+    ("search_root", "/srv/example-demo/current"), ("live_runtime", "."),
+    ("encoder_runtime", "x" * 100),
+])
+def test_shared_settings_fail_closed(shared, field, value):
+    import demo_ops as ops
+    with pytest.raises(ValueError):
+        ops.validate({**shared, field: value})

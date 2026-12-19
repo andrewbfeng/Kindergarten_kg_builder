@@ -1,0 +1,11 @@
+{
+  "demo_index_unit": "example-demo-index",
+  "live_index_unit": "example-live-index",
+  "encoder_runtime": "example-encoder",
+  "live_runtime": "example-live-query",
+  "inference_group": "example-infer",
+  "search_root": "/srv/example-search/pinned",
+  "live_user": "example-live",
+  "live_reader": "example_live_app",
+  "live_password_file": "/etc/example-live/search-db"
+}
