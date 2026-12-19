@@ -277,3 +277,42 @@ def test_live_search_indexes_only_approved_mcp_content(school, monkeypatch):
     with kg.connect() as conn:
         assert conn.execute("SELECT embedding IS NOT NULL FROM kg_node WHERE id = %s",
                             (CASE["id"],)).fetchone() == (True,)
+
+
+def test_direct_drafts_bound_to_authenticated_author_match_mcp(school):
+    from knowledge import KnowledgeService
+
+    token = issue(login(school, "T01"))
+    author = KnowledgeService(kg.DSN, draft_author="T01")
+    other = KnowledgeService(kg.DSN, draft_author="T02")
+    saved = asyncio.run(author.save_draft(**DRAFT))
+    assert saved == {"draft_id": "rain-plan", "status": "pending", "revision": 1}
+    assert asyncio.run(author.list_drafts()) == mcp(token, "list_drafts")["structuredContent"]
+    assert asyncio.run(other.list_drafts()) == {"drafts": []}
+    with pytest.raises(ValueError, match="已更新"):
+        asyncio.run(other.save_draft(**DRAFT, revision=1))
+    assert mcp(token, "save_draft", **DRAFT, revision=1)["structuredContent"]["revision"] == 2
+    with pytest.raises(ValueError, match="已更新"):
+        asyncio.run(author.save_draft(**DRAFT, revision=1))
+    assert asyncio.run(author.search_nodes("雨滴观察")) == {"nodes": []}
+
+
+def test_direct_drafts_require_identity_and_bounded_inputs(monkeypatch):
+    from knowledge import KnowledgeService
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("unauthorized or invalid draft request reached the database")
+
+    monkeypatch.setattr(psycopg.AsyncConnection, "connect", unexpected)
+    reader = KnowledgeService("dbname=unused")
+    with pytest.raises(PermissionError):
+        asyncio.run(reader.save_draft(**DRAFT))
+    with pytest.raises(PermissionError):
+        asyncio.run(reader.list_drafts())
+    author = KnowledgeService("dbname=unused", draft_author="T01")
+    for args in (dict(limit=21), dict(status="any"), dict(after=-1)):
+        with pytest.raises(ValueError):
+            asyncio.run(author.list_drafts(**args))
+    for args in (dict(revision=-1), dict(draft_id="bad id"), dict(author="T02")):
+        with pytest.raises(ValueError):
+            asyncio.run(author.save_draft(**{**DRAFT, **args}))

@@ -45,6 +45,6 @@ GRANT SELECT (id,author,draft_id,graph,revision,status,updated_at),
       UPDATE (status,reviewer,decided_at) ON public.kg_mcp_draft TO kg_demo_web;
 ```
 
-2. Web 和 MCP 都需要同版本的 `scripts/kg.py`、`scripts/reviews.py`、`scripts/service_guard.py` 和 `ontology/ontology.json`。同步 Builder、Web 和 MCP 主程序，并在 MCP 虚拟环境重新安装 `requirements-mcp.txt`。独立 DEMO 需要同步 `deploy/demo/demo_gate.py`、`demo_ops.py`，确保分流允许 `/api/reviews` 并备份新增模块。
+2. Web 和 MCP 都需要同版本的 `scripts/kg.py`、`scripts/reviews.py`、`scripts/service_guard.py` 和 `ontology/ontology.json`。MCP 还需要同步同版本的 `scripts/knowledge.py`。同步 Builder、Web 和 MCP 主程序，并在 MCP 虚拟环境重新安装 `requirements-mcp.txt`。独立 DEMO 需要同步 `deploy/demo/demo_gate.py`、`demo_ops.py`，确保分流允许 `/api/reviews` 并备份新增模块。
 3. 先在 Web 再在 MCP 的服务环境设置 `KG_MCP_DRAFTS=demo` 或 `live`，必须与该实例 `KG_MCP_SCOPE`、目标数据库一致。正式 Web 单独设置 `KG_REVIEWERS=T02,T03`（举例），只填写已授权教研员的账号编号，留空则正式环境仅 OWNER 可审核。重启对应服务，刷新客户端。人员变更时同步调整授权并撤销旧令牌。
 4. 在隔离演示库提交样例、修订、重启和审核，核对审核前后搜索结果、关系和稿件版本。正式库保持原状。先小流量验证[过载保护](availability.md)。回退时先关闭 MCP 的投稿开关，再关闭 Web 审核开关并重启，保留稿件表。若需禁止全部访问，按 MCP 文档关闭入口。恢复备份须保留稿件和图谱的一致时间点，避免恢复已撤销的令牌。
