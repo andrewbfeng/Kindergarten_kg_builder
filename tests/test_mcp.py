@@ -247,3 +247,38 @@ def test_stdio_requires_a_clean_https_endpoint(monkeypatch, url):
     monkeypatch.setattr(kg_mcp_stdio.httpx, "AsyncClient", lambda **kw: pytest.fail("unsafe connection"))
     with pytest.raises(ValueError, match="KG_MCP_URL"):
         asyncio.run(kg_mcp_stdio.main())
+
+
+@pytest.mark.parametrize("query", ["午睡", "找不到的案例"])
+def test_agent_example_queries_cloud_without_a_database_or_model(cloud, query, tmp_path):
+    import json
+    import subprocess
+    import sys
+
+    env = {**os.environ, **cloud}
+    for key in ("KG_DSN", "KG_DEMO_DSN", "KG_MCP_DSN"):
+        env.pop(key, None)
+    result = subprocess.run([sys.executable, str(kg.ROOT / "scripts/kg_mcp_example.py"), query],
+                            env=env, cwd=tmp_path, capture_output=True, text=True, timeout=25)
+    assert result.returncode == 0, result.stderr
+    assert cloud["KG_MCP_TOKEN"] not in result.stdout + result.stderr
+    answer = json.loads(result.stdout)
+    if query == "午睡":
+        assert answer["case"]["id"] == "cs-nap"
+        assert "平稳入睡" in answer["case"]["props"]["purpose"]
+        assert {edge["dst"] for edge in answer["resources"]} == {"rs-music", "rs-nap-room"}
+    else:
+        assert answer == {"case": None, "resources": []}
+
+
+def test_agent_example_reports_rejected_token_without_disclosing_it(cloud):
+    import subprocess
+    import sys
+
+    invalid = "kg_" + secrets.token_urlsafe(32)
+    result = subprocess.run([sys.executable, str(kg.ROOT / "scripts/kg_mcp_example.py")],
+                            env={**os.environ, **cloud, "KG_MCP_TOKEN": invalid},
+                            capture_output=True, text=True, timeout=25)
+    assert result.returncode != 0 and not result.stdout
+    assert invalid not in result.stderr
+    assert "KG_MCP_TOKEN" in result.stderr and "Traceback" not in result.stderr

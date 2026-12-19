@@ -11,6 +11,8 @@ The authenticated [teacher website](docs/deploy-teachers.md) uses the shared Pos
 Teachers have individual codes for a shared graph. The demo code opens a separate database with sample data. Keep children's personal information out of the graph.
 
 ## School AI integration (MCP)
+[Windows 与 macOS 快速接入](docs/mcp-clients.md) · Codex, Claude Code, VS Code Copilot and a [runnable Python agent example](scripts/kg_mcp_example.py).
+
 [Connect a school AI client · 学校 AI 接入指南](docs/mcp.md) for read-only keyword search, node details and relationships.
 Use Streamable HTTP over HTTPS or start the local stdio bridge. Both use the same cloud graph and a per-account Bearer token issued by the teacher website. Users can rotate or revoke their own token. Only the cloud service connects to PostgreSQL.
 
