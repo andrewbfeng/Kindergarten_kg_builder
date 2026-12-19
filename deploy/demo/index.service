@@ -1,0 +1,32 @@
+[Unit]
+Description=Isolated @scope@ graph query and index worker
+After=network.target docker.service @search_unit@.service
+
+[Service]
+DynamicUser=yes
+User=@worker_user@
+SupplementaryGroups=@inference_group@
+WorkingDirectory=@search_root@/scripts
+LoadCredential=database:@password_file@
+Environment=KG_DB_PORT=@port@ KG_DB_NAME=@db@ KG_DB_USER=@role@
+Environment=KG_ENCODER_SOCKET=/run/@encoder_runtime@/encode.sock
+Environment=KG_SEARCH_SOCKET=/run/@query_runtime@/query.sock
+RuntimeDirectory=@query_runtime@
+RuntimeDirectoryMode=0700
+ExecStart=@web_venv@/bin/python -B isolated.py @scope@
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+UMask=0077
+LimitCORE=0
+MemoryMax=192M
+
+[Install]
+WantedBy=multi-user.target

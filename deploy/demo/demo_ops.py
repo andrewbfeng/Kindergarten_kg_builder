@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 import sys
 import tarfile
@@ -34,6 +35,8 @@ def program_files(root):
 
 def validate(c):
     sample = json.loads((HERE / "example.json").read_text())
+    if "demo_index_unit" in c:
+        sample.update(json.loads((HERE / "shared.example.json").read_text()))
     if c.keys() != sample.keys():
         raise ValueError("Missing or unknown settings")
     for key, default in sample.items():
@@ -49,7 +52,27 @@ def validate(c):
             valid = isinstance(value, str) and re.fullmatch(pattern, value) and ".." not in value
         if not valid:
             raise ValueError("Invalid setting: " + key)
-    for keys in (("web_unit", "search_unit", "router_unit", "live_unit"), ("database", "live_database"),
+    units = ("web_unit", "search_unit", "router_unit", "live_unit")
+    if "demo_index_unit" in c:
+        units += ("demo_index_unit", "live_index_unit")
+        for key in units + ("live_user", "inference_group"):
+            if c[key] == "root" or not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_-]{0,30}", c[key]):
+                raise ValueError("Expected simple unit and user names")
+        runtimes = ("runtime_dir", "live_runtime", "encoder_runtime")
+        for key in runtimes:
+            filename = "encode.sock" if key == "encoder_runtime" else "query.sock"
+            if len(f"/run/{c[key]}/{filename}") >= 108:
+                raise ValueError("Unix socket path too long")
+        for keys in (runtimes,
+                     ("web_unit", "search_unit", "live_user", "inference_group"),
+                     ("owner", "reader", "live_reader")):
+            if len({c[k] for k in keys}) != len(keys):
+                raise ValueError("Shared search roles and sockets must be distinct")
+        if Path(c["live_password_file"]).is_relative_to(c["credentials_dir"]):
+            raise ValueError("Keep live credentials outside the DEMO directory")
+        if Path(c["search_root"]).is_relative_to(c["root"]):
+            raise ValueError("Pin search code outside DEMO releases")
+    for keys in (units, ("database", "live_database"),
                  ("db_port", "live_db_port", "demo_port", "router_port", "web_port", "http_port", "https_port"),
                  ("owner", "reader")):
         if len({c[k] for k in keys}) != len(keys):
@@ -59,14 +82,29 @@ def validate(c):
 def render(c, output):
     validate(c)
     output.mkdir(parents=True, exist_ok=True)
-    for source, name in (("site.nginx", "demo.conf"), ("web.service", c["web_unit"] + ".service"),
-                         ("router.service", c["router_unit"] + ".service"),
-                         ("search.service", c["search_unit"] + ".service")):
+
+    def emit(source, name, **extra):
         template = (HERE / source).read_text()
         if source.endswith(".service"):
             template = template.replace("@common@", (HERE / "common.inc").read_text().rstrip())
-        text = re.sub(r"@(\w+)@", lambda m: str(c[m[1]]), template)
+        values = {**c, **extra}
+        text = re.sub(r"@(\w+)@", lambda m: str(values[m[1]]), template)
         (output / name).write_text(text)
+
+    emit("site.nginx", "demo.conf")
+    emit("web.service", c["web_unit"] + ".service")
+    emit("router.service", c["router_unit"] + ".service")
+    if "demo_index_unit" not in c:
+        emit("search.service", c["search_unit"] + ".service")
+        return
+    emit("encoder.service", c["search_unit"] + ".service")
+    emit("live-search.env.in", "live-search.env")
+    emit("index.service", c["demo_index_unit"] + ".service", scope="demo", worker_user=c["web_unit"],
+         db=c["database"], port=c["db_port"], role=c["reader"], query_runtime=c["runtime_dir"],
+         password_file=c["credentials_dir"] + "/database")
+    emit("index.service", c["live_index_unit"] + ".service", scope="live", worker_user=c["live_user"],
+         db=c["live_database"], port=c["live_db_port"], role=c["live_reader"],
+         query_runtime=c["live_runtime"], password_file=c["live_password_file"])
 
 
 def credential(c, name):
@@ -243,12 +281,58 @@ def check_model(c, expected, proc=Path("/proc")):
         raise RuntimeError("Unexpected model processes")
 
 
-def check_running_model(c):
-    pid = subprocess.check_output(["systemctl", "show", c["search_unit"], "-p", "MainPID", "--value"],
-                                  text=True, timeout=10).strip()
+def unit_property(unit, key):
+    return subprocess.check_output(["systemctl", "show", unit, "-p", key, "--value"],
+                                   text=True, timeout=10).strip()
+
+
+def running_pid(unit):
+    pid = unit_property(unit, "MainPID")
     if not pid.isdigit() or int(pid) == 0:
         raise RuntimeError("Search is not running")
-    check_model(c, pid)
+    return pid
+
+
+def check_running_model(c):
+    check_model(c, running_pid(c["search_unit"]))
+
+
+def shared_pids(c):
+    if "demo_index_unit" not in c:
+        return {}
+    return {c[k]: running_pid(c[k]) for k in ("search_unit", "live_index_unit")}
+
+
+def check_layout(c, *, restoring=False):
+    # Before rollback verify the unit we will stop, even if the other units are down.
+    if "demo_index_unit" in c:
+        expected = {"demo_index_unit": c["runtime_dir"]}
+        if not restoring:
+            expected.update(search_unit=c["encoder_runtime"], live_index_unit=c["live_runtime"])
+    else:
+        # Standalone settings must never stop a shared encoder.
+        expected = {"search_unit": c["runtime_dir"]}
+    for key, directory in expected.items():
+        if unit_property(c[key], "RuntimeDirectory") != directory:
+            raise RuntimeError("Unexpected search runtime directory")
+
+
+def query_socket(runtime, scope):
+    with socket.socket(socket.AF_UNIX) as client:
+        client.settimeout(5)
+        client.connect(f"/run/{runtime}/query.sock")
+        client.sendall(json.dumps([scope, "活动"]).encode() + b"\n")
+        with client.makefile("rb") as reader:
+            return reader.readline(8192)
+
+
+def check_sockets(c):
+    for key, scope, other in (("live_runtime", "live", "demo"), ("runtime_dir", "demo", "live")):
+        result = json.loads(query_socket(c[key], scope))
+        if not isinstance(result, list) or not all(isinstance(i, str) for i in result):
+            raise RuntimeError("Invalid search response")
+        if query_socket(c[key], other):
+            raise RuntimeError("Search accepted the wrong scope")
 
 
 def healthy(c):
@@ -262,6 +346,9 @@ def healthy(c):
                 raise
             time.sleep(1)
     units = (c["router_unit"], c["web_unit"], c["search_unit"])
+    if "demo_index_unit" in c:
+        units += (c["demo_index_unit"], c["live_index_unit"], c["live_unit"])
+        check_sockets(c)
     for unit in units:
         subprocess.run(["systemctl", "is-active", unit], check=True, timeout=10)
     check_running_model(c)
@@ -282,7 +369,10 @@ def release(c, name):
 
 
 def switch(c, target, folder, *, restoring=False):
-    web, search = c["web_unit"], c["search_unit"]
+    web = c["web_unit"]
+    # In shared mode search_unit owns the weights. Only cycle the DEMO indexer.
+    search = c.get("demo_index_unit", c["search_unit"])
+    shared = "demo_index_unit" in c
     current = Path(c["root"]) / "current"
     started = folder / "init-started"
     if restoring and not started.exists() and current.resolve() == target:
@@ -292,11 +382,15 @@ def switch(c, target, folder, *, restoring=False):
     else:
         subprocess.run(["systemctl", "stop", web, search], check=True, timeout=120)
         if not restoring:
-            check_model(c, None)
+            if shared:
+                check_running_model(c)
+            else:
+                check_model(c, None)
             started.touch()
         initialize(c, target)
         point_current(current, target)
-    check_model(c, None)
+    if not shared:
+        check_model(c, None)
     subprocess.run(["systemctl", "start", search, web], check=True, timeout=120)
 
 
@@ -311,6 +405,12 @@ def pending(c):
     return Path(c["backup_dir"]) / "pending.json"
 
 
+def check_settings(c, state):
+    saved = pending(c).parent / state["token"] / "settings.json"
+    if json.loads(saved.read_text()) != c:
+        raise RuntimeError("Deployment settings changed")
+
+
 def rollback(c, token=None):
     path = pending(c)
     if not path.exists():
@@ -318,6 +418,8 @@ def rollback(c, token=None):
     state = json.loads(path.read_text())
     if token and state["token"] != token:
         return  # timer from an older deployment
+    check_settings(c, state)
+    check_layout(c, restoring=True)
     old = release(c, state["old"])
     try:
         switch(c, old, path.parent / state["token"], restoring=True)
@@ -326,6 +428,8 @@ def rollback(c, token=None):
         if (Path(c["root"]) / "current").resolve() == old:
             subprocess.run(["systemctl", "start", c["web_unit"]], check=True, timeout=120)
         raise
+    if "demo_index_unit" in c:
+        check_layout(c)
     healthy(c)
     path.unlink()
     print("Restored previous DEMO release")
@@ -343,13 +447,18 @@ def deploy(c, name):
     if (old / "db/schema.sql").read_bytes() != (new / "db/schema.sql").read_bytes():
         raise ValueError("Schema changes require a reviewed migration")
     check_routing(c)
+    check_layout(c)
+    if "demo_index_unit" in c:
+        # A swapped pair of (unit, runtime) passes the directory check alone.
+        check_sockets(c)
     folder = backup(c)
     print("Verified backup", folder)
     check_running_model(c)
     before = fingerprint(c)
     config = folder / "settings.json"
     config.write_text(json.dumps(c))
-    state = dict(token=folder.name, old=old.name, new=name, expires=time.time() + c["rollback_seconds"])
+    state = dict(token=folder.name, old=old.name, new=name, expires=time.time() + c["rollback_seconds"],
+                 shared_pids=shared_pids(c))
     marker = folder / "state.json"
     marker.write_text(json.dumps(state))
     subprocess.run(["systemd-run", "--unit=" + folder.name, "--timer-property=AccuracySec=1s",
@@ -361,21 +470,28 @@ def deploy(c, name):
         switch(c, new, folder)
         if fingerprint(c) != before:
             raise RuntimeError("Graph changed during upgrade")
-        healthy(c)
+        check_candidate(c, state)
     except Exception:
         rollback(c, folder.name)
         raise
     print("Pending manual acceptance. Automatic rollback is armed.")
 
 
+def check_candidate(c, state):
+    healthy(c)
+    if shared_pids(c) != state.get("shared_pids", {}):
+        raise RuntimeError("Shared search restarted during rollout")
+
+
 def accept(c):
     path = pending(c)
     state = json.loads(path.read_text())
+    check_settings(c, state)
     if (Path(c["root"]) / "current").resolve() != release(c, state["new"]):
         raise RuntimeError("Release changed during acceptance")
     timer = state["token"] + ".timer"
     try:
-        healthy(c)
+        check_candidate(c, state)
         subprocess.run(["systemctl", "is-active", timer], check=True, timeout=10)
         if time.time() >= state["expires"]:
             raise RuntimeError("Acceptance window expired")

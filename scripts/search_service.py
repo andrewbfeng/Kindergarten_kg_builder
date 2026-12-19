@@ -19,7 +19,7 @@ def databases():
     enabled = {}
     if mode in ("demo", "all") and os.getenv("KG_DEMO_DSN"):
         enabled["demo"] = os.environ["KG_DEMO_DSN"]
-    if mode == "all":
+    if mode in ("live", "all"):
         enabled["live"] = kg.DSN
     return enabled
 
@@ -85,7 +85,7 @@ def create_server():
 
 if __name__ == "__main__":
     if not databases():
-        raise SystemExit("Enable KG_SEARCH=demo or all and configure the database first")
+        raise SystemExit("Enable KG_SEARCH=demo, live or all and configure the database first")
     with create_server() as server:
         stop = threading.Event()
         threading.Thread(target=run_indexer, args=(server.model, stop.wait), daemon=True).start()

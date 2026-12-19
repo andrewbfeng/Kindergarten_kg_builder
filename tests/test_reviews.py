@@ -252,3 +252,28 @@ def test_add_activity_to_existing_case_and_require_complete_props_at_approval(sc
     assert reviewer.post(PATH, json=decision(second)).status_code == 409
     assert teacher.get(PATH).json["drafts"] == [second]
     assert edge in reviewer.get("/api/graph").json["graph"]["edges"]
+
+
+def test_live_search_indexes_only_approved_mcp_content(school, monkeypatch):
+    import search_service
+    from test_embed import StubModel
+
+    monkeypatch.setenv("KG_SEARCH", "live")
+    teacher = login(school, "T01")
+    reviewer = login(school, "T03")
+    page = teacher.get("/").data
+    assert b'data-search="true" data-mcp="true" data-reviews="true"' in page
+    assert set(search_service.databases()) == {"live"}
+    model = StubModel()
+    search_service.index_pending(model)
+    model.calls.clear()
+    mcp(issue(teacher), "save_draft", **DRAFT)
+    search_service.index_pending(model)
+    assert model.calls == []
+    [draft] = reviewer.get(PATH).json["drafts"]
+    assert reviewer.post(PATH, json=decision(draft)).status_code == 200
+    search_service.index_pending(model)
+    assert len(model.calls) == 1 and CASE["props"]["name"] in model.calls[0][0]
+    with kg.connect() as conn:
+        assert conn.execute("SELECT embedding IS NOT NULL FROM kg_node WHERE id = %s",
+                            (CASE["id"],)).fetchone() == (True,)
