@@ -273,6 +273,8 @@ def rollout(installation, monkeypatch, tmp_path):
             return names[args[2]] + "\n"
         return "101\n"
     monkeypatch.setattr(ops.subprocess, "check_output", show)
+    monkeypatch.setattr(ops, "query_socket", lambda directory, scope:
+                        b"[]" if (directory == installation["runtime_dir"]) == (scope == "demo") else b"")
     monkeypatch.setattr(ops, "check_model", lambda c, pid: record("model check"))
     monkeypatch.setattr(ops, "healthy", lambda c: record("health " + current.resolve().name))
     monkeypatch.setattr(ops.subprocess, "run", lambda args, **kw: record(" ".join(args)))
@@ -825,3 +827,74 @@ def test_shared_settings_fail_closed(shared, field, value):
     import demo_ops as ops
     with pytest.raises(ValueError):
         ops.validate({**shared, field: value})
+
+
+@pytest.mark.parametrize("fault", ["swapped", "cross_scope", "offline"])
+def test_shared_preflight_refuses_wrong_scope_before_stopping_services(rollout, shared, monkeypatch, fault):
+    import demo_ops as ops
+    c, current, events = rollout
+    # Pin the real service layout independently of the candidate configuration.
+    dirs = {c["demo_index_unit"]: c["runtime_dir"], c["live_index_unit"]: c["live_runtime"],
+            c["search_unit"]: c["encoder_runtime"]}
+    scopes = {c["runtime_dir"]: "demo", c["live_runtime"]: "live"}
+    if fault == "swapped":
+        for a, b in (("demo_index_unit", "live_index_unit"), ("runtime_dir", "live_runtime")):
+            c[a], c[b] = c[b], c[a]
+
+    def reply(directory, scope):
+        if fault == "offline":
+            raise TimeoutError()
+        return b"[]" if fault == "cross_scope" or scopes[directory] == scope else b""
+
+    monkeypatch.setattr(ops.subprocess, "check_output", lambda args, **kw:
+                        dirs[args[2]] if "RuntimeDirectory" in args else "101")
+    monkeypatch.setattr(ops, "query_socket", reply)
+    monkeypatch.setattr(ops, "healthy", ops.check_sockets)
+    with pytest.raises((ValueError, RuntimeError, OSError)):
+        ops.deploy(shared, "second")
+    assert not any(e.startswith(("systemctl stop", "systemd-run")) for e in events), events
+    assert current.resolve().name == "first"
+    assert not ops.pending(c).exists()
+
+
+@pytest.mark.parametrize("unavailable", ["live_index_unit", "search_unit"])
+def test_shared_timer_restores_demo_before_checking_unavailable_services(rollout, shared, monkeypatch, unavailable):
+    import demo_ops as ops
+    from subprocess import CalledProcessError
+    c, current, events = rollout
+    ops.deploy(shared, "second")
+    saved = json.loads((ops.pending(c).parent / "demo-ready/settings.json").read_text())
+    show = ops.subprocess.check_output
+
+    def unavailable_unit(args, **kw):
+        if args[2] == c[unavailable]:
+            raise CalledProcessError(1, args)
+        return show(args, **kw)
+
+    events.clear()
+    with monkeypatch.context() as outage:
+        outage.setattr(ops.subprocess, "check_output", unavailable_unit)
+        outage.setattr(ops, "healthy", lambda cfg: ops.shared_pids(cfg))
+        with pytest.raises(CalledProcessError):
+            ops.rollback(saved, "demo-ready")
+    assert current.resolve().name == "first"
+    assert f'systemctl start {c["demo_index_unit"]} {c["web_unit"]}' in events
+    assert ops.pending(c).exists()
+    ops.rollback(saved, "demo-ready")
+    assert not ops.pending(c).exists()
+    for event in events:
+        if event.startswith(("systemctl start", "systemctl stop")):
+            assert set(event.split()[2:]) <= {c["web_unit"], c["demo_index_unit"]}
+
+
+def test_shared_rollback_still_refuses_changed_demo_runtime(rollout, shared, monkeypatch):
+    import demo_ops as ops
+    c, current, events = rollout
+    ops.deploy(shared, "second")
+    events.clear()
+    show = ops.subprocess.check_output
+    monkeypatch.setattr(ops.subprocess, "check_output", lambda args, **kw:
+                        c["live_runtime"] if args[2] == c["demo_index_unit"] else show(args, **kw))
+    with pytest.raises(RuntimeError, match="runtime"):
+        ops.rollback(c, "demo-ready")
+    assert not events and ops.pending(c).exists()

@@ -303,11 +303,15 @@ def shared_pids(c):
     return {c[k]: running_pid(c[k]) for k in ("search_unit", "live_index_unit")}
 
 
-def check_layout(c):
-    # Fail closed if an operator uses standalone settings against a shared encoder.
-    expected = {"search_unit": c.get("encoder_runtime", c["runtime_dir"])}
+def check_layout(c, *, restoring=False):
+    # Before rollback verify the unit we will stop, even if the other units are down.
     if "demo_index_unit" in c:
-        expected.update(demo_index_unit=c["runtime_dir"], live_index_unit=c["live_runtime"])
+        expected = {"demo_index_unit": c["runtime_dir"]}
+        if not restoring:
+            expected.update(search_unit=c["encoder_runtime"], live_index_unit=c["live_runtime"])
+    else:
+        # Standalone settings must never stop a shared encoder.
+        expected = {"search_unit": c["runtime_dir"]}
     for key, directory in expected.items():
         if unit_property(c[key], "RuntimeDirectory") != directory:
             raise RuntimeError("Unexpected search runtime directory")
@@ -415,7 +419,7 @@ def rollback(c, token=None):
     if token and state["token"] != token:
         return  # timer from an older deployment
     check_settings(c, state)
-    check_layout(c)
+    check_layout(c, restoring=True)
     old = release(c, state["old"])
     try:
         switch(c, old, path.parent / state["token"], restoring=True)
@@ -424,6 +428,8 @@ def rollback(c, token=None):
         if (Path(c["root"]) / "current").resolve() == old:
             subprocess.run(["systemctl", "start", c["web_unit"]], check=True, timeout=120)
         raise
+    if "demo_index_unit" in c:
+        check_layout(c)
     healthy(c)
     path.unlink()
     print("Restored previous DEMO release")
@@ -442,6 +448,9 @@ def deploy(c, name):
         raise ValueError("Schema changes require a reviewed migration")
     check_routing(c)
     check_layout(c)
+    if "demo_index_unit" in c:
+        # A swapped pair of (unit, runtime) passes the directory check alone.
+        check_sockets(c)
     folder = backup(c)
     print("Verified backup", folder)
     check_running_model(c)

@@ -134,3 +134,14 @@ def test_mcp_workers_are_supervised_and_use_bounded_private_listener():
                     "--backlog 32", "KG_MCP_MAX_INFLIGHT=6", "NoNewPrivileges=yes"):
         assert setting in unit
     assert "KG_MCP_TOKEN" not in unit
+
+
+def test_mcp_client_routes_match_both_nginx_locations():
+    import re
+    server = (ROOT / "docs/mcp.md").read_text()
+    client = (ROOT / "docs/mcp-clients.md").read_text()
+    routes = set(re.findall(r"^location = (/mcp[^ ]*) \{", server, re.M))
+    assert routes == {"/mcp", "/mcp-live"}
+    for heading in ("## 1.", "## 5."):
+        section = client.split(heading, 1)[1].split("\n## ", 1)[0]
+        assert set(re.findall(r"(/mcp(?:-live)?)`", section)) == routes
