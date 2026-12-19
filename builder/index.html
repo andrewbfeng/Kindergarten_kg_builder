@@ -120,6 +120,14 @@
   [data-cloud]:not([data-account="DEMO"]) :is(#btn-sample,#btn-import),
   [data-cloud]:not([data-account="DEMO"],[data-account="OWNER"]) #btn-clear,
   body:not([data-cloud]) .cloud-only { display:none }
+  #review-dialog { width:min(640px,94vw); padding:18px; color:var(--text); border:0; border-radius:14px; overflow-wrap:anywhere }
+  #review-dialog::backdrop { background:#14263b66 }
+  #review-dialog h2 { margin:0 auto 0 0; font-size:19px }
+  #review-dialog footer { display:flex; align-items:center; justify-content:flex-end; gap:8px }
+  #review-list article { padding:15px; border:1px solid var(--line); margin:12px 0; border-radius:10px }
+  #review-list section { margin:10px 0; background:#f4f7fb; border-radius:6px; padding:10px; line-height:1.7 }
+  #review-list section div { white-space:pre-wrap }
+  #review-status { color:#526579 }
   #mcp-open { color:#205ebd; border-color:#cadaf5 }
   #mcp-dialog { width:min(420px,92vw); padding:22px; color:var(--text); border:0; border-radius:14px; box-shadow:0 16px 60px #14263b30 }
   #mcp-dialog::backdrop { background:#14263b66 }
@@ -170,6 +178,7 @@
     <button id="btn-png">导出图片</button>
     <button id="btn-sample">载入示例</button>
     <button id="btn-clear" class="danger">清空</button>
+    <button id="review-open" hidden>待审核</button>
     <button id="mcp-open" hidden>MCP 令牌</button>
     <form class="cloud-only" method="post" action="/logout"><button>退出</button></form>
     <input type="file" id="file" accept=".json,application/json" hidden>
@@ -208,6 +217,12 @@
   <aside id="right"><div id="detail"></div></aside>
 </div>
 
+<dialog id="review-dialog" aria-labelledby="review-title">
+  <footer><h2 id="review-title">待审核稿件</h2><button id="review-refresh">刷新</button><button id="review-close" autofocus>关闭</button></footer>
+  <p id="review-status" role="status"></p>
+  <div id="review-list"></div>
+  <button id="review-next" hidden>下一页</button>
+</dialog>
 <dialog id="mcp-dialog" aria-labelledby="mcp-title">
   <h2 id="mcp-title">MCP 访问令牌</h2>
   <p id="mcp-scope"></p>
@@ -1173,7 +1188,92 @@ if (semantic) {
 }
 searchInput.oninput = () => { searchTerm = searchInput.value.trim(); refreshSearch(); };
 
-/* ----------------------------------------------------- personal MCP token */
+/* -------------------------------------------------------- pending reviews */
+function setupReviews() {
+  const open = document.getElementById('review-open'), dialog = document.getElementById('review-dialog');
+  const list = document.getElementById('review-list'), status = document.getElementById('review-status');
+  const next = document.getElementById('review-next'), refresh = document.getElementById('review-refresh');
+  let busy = false;
+  open.hidden = false;
+  function fields(record, spec) {
+    return Object.entries(record.props || {}).filter(([k]) => k !== 'name').map(([k,v]) => {
+      const title = spec.properties.find(p => p.key === k)?.zh || k;
+      const value = k === 'theme_network' ? v.map(b => [b.title,...b.ideas].join(' · ')).join('\n')
+                   : Array.isArray(v) ? v.join('、') : typeof v === 'boolean' ? (v?'是':'否') : v;
+      return `<div><b>${esc(title)}</b>　${esc(value)}</div>`;
+    }).join('');
+  }
+  function render(row, reviewer) {
+    const item = document.createElement('article'), {nodes, edges} = row.graph;
+    const endpoint = id => {
+      const n = nodes.find(n => n.id === id) || nodeById(id);
+      return n ? nameOf(n) + ' (' + id + ')' : id;
+    };
+    item.innerHTML = `<strong>${esc(row.draft_id)}</strong> · ${esc(row.author)} · 第 ${esc(row.revision)} 版
+      ${nodes.map(n => {
+        const spec = LABELS[n.label];
+        return `<section><b>${esc(spec.zh)} · ${esc(nameOf(n))}</b> (${esc(n.id)})
+          ${esc(spec.subtypes[n.subtype] || n.subtype || '')}${fields(n,spec)}</section>`;
+      }).join('')}
+      ${edges.map(e => `<section>${esc(endpoint(e.from))} → <b>${esc(RELS[e.type].zh)}</b> →
+        ${esc(endpoint(e.to))} (${esc(e.id)})${fields(e,RELS[e.type])}</section>`).join('')}`;
+    if (reviewer && (demo || row.author !== account)) {
+      const actions = document.createElement('footer');
+      actions.innerHTML = '<button data-decision="reject" class="danger">驳回</button><button data-decision="approve" class="primary">通过并发布</button>';
+      for (const btn of actions.children) btn.onclick = () => {
+        if (busy || !confirm('确认' + btn.textContent + '「' + row.draft_id + '」第 ' + row.revision + ' 版？')) return;
+        update(0, {id:row.id, revision:row.revision, action:btn.dataset.decision});
+      };
+      item.append(actions);
+    } else item.append('等待其他审核人处理');
+    list.append(item);
+  }
+  async function update(after = 0, decision = null) {
+    if (busy) return;
+    busy = true;
+    const controls = [refresh,next,...list.querySelectorAll('button')];
+    controls.forEach(b => b.disabled = true);
+    status.textContent = decision ? '正在处理…' : '正在读取…';
+    let message = '';
+    try {
+      if (decision) {
+        const res = await fetch('/api/reviews', {method:'POST', headers:{...accountHeaders,'Content-Type':'application/json'},
+          body:JSON.stringify(decision), signal:AbortSignal.timeout(15000)});
+        if (res.status === 409) {
+          const detail = await res.json().catch(() => null);
+          message = detail?.error || '稿件已变更，请重新核对。';
+        } else if (res.status === 413) message = '发布后图谱过大，请先精简。';
+        else if (!res.ok) throw Error();
+        else if (decision.action === 'approve') { message = '已发布到图谱。'; await readCloud(); }
+        else message = '已驳回。';
+      }
+      const res = await fetch('/api/reviews?after='+after, {headers:accountHeaders, signal:AbortSignal.timeout(10000)});
+      if (!res.ok) throw Error();
+      const {drafts, reviewer, more} = await res.json();
+      list.replaceChildren();
+      for (const row of drafts) render(row, reviewer);
+      next.hidden = !more;
+      next.onclick = () => update(drafts.at(-1).id);
+      status.textContent = message + (drafts.length ? (reviewer ? '请核对内容和关联方向后再发布。' : '仅显示自己的稿件。') : '没有待审核的稿件。');
+      dialog.scrollTop = 0;
+    } catch {
+      list.replaceChildren();
+      next.hidden = true;
+      status.textContent = message + '请刷新列表核对状态，必要时重新登录。';
+    } finally {
+      controls.forEach(b => b.disabled = false);
+      busy = false;
+    }
+  }
+  open.onclick = () => {
+    if (dirty || saving) return alert('请先保存当前图谱改动。');
+    dialog.showModal();
+    update();
+  };
+  refresh.onclick = () => update();
+  document.getElementById('review-close').onclick = () => dialog.close();
+}
+
 function setupMcpToken() {
   const open = document.getElementById('mcp-open'), dialog = document.getElementById('mcp-dialog');
   const status = document.getElementById('mcp-status'), value = document.getElementById('mcp-value');
@@ -1182,7 +1282,7 @@ function setupMcpToken() {
   open.hidden = false;
   document.getElementById('mcp-scope').textContent = demo
     ? 'DEMO 共用账号 · 仅限演示图谱。重置或撤销会影响使用此账号的所有人。'
-    : account + ' · 只读访问正式图谱。请勿与他人共享令牌。';
+    : account + (document.body.dataset.reviews === 'true' ? ' · 可查询正式图谱、提交待审稿。' : ' · 只读访问正式图谱。') + '请勿与他人共享令牌。';
 
   function button(label, style, handler) {
     const b = document.createElement('button');
@@ -1264,6 +1364,7 @@ document.getElementById('app-version').textContent = 'v' + APP_VERSION;
 setGraphActionsDisabled(cloud);
 if (cloud) {
   if (document.body.dataset.mcp === 'true') setupMcpToken();
+  if (document.body.dataset.reviews === 'true') setupReviews();
   document.getElementById('account').textContent = demo ? '演示图谱 · Demo' : '正式图谱 · ' + (account === 'OWNER' ? '管理员' : '教师 ' + account);
   document.getElementById('first-case').onclick = () => openNodeForm(null, 'Case');
   window.addEventListener('beforeunload', e => {

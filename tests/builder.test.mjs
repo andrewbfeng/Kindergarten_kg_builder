@@ -844,3 +844,58 @@ test('personal MCP token appears once, supports rotation and revocation, and exp
     assert.match(await dialog.innerText(), /演示图谱/);
   } finally { await browser.close(); }
 });
+
+test('MCP review shows safe previews, checks revisions and refreshes only after publication', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: {width:390, height:800} });
+    page.setDefaultTimeout(2600);
+    await page.goto(URL_);
+    assert.ok(!await page.isVisible('#review-open'));
+    const html = await readFile(join(ROOT, 'builder/index.html'), 'utf8');
+    let account = 'T01', published = false, stale = true;
+    const draft = {id:2, draft_id:'rain', author:'T01', revision:1, graph:{
+      nodes:[{id:'c1', label:'Case', props:{name:'<img src=x>看雨',purpose:'观察雨滴'}}],
+      edges:[{id:'e1', type:'USES_RESOURCE', from:'c1', to:'window'}]}};
+    const actions = [];
+    await page.route('https://kg.test/', r => r.fulfill({contentType:'text/html',
+      body:html.replace('<body>', `<body data-cloud="true" data-account="${account}" data-reviews="true">`)}));
+    await page.route('https://kg.test/api/graph', r => r.fulfill({json:{version:published?'2':'1',
+      graph:published?draft.graph:{nodes:[],edges:[]}}}));
+    await page.route('https://kg.test/api/reviews**', r => {
+      const req = r.request();
+      assert.equal(req.headers()['x-kg-account'], account);
+      if (req.method() === 'GET') return r.fulfill({json:{
+        reviewer:account==='T03',drafts:published?[]:[draft],more:false}});
+      const body = req.postDataJSON();
+      actions.push(body);
+      if (stale) {
+        stale = false;
+        draft.revision++;
+        return r.fulfill({status:409});
+      }
+      published = true;
+      return r.fulfill({json:{status:'approved'}});
+    });
+    page.on('dialog', d => d.accept());
+    await page.goto('https://kg.test/');
+    await page.click('#review-open');
+    const dialog = page.locator('#review-dialog');
+    await dialog.getByText(/观察雨滴/).first().waitFor();
+    assert.match(await dialog.innerText(), /<img src=x>看雨/);
+    assert.equal(await dialog.locator('img, [data-decision]').count(), 0);
+    assert.equal(await page.evaluate(() => graph.nodes.length), 0);
+    account = 'T03';
+    await page.reload();
+    await page.click('#review-open');
+    await dialog.getByRole('button', {name:'驳回'}).click();
+    await dialog.getByText(/已变更/).waitFor();
+    assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await dialog.getByRole('button', {name:'通过并发布'}).click();
+    await page.waitForFunction(() => graph.nodes[0]?.id === 'c1');
+    assert.deepEqual(actions,[{id:2,revision:1,action:'reject'},{id:2,revision:2,action:'approve'}]);
+    await dialog.getByText(/没有待审核/).waitFor();
+    await page.keyboard.press('Escape');
+    assert.ok(!await dialog.isVisible());
+  } finally { await browser.close(); }
+});

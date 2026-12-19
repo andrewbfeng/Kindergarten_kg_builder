@@ -93,7 +93,7 @@ systemd-analyze verify "$STAGE/$ROUTER_UNIT.service" "$STAGE/$WEB_UNIT.service" 
 
 ```bash
 git archive --format=tar "$VERSION" builder/index.html web/login.html db/schema.sql \
-  ontology/ontology.json scripts/kg.py scripts/webapp.py scripts/search_service.py > "$STAGE/release.tar"
+  ontology/ontology.json scripts/kg.py scripts/webapp.py scripts/reviews.py scripts/service_guard.py scripts/search_service.py > "$STAGE/release.tar"
 sha256sum "$STAGE/release.tar"
 ```
 
@@ -128,7 +128,7 @@ sha256sum "$STAGE/release.tar"
 
 ## 备份与恢复
 
-`ops backup` 可独立运行或由管理员定期调度。输出目录包含 `database.dump`、七个运行文件的
+`ops backup` 可独立运行或由管理员定期调度。输出目录包含 `database.dump`、当前版本运行文件的
 `program.tar` 和 `SHA256SUMS`。数据库使用自定义格式，生成时通过 `pg_restore` 完整解析，
 程序逐文件比对。用 `ops verify "$BACKUP"` 复核两份校验和。没有清单的目录视为未完成。
 备份含业务数据，保留在受限目录，按组织策略加密异地保存和清理，勿清理仍待验收的目录。

@@ -180,8 +180,9 @@ def test_http_auth_resolves_account_and_rechecks_revocation(website, live, monke
             a.delete(PATH, headers=match("T01", second["current"]))
             await check(second["token"], 401)
             await check(other["token"], 200)
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=wrong_scope),
-                                     base_url="http://127.0.0.1:8000") as client:
+        async with wrong_scope.router.lifespan_context(wrong_scope), httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=wrong_scope),
+                base_url="http://127.0.0.1:8000") as client:
             await check(other["token"], 401)
 
     asyncio.run(run())

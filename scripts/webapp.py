@@ -4,6 +4,7 @@ import json
 import os
 import re
 import secrets
+from contextlib import contextmanager
 from datetime import timedelta
 from threading import Lock
 
@@ -11,9 +12,12 @@ from flask import Flask, abort, redirect, request, session
 from werkzeug.security import check_password_hash
 
 import psycopg
+from psycopg.rows import dict_row
 
 import kg
 import search_service
+from service_guard import Busy, Gate
+from reviews import validate_additions
 
 
 def version(graph):
@@ -94,6 +98,17 @@ def create_app():
 
     mcp_scope = os.getenv("KG_MCP_SCOPE")
 
+    draft_scope = os.getenv("KG_MCP_DRAFTS")
+    reviewers = {"OWNER", "DEMO"}
+    for account in os.getenv("KG_REVIEWERS", "").split(","):
+        if account.strip():
+            if not re.fullmatch(r"T[0-9]{2,}", account.strip()):
+                raise ValueError("Invalid KG_REVIEWERS account")
+            reviewers.add(account.strip())
+
+    def drafts_enabled():
+        return draft_scope == mcp_scope == search_scope()
+
     @app.before_request
     def protect():
         if request.method not in ("GET", "HEAD") and request.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
@@ -125,6 +140,8 @@ def create_app():
         flag = ' data-search="true"' if search_scope() in search_service.databases() else ""
         if mcp_scope == search_scope():
             flag += ' data-mcp="true"'
+        if drafts_enabled():
+            flag += ' data-reviews="true"'
         return builder.replace('data-cloud="true"', f'data-cloud="true" data-account="{account}"{flag}', 1)
 
     @app.post("/login")
@@ -145,6 +162,21 @@ def create_app():
         session.clear()
         return redirect("/", 303)
 
+    gates = {scope: Gate(int(os.getenv("KG_WEB_MAX_INFLIGHT", "4"))) for scope in ("demo", "live")}
+
+    @app.errorhandler(Busy)
+    @app.errorhandler(psycopg.Error)
+    def unavailable(error):
+        return {"error": "unavailable"}, 503, {"Retry-After": "1"}
+
+    @contextmanager
+    def database():
+        scope = search_scope()
+        with gates[scope].slot(), psycopg.connect(demo_dsn if scope == "demo" else kg.DSN,
+                                                 connect_timeout=3) as conn:
+            conn.execute("SET LOCAL statement_timeout = '5s'")
+            yield conn
+
     @app.route("/api/mcp-token", methods=["GET", "POST", "PUT", "DELETE"])
     def mcp_token():
         account = session["account"]
@@ -153,13 +185,8 @@ def create_app():
         if (request.headers.get("X-KG-Account") != account or
                 request.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"):
             abort(403)
-        database = demo_dsn if account == "DEMO" else kg.DSN
-        try:
-            with psycopg.connect(database, connect_timeout=3) as conn:
-                conn.execute("SET LOCAL statement_timeout = '5s'")
-                return manage_token(conn, account)
-        except psycopg.Error:
-            abort(503)
+        with database() as conn:
+            return manage_token(conn, account)
 
     def manage_token(conn, account):
         if request.method in ("GET", "HEAD"):
@@ -201,6 +228,69 @@ def create_app():
     def token_info(row):
         return {"generation": str(row[0]), "suffix": row[1], "created_at": row[2].isoformat()}
 
+    @app.route("/api/reviews", methods=["GET", "POST"])
+    def review_queue():
+        if not drafts_enabled():
+            abort(404)
+        account = session["account"]
+        if request.headers.get("X-KG-Account") != account:
+            abort(403)
+        reviewer = account in reviewers
+        if request.method in ("GET", "HEAD"):
+            after = request.args.get("after", 0, type=int)
+            if not 0 <= after < 2**63:
+                abort(400)
+            with database() as conn, conn.cursor(row_factory=dict_row) as cur:
+                cur.execute("""
+                    SELECT id, author, draft_id, graph, revision, updated_at
+                    FROM public.kg_mcp_draft
+                    WHERE status='pending' AND id>%s AND (%s OR author=%s)
+                    ORDER BY id LIMIT 11
+                """, (after, reviewer, account))
+                rows = cur.fetchall()
+                return {"drafts": rows[:10], "more": len(rows) > 10, "reviewer": reviewer}
+        if not reviewer:
+            abort(403)
+        data = request.get_json()
+        if (not isinstance(data, dict) or data.get("action") not in ("approve", "reject")
+                or any(type(data.get(k)) is not int or not 0 < data[k] < 2**63 for k in ("id", "revision"))):
+            abort(400)
+        with database() as conn, conn.cursor() as cur:
+            cur.execute("SET LOCAL lock_timeout = '4s'")
+            cur.execute("""
+                SELECT author, graph FROM public.kg_mcp_draft
+                WHERE id=%s AND revision=%s AND status='pending' FOR UPDATE
+            """, (data["id"], data["revision"]))
+            row = cur.fetchone()
+            if not row:
+                abort(409)
+            author, additions = row
+            if author == account and account != "DEMO":
+                abort(403)
+            status = "rejected"
+            if data["action"] == "approve":
+                # Serialize with Builder PUT. Recheck IDs under the lock before any upsert.
+                cur.execute("LOCK TABLE kg_node, kg_edge IN SHARE ROW EXCLUSIVE MODE")
+                current = kg.read_graph(cur)
+                try:
+                    validate_additions(additions, {n["id"]: n["label"] for n in current["nodes"]},
+                                       [(e["id"], e["type"], e["from"], e["to"]) for e in current["edges"]],
+                                       publish=True)
+                except ValueError as error:
+                    return {"error": str(error)}, 409
+                for key in ("nodes", "edges"):
+                    current[key].extend(additions[key])
+                payload = json.dumps({"version": "0" * 64, "graph": current}, ensure_ascii=False)
+                if len(payload.encode()) > app.config["MAX_CONTENT_LENGTH"]:
+                    abort(413)
+                kg.upsert_graph(cur, additions)
+                status = "approved"
+            cur.execute("""
+                UPDATE public.kg_mcp_draft SET status=%s, reviewer=%s, decided_at=now()
+                WHERE id=%s
+            """, (status, account, data["id"]))
+            return {"status": status}
+
     # Reserve the other Gunicorn thread in each worker for ordinary web requests.
     search_slot = Lock()
 
@@ -229,8 +319,7 @@ def create_app():
             if not isinstance(data, dict) or not valid_graph(data.get("graph")):
                 abort(400)
         account = session["account"]
-        database = demo_dsn if account == "DEMO" else kg.DSN
-        with psycopg.connect(database) as conn, conn.cursor() as cur:
+        with database() as conn, conn.cursor() as cur:
             if writing:
                 cur.execute("SET LOCAL lock_timeout = '4s'")
                 cur.execute("LOCK TABLE kg_node, kg_edge IN SHARE ROW EXCLUSIVE MODE")
