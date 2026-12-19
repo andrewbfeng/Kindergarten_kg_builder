@@ -18,15 +18,17 @@ from knowledge import After, DraftId, DraftStatus, KnowledgeService, Limit, Revi
 READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 
 
-def create_server(dsn, pool=None, drafts=False):
+def create_server(dsn, pool=None, drafts=False, *, search_scope=None, encoder_socket=None):
     server = FastMCP("Kindergarten KG", stateless_http=True, json_response=True, max_request_body_size=16384)
 
     source = pool if pool is not None else dsn
-    service = KnowledgeService(source)
+    service = KnowledgeService(source, search_scope=search_scope, encoder_socket=encoder_socket)
     server.add_tool(service.search_nodes, annotations=READ_ONLY)
     server.add_tool(service.get_node, annotations=READ_ONLY)
     server.add_tool(service.related_nodes, annotations=READ_ONLY)
 
+    if search_scope:
+        server.add_tool(service.search_knowledge, annotations=READ_ONLY)
     if drafts:
         register_drafts(server, source)
     return server
@@ -100,10 +102,15 @@ def create_app():
     graph = os.getenv("KG_MCP_SCOPE")
     if graph not in ("live", "demo"):
         raise ValueError("Set KG_MCP_SCOPE to live or demo")
+    search_scope = os.getenv("KG_AI_SEARCH")
+    if search_scope and search_scope != graph:
+        raise ValueError("KG_AI_SEARCH must match KG_MCP_SCOPE")
     limit = int(os.getenv("KG_MCP_MAX_INFLIGHT", "8"))
     pool = AsyncConnectionPool(dsn, min_size=0, max_size=limit, open=False, timeout=3,
                                max_waiting=limit, kwargs={"connect_timeout": 3})
-    app = create_server(dsn, pool, drafts=os.getenv("KG_MCP_DRAFTS") == graph).streamable_http_app()
+    server = create_server(dsn, pool, drafts=os.getenv("KG_MCP_DRAFTS") == graph,
+                           search_scope=search_scope, encoder_socket=os.getenv("KG_ENCODER_SOCKET"))
+    app = server.streamable_http_app()
     lifespan = app.router.lifespan_context
 
     @asynccontextmanager
