@@ -136,13 +136,15 @@
   #sharing-list span[data-state=ready] { color:#126b56; background:#e8f6ee }
   #sharing-list span[data-state=keyword] { color:#205ebd; background:#e8f0fd }
   #sharing-list :is([data-state=restricted],[data-state=withheld]) { color:#ab321d; background:#ffede8 }
-  #sharing-actions[hidden] { display:none }
+  #sharing-actions[hidden], #sharing-selection[hidden] { display:none }
+  #sharing-selection { display:flex; gap:6px }
+  #sharing-selection button:disabled { cursor:default }
   #sharing-actions footer { margin-top:8px }
   #sharing-actions :is(select,input) { flex:1 1 118px }
   #sharing-actions input { padding:7px; border:1px solid var(--line); border-radius:6px; font:inherit }
   #sharing-list input[type=checkbox] { flex:0 0 17px; height:17px; margin:0; accent-color:var(--accent) }
   #sharing-list article:has(:checked) { background:#f0f5fc }
-  #sharing-status { color:#205ebd; font-size:13px }
+  #sharing-status { margin-right:auto; color:#205ebd; font-size:13px }
   #review-dialog { width:min(640px,94vw); padding:18px; color:var(--text); border:0; border-radius:14px; overflow-wrap:anywhere }
   #review-dialog::backdrop { background:#14263b66 }
   #review-dialog h2 { margin:0 auto 0 0; font-size:19px }
@@ -245,13 +247,18 @@
   <footer><h2 id="sharing-title">AI 共享</h2><button id="sharing-refresh">刷新</button><button id="sharing-close" autofocus>关闭</button></footer>
   <p>仅园内资料需管理员授权，修改后需重新授权。受限资料请联系管理员。AI 向量独立于园内搜索，稍后刷新查看。</p>
   <nav><select id="sharing-case" aria-label="按案例查看"></select><input type="search" id="sharing-query" aria-label="筛选共享清单" placeholder="名称或 ID"></nav>
-  <div id="sharing-status" role="status"></div>
+  <nav>
+    <div id="sharing-status" role="status"></div>
+    <div id="sharing-selection" hidden>
+      <button id="sharing-all" class="on">全选</button>
+      <button id="sharing-clear">清空选择</button>
+    </div>
+  </nav>
   <div id="sharing-list"></div>
   <div id="sharing-actions" hidden>
     <p>本库所有有效令牌都能查询共享资料。关联两端共享后可查，操作也会影响引用该资料的其他案例。</p>
     <footer>
       <select id="sharing-mode" aria-label="操作"><option value="agent">授权 AI</option><option value="internal">撤回共享</option></select>
-      <button id="sharing-all">全选可操作项</button>
       <input id="sharing-key" type="password" aria-label="DEMO 独立管理码" placeholder="独立管理码" autocomplete="off">
       <button class="primary" id="sharing-apply" disabled>确认</button>
     </footer>
@@ -1256,6 +1263,7 @@ function setupSharing() {
   const states = {internal:'仅园内', keyword:'关键词可查 · 向量未就绪', ready:'向量已就绪',
                   withheld:'人工排除', restricted:'未通过共享检查'};
   const actions = ui('actions'), mode = ui('mode'), key = ui('key'), apply = ui('apply'), all = ui('all');
+  const selectionBar = ui('selection'), clear = ui('clear');
   key.hidden = !demo;
   let nodes = new Map(), busy = false, manage = false;
   const checked = () => [...list.querySelectorAll('input:checked')].map(box => nodes.get(box.value));
@@ -1263,14 +1271,17 @@ function setupSharing() {
     const size = checked().length;
     apply.textContent = '确认 ' + size + ' 条';
     apply.disabled = !size || (demo && !key.value);
-    all.disabled = !list.querySelector('input');
-    all.textContent = size ? '清空选择' : '全选可操作项';
+    const total = list.querySelectorAll('input').length;
+    all.disabled = size === total;
+    all.textContent = `全选 ${total} 条`;
+    clear.disabled = !size;
   }
-  all.onclick = () => {
-    const select = !checked().length;
-    for (const box of list.querySelectorAll('input')) box.checked = select;
+  function selectAll(selected) {
+    for (const box of list.querySelectorAll('input')) box.checked = selected;
     count();
-  };
+  }
+  all.onclick = () => selectAll(true);
+  clear.onclick = () => selectAll(false);
   list.onchange = key.oninput = count;
   apply.onclick = () => {
     const selection = checked().map(({id,revision}) => ({id,revision}));
@@ -1292,8 +1303,7 @@ function setupSharing() {
     const term = query.value.trim().toLowerCase();
     const visible = [...group].filter(n => (n.name+' '+n.id).toLowerCase().includes(term));
     key.value = '';
-    actions.hidden = !manage;
-    all.hidden = !root;
+    actions.hidden = selectionBar.hidden = !manage;
     const internal = visible.filter(n => n.status === 'internal').length;
     const total = label => visible.filter(n => n.label === label).length;
     const summary = root ? `${total('Case')} 个案例 · ${total('Activity')} 个活动 · ${total('Resource')} 个资源` : `共 ${visible.length} 条`;
@@ -1324,7 +1334,7 @@ function setupSharing() {
     if (busy) return;
     busy = true;
     key.value = '';
-    actions.hidden = true;
+    actions.hidden = selectionBar.hidden = true;
     status.textContent = change ? '正在提交…' : '正在读取…';
     list.replaceChildren();
     filter.disabled = query.disabled = ui('refresh').disabled = true;
