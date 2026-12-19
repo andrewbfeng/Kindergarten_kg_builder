@@ -1006,6 +1006,7 @@ test('AI sharing scopes the review to one case and its activities and resources 
     await dialog.getByText('捆扎',{exact:true}).waitFor();
     assert.equal(await dialog.locator('article').count(),4);
     assert.equal(await dialog.locator('input[type=checkbox]').count(),0);
+    assert.ok(await page.isHidden('#sharing-all'));
     assert.match(await dialog.innerText(),/仅园内/);
     assert.match(await dialog.innerText(),/人工排除/);
     assert.doesNotMatch(await dialog.innerText(),/其他资源/);
@@ -1021,6 +1022,23 @@ test('AI sharing scopes the review to one case and its activities and resources 
     await page.reload();
     page.on('dialog', d => d.accept());
     await page.click('#sharing-open');
+    const all = dialog.locator('#sharing-all');
+    const boxes = dialog.locator('input[type=checkbox]:checked');
+    await dialog.locator('article').first().waitFor();
+    assert.ok(await all.isVisible(), 'the default overview should offer select all');
+    assert.equal(await all.innerText(),'全选 5 条');
+    await all.click();
+    assert.equal(await boxes.count(),5);
+    assert.ok(await page.isDisabled('#sharing-apply'));
+    await page.fill('#sharing-query','资源');
+    assert.equal(await boxes.count(),0);
+    assert.equal(await all.innerText(),'全选 1 条');
+    await all.click();
+    assert.deepEqual(await boxes.evaluateAll(items=>items.map(item=>item.value)),['t']);
+    await page.fill('#sharing-query','受限');
+    assert.ok(await all.isDisabled());
+    assert.equal(requests.length,0);
+    await page.fill('#sharing-query','');
     await page.selectOption('#sharing-case','c');
     assert.equal(await dialog.locator(':checked[type=checkbox]').count(),0);
     await page.click('#sharing-all');
@@ -1046,5 +1064,50 @@ test('AI sharing scopes the review to one case and its activities and resources 
     await page.fill('#sharing-key','private');
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.querySelector('#sharing-key').value);
+  } finally { await browser.close(); }
+});
+
+test('AI sharing can complete a partial selection and clear it without submitting', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({viewport:{width:1440,height:900}});
+    page.setDefaultTimeout(3000);
+    const html = await readFile(join(ROOT,'builder/index.html'),'utf8');
+    const nodes = Array.from({length:59}, (_,i) => ({
+      id:'n'+i, label:'Resource', name:'资料'+i, fields:{}, links:[], revision:'v1',
+      audience:i<26?'internal':'agent', status:i<26?'internal':'ready'
+    }));
+    await page.route('https://kg.test/', r => r.fulfill({contentType:'text/html',
+      body:html.replace('<body>', '<body data-cloud="true" data-account="OWNER" data-sharing="true">')}));
+    await page.route('https://kg.test/api/graph', r => r.fulfill({json:{version:'1',graph:{nodes:[],edges:[]}}}));
+    const methods = [];
+    await page.route('https://kg.test/api/ai-sharing', r => {
+      methods.push(r.request().method());
+      return r.fulfill({json:{manage:true,nodes}});
+    });
+    await page.goto('https://kg.test/');
+    await page.click('#sharing-open');
+    const all = page.locator('#sharing-all'), clear = page.locator('#sharing-clear');
+    const boxes = page.locator('#sharing-list input');
+    const selected = page.locator('#sharing-list input:checked');
+    await all.waitFor();
+    assert.equal(await all.innerText(),'全选 26 条');
+    for (let i=0; i<15; i++) await boxes.nth(i).check();
+    assert.equal(await selected.count(),15);
+    assert.equal(await all.innerText(),'全选 26 条');
+    assert.ok(await clear.isEnabled());
+    await all.click();
+    assert.equal(await selected.count(),26);
+    await clear.click();
+    assert.equal(await selected.count(),0);
+    assert.ok(await clear.isDisabled());
+    await all.click();
+    await page.selectOption('#sharing-mode','internal');
+    assert.equal(await selected.count(),0);
+    assert.equal(await all.innerText(),'全选 33 条');
+    await all.click();
+    assert.equal(await selected.count(),33);
+    assert.equal(await selected.first().inputValue(),'n26');
+    assert.deepEqual(methods,['GET']);
   } finally { await browser.close(); }
 });
