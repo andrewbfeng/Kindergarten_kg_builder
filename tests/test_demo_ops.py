@@ -183,6 +183,8 @@ def test_backup_validates_dump_and_code_before_publication(installation, tmp_pat
     from subprocess import CalledProcessError
     cfg = installation
     current = (tmp_path / "app/current").resolve()
+    (current / "scripts/webapp.py").write_text("from reviews import validate_additions")
+    (current / "scripts/reviews.py").write_text("pass")
     (current / ".env").write_text(secrets.token_hex())
     creds = {"user": cfg["owner"], "password": (tmp_path / "private/owner").read_text(),
              "dbname": cfg["database"], "port": cfg["db_port"], "host": "127.0.0.1"}
@@ -210,6 +212,7 @@ def test_backup_validates_dump_and_code_before_publication(installation, tmp_pat
     assert output.stat().st_mode & 0o077 == 0
     assert calls == ["pg_dump", "pg_restore"] * 2
     with tarfile.open(output / "program.tar") as tar:
+        assert "scripts/reviews.py" in tar.getnames()
         assert "scripts/kg.py" in tar.getnames() and ".env" not in tar.getnames()
     assert "database.dump" in (output / "SHA256SUMS").read_text()
     ops.verify(output)
@@ -642,3 +645,15 @@ def test_healthy_requires_each_service_to_be_active(installation, monkeypatch, i
     monkeypatch.setattr(ops.subprocess, "run", run)
     with pytest.raises(CalledProcessError):
         ops.healthy(cfg)
+
+
+def test_new_release_needs_review_and_capacity_modules_but_old_release_still_valid(installation):
+    import demo_ops as ops
+    first = ops.release(installation, "first")
+    new = first.parent / "second"
+    (new / "scripts/webapp.py").write_text("from service_guard import Gate\nfrom reviews import validate_additions")
+    with pytest.raises(ValueError):
+        ops.release(installation, "second")
+    for module in ("reviews", "service_guard"):
+        (new / f"scripts/{module}.py").write_text("pass")
+    assert ops.release(installation, "second") == new

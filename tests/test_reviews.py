@@ -1,0 +1,254 @@
+"""End-to-end review workflow on disposable PostgreSQL databases only."""
+import argparse
+import asyncio
+import json
+import os
+import secrets
+
+import httpx
+import psycopg
+import pytest
+from werkzeug.security import generate_password_hash
+
+import kg_mcp
+import webapp
+from conftest import ROOT, SAMPLE_PATH, kg
+
+CASE = {"id": "rain", "label": "Case", "props": {"name": "雨滴观察", "purpose": "体验自然"}}
+EDGE = {"id": "rain-music", "type": "USES_RESOURCE", "from": "rain", "to": "rs-music"}
+DRAFT = {"draft_id": "rain-plan", "nodes": [CASE], "edges": [EDGE]}
+PATH = "/api/reviews"
+
+
+@pytest.fixture
+def school(monkeypatch):
+    dsn = os.getenv("KG_TEST_DSN")
+    if not dsn:
+        pytest.skip("needs disposable PostgreSQL")
+    monkeypatch.setattr(kg, "DSN", dsn)
+    kg.cmd_init(None)
+    kg.cmd_load(argparse.Namespace(file=SAMPLE_PATH, replace=True, force=False))
+    with psycopg.connect(dsn) as conn:
+        conn.execute((ROOT / "db/mcp_tokens.sql").read_text())
+        conn.execute((ROOT / "db/mcp_drafts.sql").read_text())
+        conn.execute("TRUNCATE kg_mcp_token, kg_mcp_draft")
+    monkeypatch.setenv("KG_WEB_SECRET", secrets.token_hex())
+    monkeypatch.setenv("KG_TEACHER_HASH", generate_password_hash("owner"))
+    monkeypatch.setenv("KG_ACCESS_HASHES", json.dumps({
+        name: generate_password_hash(name + "-test") for name in ("T01", "T02", "T03", "DEMO")
+    }))
+    monkeypatch.setenv("KG_DEMO_DSN", os.getenv("KG_TEST_DEMO_DSN", "dbname=unused"))
+    monkeypatch.setenv("KG_MCP_DSN", dsn)
+    monkeypatch.setenv("KG_MCP_SCOPE", "live")
+    monkeypatch.setenv("KG_MCP_DRAFTS", "live")
+    monkeypatch.setenv("KG_REVIEWERS", "T03")
+    monkeypatch.delenv("KG_MCP_TOKEN", raising=False)
+    return webapp.create_app()
+
+
+def login(app, name):
+    client = app.test_client()
+    assert client.post("/login", data={"password": "owner" if name == "OWNER" else name+"-test"}).status_code == 303
+    client.environ_base["HTTP_X_KG_ACCOUNT"] = name
+    return client
+
+
+def issue(client):
+    return client.post("/api/mcp-token").json["token"]
+
+
+async def invoke(http, token, tool=None, **args):
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    if tool:
+        body.update(method="tools/call", params={"name": tool, "arguments": args})
+    response = await http.post("/mcp", headers={"Authorization": "Bearer " + token,
+                               "Accept": "application/json, text/event-stream"}, json=body)
+    assert response.status_code == 200, response.status_code
+    return response.json()["result"]
+
+
+def mcp(token, tool=None, **args):
+    async def run():
+        app = kg_mcp.create_app()
+        async with app.router.lifespan_context(app), httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://localhost:8000"
+        ) as http:
+            return await invoke(http, token, tool, **args)
+
+    return asyncio.run(run())
+
+
+def test_durable_private_draft_with_revision_and_no_public_visibility(school):
+    teacher = login(school, "T01")
+    a, b = issue(teacher), issue(login(school, "T02"))
+    tools = {t["name"]: t["annotations"]["readOnlyHint"] for t in mcp(a)["tools"]}
+    assert tools["save_draft"] is False and tools["list_drafts"] is True
+    assert "approve" not in tools
+    result = mcp(a, "save_draft", **DRAFT)
+    assert not result["isError"], result["content"]
+    saved = result["structuredContent"]
+    assert saved["revision"] == 1 and saved["status"] == "pending"
+    assert mcp(a, "save_draft", **DRAFT)["isError"]
+    assert mcp(b, "save_draft", **DRAFT, revision=1)["isError"]
+    assert mcp(b, "list_drafts")["structuredContent"]["drafts"] == []
+    edited = dict(DRAFT, nodes=[dict(CASE, props={"name": "雨滴观察", "purpose": "寻找雨滴"})])
+    assert mcp(a, "save_draft", **edited, revision=1)["structuredContent"]["revision"] == 2
+    assert mcp(a, "save_draft", **DRAFT, revision=1)["isError"]
+    # mcp() starts a fresh service for every call.
+    [row] = mcp(a, "list_drafts")["structuredContent"]["drafts"]
+    assert row["graph"]["nodes"] == edited["nodes"] and row["revision"] == 2
+    assert mcp(a, "get_node", node_id="rain")["isError"]
+    assert mcp(a, "search_nodes", query="雨滴观察")["structuredContent"]["nodes"] == []
+    assert "rain-music" not in teacher.get("/api/graph").text
+    assert all(n["id"] != "rain" for n in teacher.get("/api/graph").json["graph"]["nodes"])
+
+
+def test_bad_drafts_and_overwrites_never_enter_queue(school):
+    token = issue(login(school, "T01"))
+    for invalid in [
+        dict(nodes=[], edges=[]), dict(nodes=[dict(CASE, id="cs-nap")], edges=[]),
+        dict(nodes=[dict(CASE, props={"name": "n", "teacher": "private"})]),
+        dict(nodes=[dict(CASE, props={"name": "n", "theme_network": [1]})]),
+        dict(nodes=[CASE, CASE]), dict(edges=[dict(EDGE, to="missing")]),
+        dict(edges=[dict(EDGE, type="HAS_ACTIVITY")]), dict(edges=[dict(EDGE, **{"from": "cs-nap"})]),
+        dict(edges=[dict(EDGE, id="bad id")]), dict(nodes=[dict(CASE, label="Fake")])
+    ]:
+        assert mcp(token, "save_draft", **{**DRAFT, **invalid})["isError"], invalid
+    assert mcp(token, "list_drafts")["structuredContent"]["drafts"] == []
+
+
+def decision(row, action="approve"):
+    return {"id": row["id"], "revision": row["revision"], "action": action}
+
+
+def test_review_permissions_stale_and_atomic_publication(school, monkeypatch):
+    teacher, other, reviewer, owner = [login(school, name) for name in ("T01", "T02", "T03", "OWNER")]
+    token = issue(teacher)
+    mcp(token, "save_draft", **DRAFT)
+    assert school.test_client().get(PATH).status_code == 401
+    assert teacher.get(PATH, headers={"X-KG-Account": "T03"}).status_code == 401
+    assert teacher.get(PATH, headers={"X-KG-Account": ""}).status_code in (401, 403)
+    assert other.get(PATH).json["drafts"] == []
+    [row] = reviewer.get(PATH).json["drafts"]
+    assert teacher.get(PATH).json["drafts"] == [row]
+    assert row["author"] == "T01" and row["graph"]["edges"] == [EDGE]
+    assert teacher.post(PATH, json=decision(row)).status_code == 403
+    assert owner.post(PATH, json=decision(row), headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
+    assert owner.post(PATH, json={**decision(row), "action": "unknown"}).status_code == 400
+    assert not mcp(token, "save_draft", **DRAFT, revision=1)["isError"]
+    assert reviewer.post(PATH, json=decision(row)).status_code == 409
+    before = owner.get("/api/graph").json
+    [latest] = owner.get(PATH).json["drafts"]
+    with monkeypatch.context() as changes:
+        def fail(cur, graph):
+            cur.execute("INSERT INTO kg_node (id,label,name) VALUES ('rain','Case','partial')")
+            raise psycopg.OperationalError("private")
+        changes.setattr(kg, "upsert_graph", fail)
+        assert reviewer.post(PATH, json=decision(latest)).status_code == 503
+    assert owner.get("/api/graph").json == before
+    assert reviewer.post(PATH, json=decision(latest)).status_code == 200
+    assert owner.post(PATH, json=decision(latest, "reject")).status_code == 409
+    assert not reviewer.get(PATH).json["drafts"]
+    assert owner.put("/api/graph", json=before).status_code == 409
+    assert mcp(token, "save_draft", **DRAFT, revision=2)["isError"]
+    assert mcp(token, "get_node", node_id="rain")["structuredContent"]["name"] == "雨滴观察"
+    assert mcp(token, "related_nodes", node_id="rain")["structuredContent"]["edges"][0]["dst"] == "rs-music"
+    assert mcp(token, "list_drafts", status="approved")["structuredContent"]["drafts"][0]["revision"] == 2
+    with kg.connect() as conn:
+        assert conn.execute("SELECT reviewer FROM kg_mcp_draft").fetchone() == ("T03",)
+
+
+def test_duplicate_race_rejection_and_no_formal_self_review(school):
+    owner, reviewer = login(school, "OWNER"), login(school, "T03")
+    token = issue(owner)
+    for key in ("first", "second"):
+        assert not mcp(token, "save_draft", **dict(DRAFT, draft_id=key))["isError"]
+    a, b = owner.get(PATH).json["drafts"]
+    assert owner.post(PATH, json=decision(a)).status_code == 403
+    assert reviewer.post(PATH, json=decision(a)).status_code == 200
+    assert reviewer.post(PATH, json=decision(b)).status_code == 409
+    assert reviewer.post(PATH, json=decision(b, "reject")).status_code == 200
+    assert mcp(token, "list_drafts", status="rejected")["structuredContent"]["drafts"][0]["draft_id"] == "second"
+
+
+def test_disabled_by_default_and_demo_self_review_isolated(school, monkeypatch):
+    demo = os.getenv("KG_TEST_DEMO_DSN")
+    if not demo:
+        pytest.skip("needs demo database")
+    assert demo != kg.DSN
+    with monkeypatch.context() as changes:
+        changes.setattr(kg, "DSN", demo)
+        kg.cmd_init(None)
+        with kg.connect() as conn:
+            conn.execute((ROOT / "db/mcp_tokens.sql").read_text())
+            conn.execute((ROOT / "db/mcp_drafts.sql").read_text())
+            conn.execute("TRUNCATE kg_mcp_draft, kg_mcp_token, kg_node CASCADE")
+    monkeypatch.setenv("KG_MCP_SCOPE", "demo")
+    monkeypatch.setenv("KG_MCP_DSN", demo)
+    disabled = login(webapp.create_app(), "DEMO")
+    assert disabled.get(PATH).status_code == 404
+    assert b"data-reviews" not in disabled.get("/").data.split(b"<body", 1)[1].split(b">", 1)[0]
+    token = issue(disabled)
+    assert len(mcp(token)["tools"]) == 3
+    monkeypatch.setenv("KG_MCP_DRAFTS", "demo")
+    demo_app = webapp.create_app()
+    assert login(demo_app, "T03").get(PATH).status_code == 404
+    client = login(demo_app, "DEMO")
+    assert b'data-reviews="true"' in client.get("/").data
+    assert not mcp(token, "save_draft", **dict(DRAFT, edges=[]))["isError"]
+    [row] = client.get(PATH).json["drafts"]
+    assert client.post(PATH, json=decision(row)).status_code == 200
+    assert mcp(token, "get_node", node_id="rain")["structuredContent"]["name"] == "雨滴观察"
+    assert "雨滴观察" not in str(login(school, "OWNER").get("/api/graph").json)
+
+
+def test_parallel_submissions_keep_identity_and_only_one_reviewer_can_publish(school):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    tokens = [issue(login(school, name)) for name in ("T01", "T02")]
+
+    async def parallel():
+        app = kg_mcp.create_app()
+        async with app.router.lifespan_context(app), httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://localhost:8000"
+        ) as http:
+            results = await asyncio.gather(*[
+                invoke(http, token, "save_draft", **dict(DRAFT, nodes=[dict(CASE, props={
+                    "name": f"观察雨滴{i}", "purpose": "听雨"})])) for i, token in enumerate(tokens)])
+            assert not any(reply["isError"] for reply in results)
+            own = await asyncio.gather(*[invoke(http, token, "list_drafts") for token in tokens])
+            for i, reply in enumerate(own):
+                [row] = reply["structuredContent"]["drafts"]
+                assert row["graph"]["nodes"][0]["props"]["name"] == f"观察雨滴{i}"
+
+    asyncio.run(parallel())
+    users = [login(school, name) for name in ("OWNER", "T03")]
+    row = users[0].get(PATH).json["drafts"][0]
+    barrier = Barrier(2)
+
+    def approve(user):
+        barrier.wait(timeout=5)
+        return user.post(PATH, json=decision(row)).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(approve, users)) == [200, 409]
+    with kg.connect() as conn:
+        assert conn.execute("SELECT count(*) FROM kg_mcp_draft WHERE status='approved'").fetchone() == (1,)
+        assert conn.execute("SELECT count(*) FROM kg_node WHERE id='rain'").fetchone() == (1,)
+
+
+def test_add_activity_to_existing_case_and_require_complete_props_at_approval(school):
+    teacher = login(school, "T01")
+    token = issue(teacher)
+    reviewer = login(school, "T03")
+    activity = {"id":"walk", "label":"Activity", "props":{"name":"散步"}}
+    edge = {"id":"step1", "type":"HAS_ACTIVITY", "from":"cs-nap", "to":"walk", "props":{"sequence":"1"}}
+    assert not mcp(token, "save_draft", draft_id="activity", nodes=[activity], edges=[edge])["isError"]
+    assert not mcp(token, "save_draft", draft_id="unfinished",
+                   nodes=[dict(CASE, props={"name": "雨"})], edges=[])["isError"]
+    first, second = reviewer.get(PATH).json["drafts"]
+    assert reviewer.post(PATH, json=decision(first)).status_code == 200
+    assert reviewer.post(PATH, json=decision(second)).status_code == 409
+    assert teacher.get(PATH).json["drafts"] == [second]
+    assert edge in reviewer.get("/api/graph").json["graph"]["edges"]

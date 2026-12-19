@@ -1,4 +1,5 @@
 # Include once in http context, replacing the original site definition.
+limit_conn_zone $server_name zone=kg_web:1m;
 limit_req_zone $binary_remote_addr zone=kg_login:1m rate=10r/m;
 map $kg_verified $kg_backend {
     default "";
@@ -36,6 +37,11 @@ server {
         proxy_pass http://127.0.0.1:@router_port@/_kg_route;
     }
     location / {
+        limit_conn kg_web 16;
+        limit_conn_status 503;
+        proxy_connect_timeout 2s;
+        proxy_read_timeout 20s;
+        proxy_next_upstream off;
         auth_request /_kg_route;
         auth_request_set $kg_verified $upstream_http_x_kg_route;
         proxy_pass http://$kg_backend;

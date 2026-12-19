@@ -31,7 +31,7 @@
 - 源仓库中的 Compose 服务负责 PostgreSQL，见 [数据库说明](deploy-tencent.md)。
   网站使用受限角色 kg_web，只能查询本体、读写节点和关系。数据库只监听本机。
 - 运行目录为 /opt/kg-web/app，依赖在 /opt/kg-web/venv，服务为 kg-web.service。
-  部署使用 builder/index.html、web/login.html、scripts/kg.py、scripts/webapp.py、scripts/search_service.py 和 ontology/ontology.json。
+  部署使用 builder/index.html、web/login.html、scripts/kg.py、scripts/webapp.py、scripts/service_guard.py、scripts/reviews.py、scripts/search_service.py 和 ontology/ontology.json。
   更新这些文件后重启 kg-web。仅在源仓库执行 git pull 不会改变正在运行的网站。
 - /etc/kg-web.env 仅限 root 读取，包含 KG_DSN、PGPASSWORD、KG_WEB_SECRET 和
   KG_TEACHER_HASH（原管理员码哈希）、KG_DEMO_DSN（演示库连接）及 KG_ACCESS_HASHES。

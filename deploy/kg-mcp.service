@@ -1,0 +1,21 @@
+[Unit]
+Description=Kindergarten MCP gateway
+After=network.target docker.service
+
+[Service]
+DynamicUser=yes
+WorkingDirectory=/opt/kg-mcp/app
+Environment=PYTHONDONTWRITEBYTECODE=1 KG_MCP_MAX_INFLIGHT=6
+EnvironmentFile=/etc/kg-mcp.env
+ExecStart=/opt/kg-mcp/venv/bin/python -m uvicorn kg_mcp:create_app --factory --app-dir scripts --host 127.0.0.1 --port 18769 --workers 2 --backlog 32 --timeout-keep-alive 5 --timeout-graceful-shutdown 15 --no-access-log
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=40
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

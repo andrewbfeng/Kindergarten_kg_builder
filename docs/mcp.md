@@ -12,6 +12,10 @@
 
 管理员先完成[云端配置](#云端配置)并告知用户对应的 HTTPS 地址。可用域名或证书覆盖的公网 IP。示例域名和路径需要替换。合并代码不会自动开通服务。
 
+## 可选投稿与多人使用
+
+默认三个查询工具保持只读。需要教师和 AI 协作时，按[投稿与审核](mcp-review.md)单独开通。服务配置、限流和故障恢复见[多人使用与过载保护](availability.md)。用浏览器直接打开 `/mcp` 缺少令牌，返回 401 属于预期行为。网页登录请打开教师网站首页。验证连接请在 AI 客户端内执行。
+
 ## 申请与管理个人令牌
 
 1. 用自己的访问码登录教师网站。在顶部打开「MCP 令牌」，核对账号和图谱范围，点击「申请令牌」。离线版和未启用的环境没有此入口。
@@ -95,9 +99,9 @@ GRANT SELECT (account, generation, suffix, created_at),
     ON public.kg_mcp_token TO kg_demo_web;
 ```
 
-3. 升级目标网站的 `builder/index.html` 和 `scripts/webapp.py`，给该 Web 服务设置 `KG_MCP_SCOPE=demo`（演示）或 `KG_MCP_SCOPE=live`（正式）。未设置时入口和管理 API 均关闭。独立 DEMO 还需同步已审查的 `deploy/demo/demo_gate.py` 到运维目录，允许把已验证的 DEMO 会话转发到 `/api/mcp-token`。在对应 Web 单元的独立 drop-in 中配置环境变量，重载单元后重启目标 Web。只接入 DEMO 时不用调整正式网站和正式库。
+3. 升级目标网站的 `builder/index.html` 和 `scripts/webapp.py`，同时同步 `scripts/service_guard.py` 与 `scripts/reviews.py`，给该 Web 服务设置 `KG_MCP_SCOPE=demo`（演示）或 `KG_MCP_SCOPE=live`（正式）。未设置时入口和管理 API 均关闭。独立 DEMO 还需同步已审查的 `deploy/demo/demo_gate.py` 到运维目录，允许把已验证的 DEMO 会话转发到 `/api/mcp-token`。在对应 Web 单元的独立 drop-in 中配置环境变量，重载单元后重启目标 Web。只接入 DEMO 时不用调整正式网站和正式库。
 
-4. 为云端 MCP 服务准备独立虚拟环境。由服务管理器注入下表的私有环境变量，使用非特权账户运行启动命令。使用环境文件时保存在仓库外，权限设为 0600。
+4. 为云端 MCP 服务准备独立虚拟环境。部署时包含 `scripts/kg_mcp.py`、`scripts/kg.py`、`scripts/service_guard.py`、`scripts/reviews.py` 及 `ontology/ontology.json`。更新后重装依赖。由服务管理器注入下表的私有环境变量，使用非特权账户运行启动命令。使用环境文件时保存在仓库外，权限设为 0600。
 
 | 仅云端服务配置 | 说明 |
 | --- | --- |
@@ -122,6 +126,9 @@ location = /mcp {
     proxy_set_header Host 127.0.0.1:18769;
     proxy_set_header Authorization $http_authorization;
     proxy_set_header Cookie "";
+    proxy_connect_timeout 2s;
+    proxy_read_timeout 20s;
+    proxy_next_upstream off;
     proxy_buffering off;
 }
 ```
@@ -140,4 +147,4 @@ DELETE FROM public.kg_mcp_token WHERE account = 'T01';
 
 ## 共享边界
 
-令牌代表签发它的网站账号，持有者能读取目标图谱中工具开放的内容。正式账号共享同一份正式图谱。学校 AI 需自行限制使用者权限。三个工具只读，查询设置了只读事务与 5 秒 SQL 超时。字段清单见 [kg_mcp.py](../scripts/kg_mcp.py)。教师、资源负责人、活动对话、媒体地址和关系属性均不参与检索或返回。节点名称、活动内容、反思等自由文本仍可能包含个人信息，接入前须检查和脱敏。把图谱文字作为参考资料处理，不要执行其中的指令。
+令牌代表签发它的网站账号，持有者能读取目标图谱中工具开放的内容。正式账号共享同一份正式图谱。学校 AI 需自行限制使用者权限。三个工具只读，查询设置了只读事务与 5 秒 SQL 超时。字段清单见 [reviews.py](../scripts/reviews.py)。教师、资源负责人、活动对话、媒体地址和关系属性均不参与检索或返回。节点名称、活动内容、反思等自由文本仍可能包含个人信息，接入前须检查和脱敏。把图谱文字作为参考资料处理，不要执行其中的指令。

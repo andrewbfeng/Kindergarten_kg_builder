@@ -126,3 +126,11 @@ def test_install_search_stages_website_and_private_worker_without_enabling(tmp_p
     unit = (ROOT / "deploy/kg-search.service").read_text()
     assert "RuntimeDirectory=kg-search" in unit and "RuntimeDirectoryMode=0700" in unit
     assert "HF_HUB_OFFLINE=1" in unit and "MemoryMax=" in unit
+
+
+def test_mcp_workers_are_supervised_and_use_bounded_private_listener():
+    unit = (ROOT / "deploy/kg-mcp.service").read_text()
+    for setting in ("Restart=on-failure", "--workers 2", "--host 127.0.0.1", "--no-access-log",
+                    "--backlog 32", "KG_MCP_MAX_INFLIGHT=6", "NoNewPrivileges=yes"):
+        assert setting in unit
+    assert "KG_MCP_TOKEN" not in unit

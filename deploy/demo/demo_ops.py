@@ -22,6 +22,16 @@ FILES = ("builder/index.html", "web/login.html", "db/schema.sql", "ontology/onto
          "scripts/kg.py", "scripts/webapp.py", "scripts/search_service.py")
 
 
+def program_files(root):
+    # Pre-review releases predate these two imports. They must remain restorable.
+    web = root / "scripts/webapp.py"
+    if web.resolve() != web or not web.is_file():
+        raise ValueError("Invalid webapp file")
+    source = web.read_text()
+    return FILES + tuple(f"scripts/{module}.py" for module in ("reviews", "service_guard")
+                         if f"from {module} import" in source)
+
+
 def validate(c):
     sample = json.loads((HERE / "example.json").read_text())
     if c.keys() != sample.keys():
@@ -131,14 +141,15 @@ def backup(c):
         subprocess.run([c["pg_bin"] + "/pg_restore", "-f", "/dev/null"], stdin=stream,
                        capture_output=True, check=True)
     current = (Path(c["root"]) / "current").resolve(strict=True)
+    files = program_files(current)
     with tarfile.open(output / "program.tar", "w") as archive:
-        for name in FILES:
+        for name in files:
             path = current / name
             if path.resolve() != path or not path.is_file():
                 raise ValueError("Invalid program file")
             archive.add(path, arcname=name)
     with tarfile.open(output / "program.tar") as archive:
-        for name in FILES:
+        for name in files:
             if archive.extractfile(name).read() != (current / name).read_bytes():
                 raise RuntimeError("Program backup mismatch")
     (output / "SHA256SUMS").write_text(manifest(output))
@@ -263,7 +274,7 @@ def release(c, name):
     if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
         raise ValueError("Invalid release name")
     path = Path(c["root"]) / "releases" / name
-    for item in FILES:
+    for item in program_files(path):
         file = path / item
         if file.resolve() != file or not file.is_file():
             raise ValueError("Invalid release file")

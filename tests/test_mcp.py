@@ -33,6 +33,38 @@ def call(dsn, tool, **args):
     return asyncio.run(run())
 
 
+def test_repeated_http_tools_reuse_async_connections(cloud, monkeypatch):
+    import psycopg
+    import ssl
+
+    connections = []
+    connect = psycopg.AsyncConnection.connect
+
+    async def tracking(*args, **kwargs):
+        conn = await connect(*args, **kwargs)
+        connections.append(conn)
+        return conn
+
+    monkeypatch.setattr(psycopg.AsyncConnection, "connect", tracking)
+    def blocking(*args, **kwargs):
+        raise AssertionError("blocking SQL")
+
+    monkeypatch.setattr(psycopg, "connect", blocking)
+
+    async def run():
+        async with httpx.AsyncClient(verify=ssl.create_default_context(cafile=cloud["SSL_CERT_FILE"]),
+                                     headers={"Authorization": "Bearer " + cloud["KG_MCP_TOKEN"],
+                                              "Accept": "application/json, text/event-stream"}) as http:
+            for i in range(5):
+                reply = await http.post(cloud["KG_MCP_URL"], json={
+                    "jsonrpc": "2.0", "id": i, "method": "tools/call",
+                    "params": {"name": "get_node", "arguments": {"node_id": "cs-nap"}}})
+                assert reply.json()["result"]["structuredContent"]["id"] == "cs-nap"
+        assert len(connections) <= 2
+
+    asyncio.run(run())
+
+
 def test_keyword_search_by_name_and_teaching_content(graph):
     result = call(graph, "search_nodes", query=" 午睡 ", label="Case", limit=1)
     assert not result.isError, result.content

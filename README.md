@@ -16,6 +16,8 @@ Teachers have individual codes for a shared graph. The demo code opens a separat
 [Connect a school AI client · 学校 AI 接入指南](docs/mcp.md) for read-only keyword search, node details and relationships.
 Use Streamable HTTP over HTTPS or start the local stdio bridge. Both use the same cloud graph and a per-account Bearer token issued by the teacher website. Users can rotate or revoke their own token. Only the cloud service connects to PostgreSQL.
 
+Optionally [enable teacher drafts and Builder review · 投稿与审核](docs/mcp-review.md). MCP can propose new nodes and links. Publication requires approval in Builder. See [capacity and recovery · 多人使用](docs/availability.md) for operating limits.
+
 ## Browser-only version (no install)
 **Online:** https://andrewbfeng.github.io/Kindergarten_kg_builder/builder/ (always the latest `main`).
 **Offline:** download `index.html` from the [latest release](https://github.com/andrewbfeng/Kindergarten_kg_builder/releases/latest) and open it in Chrome, Edge or Safari. It is one file.
