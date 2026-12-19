@@ -100,3 +100,5 @@ cypher-shell -u neo4j -p <pw> -f graph.cypher
 Edit `ontology/ontology.json`, then run `python scripts/sync_builder.py` and `python scripts/kg.py init` (re-registers it). Existing data stays valid.
 
 教师可使用[三套工作流](skills/README.md)。自研系统接入见[只读 API 与 OpenAPI](docs/agent-api.md)。
+
+应用开发者可使用[Python SDK 和命令行](sdk/README.md)。各客户端支持情况见[验证记录](docs/client-validation.md)。

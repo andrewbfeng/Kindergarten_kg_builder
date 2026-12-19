@@ -179,8 +179,11 @@ def test_http_authenticates_before_processing_mcp(monkeypatch):
 
 
 @pytest.fixture
-def cloud(graph, tmp_path, monkeypatch):
+def cloud(graph, tmp_path, monkeypatch, request):
     """Run the real HTTP adapter with a temporary, trusted loopback certificate."""
+    if getattr(request, "param", None) == "api":
+        monkeypatch.setenv("KG_AGENT_API", "live")
+        monkeypatch.setenv("KG_AI_SEARCH", "live")
     import socket
     import subprocess
     import threading
@@ -386,3 +389,36 @@ def test_stdio_bridge_can_discover_and_submit_revisions_over_https(graph, monkey
             assert (await client.call_tool("get_node", {"node_id": "cs-nap"})).structuredContent == node.structuredContent
 
     asyncio.run(asyncio.wait_for(run(), 20))
+
+
+@pytest.mark.parametrize("cloud", ["api"], indirect=True)
+def test_python_sdk_and_cli_use_real_tls_and_same_contract(cloud, monkeypatch):
+    import subprocess
+    import sys
+    from conftest import ROOT
+    monkeypatch.syspath_prepend(str(ROOT / "sdk"))
+    from kg_agent import Client, APIError
+    monkeypatch.setenv("SSL_CERT_FILE", cloud["SSL_CERT_FILE"])
+    monkeypatch.setenv("KG_API_TOKEN", cloud["KG_MCP_TOKEN"])
+    monkeypatch.setenv("KG_API_URL", cloud["KG_MCP_URL"].removesuffix("/mcp")+"/api/v1/knowledge/")
+    with Client() as client:
+        assert client.search("午睡", label="Case")["nodes"][0]["id"] == "cs-nap"
+        assert client.node("cs-nap")["name"].startswith("午睡")
+        edges = client.related("cs-nap", page_size=1)["edges"]
+        assert len(edges) >= 2 and edges == client.related("cs-nap")["edges"]
+        assert client.context("午睡")["cases"][0]["source"].startswith("/#kg=live")
+        with pytest.raises(APIError) as hidden:
+            client.node("missing")
+        assert hidden.value.code == 4
+
+    def cli(*args):
+        return subprocess.run([sys.executable, "-m", "kg_agent", *args], cwd=ROOT/"sdk",
+                              capture_output=True, text=True, timeout=25)
+    import json
+    result = cli("context", "午睡")
+    assert result.returncode == 0 and json.loads(result.stdout)["cases"][0]["id"] == "cs-nap"
+    bad = "kg_" + secrets.token_urlsafe(32)
+    monkeypatch.setenv("KG_API_TOKEN", bad)
+    result = cli("node", "cs-nap")
+    assert result.returncode == 3 and not result.stdout and bad not in result.stderr
+    assert cli("publish", "x").returncode == 2
