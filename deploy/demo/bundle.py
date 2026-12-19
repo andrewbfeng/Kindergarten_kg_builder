@@ -9,7 +9,7 @@ import sys
 import tarfile
 
 AUTO = ("builder/index.html", "web/login.html", "scripts/webapp.py", "scripts/kg_mcp.py",
-        "scripts/knowledge.py", "scripts/reviews.py", "scripts/service_guard.py")
+        "scripts/agent_api.py", "scripts/knowledge.py", "scripts/reviews.py", "scripts/service_guard.py")
 FIXED = ("db/schema.sql", "ontology/ontology.json", "scripts/kg.py", "scripts/search_service.py")
 FILES = AUTO + FIXED
 NAMES = (*FILES, "manifest.json")
