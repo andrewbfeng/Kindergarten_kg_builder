@@ -101,7 +101,7 @@ GRANT SELECT (account, generation, suffix, created_at),
 
 3. 升级目标网站的 `builder/index.html` 和 `scripts/webapp.py`，同时同步 `scripts/service_guard.py` 与 `scripts/reviews.py`，给该 Web 服务设置 `KG_MCP_SCOPE=demo`（演示）或 `KG_MCP_SCOPE=live`（正式）。未设置时入口和管理 API 均关闭。独立 DEMO 还需同步已审查的 `deploy/demo/demo_gate.py` 到运维目录，允许把已验证的 DEMO 会话转发到 `/api/mcp-token`。在对应 Web 单元的独立 drop-in 中配置环境变量，重载单元后重启目标 Web。只接入 DEMO 时不用调整正式网站和正式库。
 
-4. 为云端 MCP 服务准备独立虚拟环境。部署时包含 `scripts/kg_mcp.py`、`scripts/kg.py`、`scripts/service_guard.py`、`scripts/reviews.py` 及 `ontology/ontology.json`。更新后重装依赖。由服务管理器注入下表的私有环境变量，使用非特权账户运行启动命令。使用环境文件时保存在仓库外，权限设为 0600。
+4. 为云端 MCP 服务准备独立虚拟环境。部署时包含 `scripts/kg_mcp.py`、`scripts/knowledge.py`、`scripts/kg.py`、`scripts/service_guard.py`、`scripts/reviews.py` 及 `ontology/ontology.json`。更新后重装依赖。由服务管理器注入下表的私有环境变量，使用非特权账户运行启动命令。使用环境文件时保存在仓库外，权限设为 0600。
 
 | 仅云端服务配置 | 说明 |
 | --- | --- |

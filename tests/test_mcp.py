@@ -122,9 +122,10 @@ def test_database_failure_does_not_disclose_connection_details(monkeypatch):
     def unavailable(*args, **kwargs):
         raise psycopg.OperationalError("database-private-host")
 
-    monkeypatch.setattr(psycopg, "connect", unavailable)
+    monkeypatch.setattr(psycopg.AsyncConnection, "connect", unavailable)
     result = call("dbname=only_this", "get_node", node_id="cs-nap")
     assert result.isError and "database-private-host" not in str(result.content)
+    assert "知识库暂时不可用" in str(result.content)
 
 
 @pytest.mark.parametrize("dsn,token", [("", "x" * 43), ("dbname=kg", ""), ("dbname=kg", "short")])
@@ -314,3 +315,41 @@ def test_agent_example_reports_rejected_token_without_disclosing_it(cloud):
     assert result.returncode != 0 and not result.stdout
     assert invalid not in result.stderr
     assert "KG_MCP_TOKEN" in result.stderr and "Traceback" not in result.stderr
+
+
+def test_direct_knowledge_reads_match_mcp_and_exclude_private_fields(graph):
+    from knowledge import KnowledgeService
+
+    service = KnowledgeService(graph)
+    for tool, args in [
+        ("search_nodes", dict(query=" 午睡 ", label="Case", limit=1)),
+        ("get_node", dict(node_id=" cs-nap ")),
+        ("related_nodes", dict(node_id="cs-nap", relation="USES_RESOURCE", limit=1)),
+    ]:
+        direct = asyncio.run(getattr(service, tool)(**args))
+        assert direct == call(graph, tool, **args).structuredContent
+    assert "teacher" not in asyncio.run(service.get_node("cs-nap"))["props"]
+    assert asyncio.run(service.search_nodes("李老师")) == {"nodes": []}
+
+
+def test_direct_knowledge_reads_validate_before_connecting(monkeypatch):
+    import psycopg
+    from knowledge import KnowledgeService
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("invalid request reached the database")
+
+    monkeypatch.setattr(psycopg.AsyncConnection, "connect", unexpected)
+    monkeypatch.setenv("PGDATABASE", "implicit")
+    for dsn in ("", "host=localhost"):
+        with pytest.raises(ValueError):
+            KnowledgeService(dsn)
+    service = KnowledgeService("dbname=unused")
+    for method, args in [
+        (service.search_nodes, dict(query=" ")),
+        (service.search_nodes, dict(query="午睡", limit=21)),
+        (service.get_node, dict(node_id="x" * 201)),
+        (service.related_nodes, dict(node_id="cs-nap", limit=0)),
+    ]:
+        with pytest.raises(ValueError):
+            asyncio.run(method(**args))
