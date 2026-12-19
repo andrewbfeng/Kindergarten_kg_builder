@@ -859,9 +859,11 @@ test('MCP review shows safe previews, checks revisions and refreshes only after 
       edges:[{id:'e1', type:'USES_RESOURCE', from:'c1', to:'window'}]}};
     const actions = [];
     await page.route('https://kg.test/', r => r.fulfill({contentType:'text/html',
-      body:html.replace('<body>', `<body data-cloud="true" data-account="${account}" data-reviews="true">`)}));
+      body:html.replace('<body>', `<body data-cloud="true" data-account="${account}" data-reviews="true" data-sharing="true">`)}));
     await page.route('https://kg.test/api/graph', r => r.fulfill({json:{version:published?'2':'1',
       graph:published?draft.graph:{nodes:[],edges:[]}}}));
+    await page.route('https://kg.test/api/ai-sharing', r => r.fulfill({json:{manage:false,nodes:[
+      {id:'c1',label:'Case',name:'看雨',fields:{},links:[],status:'internal',audience:'internal'}]}}));
     await page.route('https://kg.test/api/reviews**', r => {
       const req = r.request();
       assert.equal(req.headers()['x-kg-account'], account);
@@ -897,6 +899,9 @@ test('MCP review shows safe previews, checks revisions and refreshes only after 
     assert.deepEqual(actions,[{id:2,revision:1,action:'reject'},{id:2,revision:2,action:'approve'}]);
     await dialog.getByText(/没有待审核/).waitFor();
     assert.match(await dialog.locator("#review-status").innerText(), /已发布到园内图谱/);
+    await dialog.getByRole('button',{name:'查看 AI 共享'}).click();
+    await page.locator('#sharing-list article').waitFor();
+    assert.equal(await page.inputValue('#sharing-case'),'c1');
     await page.keyboard.press('Escape');
     assert.ok(!await dialog.isVisible());
   } finally { await browser.close(); }
@@ -964,4 +969,82 @@ test('a citation survives login without sending the node ID to the server', asyn
     assert.equal(await page.innerText('#detail h2'), '树叶拓印');
     assert.doesNotMatch(JSON.stringify(requests), /ref123/);
   } finally { server.close(); await browser.close(); }
+});
+
+test('AI sharing scopes the review to one case and its activities and resources on mobile', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({viewport:{width:375,height:812}});
+    page.setDefaultTimeout(2600);
+    const html = await readFile(join(ROOT,'builder/index.html'),'utf8');
+    let account = 'T01';
+    const node = (id,label,name,links=[]) => ({id,label,name,links,fields:{},revision:'v1',audience:'internal',status:'internal'});
+    const nodes = [
+      {...node('c','Case','有趣的扎染',[['HAS_ACTIVITY','a'],['USES_RESOURCE','r']]),fields:{purpose:'<img src=x>染布'}},
+      node('a','Activity','捆扎',[['USES_RESOURCE','r'],['USES_RESOURCE','s']]),
+      node('r','Resource','白布'), {...node('s','Resource','受限资料'),status:'withheld',fields:null},
+      node('other','Case','其他案例',[['USES_RESOURCE','r']]),node('t','Resource','其他资源')];
+    await page.route('https://kg.test/', r => r.fulfill({contentType:'text/html',
+      body:html.replace('<body>', `<body data-cloud="true" data-account="${account}" data-sharing="true">`)}));
+    await page.route('https://kg.test/api/graph', r => r.fulfill({json:{version:'1',graph:{
+      nodes:nodes.map(n=>({id:n.id,label:n.label,props:{name:n.name}})),edges:[]}}}));
+    const requests = [];
+    await page.route('https://kg.test/api/ai-sharing', r => {
+      const req = r.request();
+      assert.equal(req.headers()['x-kg-account'], account);
+      if (req.method() === 'GET') return r.fulfill({json:{manage:account==='DEMO',nodes}});
+      requests.push(req.postDataJSON());
+      if (requests.length === 1) return r.fulfill({status:409});
+      for (const n of nodes.slice(0,3)) Object.assign(n,{audience:'agent',status:'keyword',revision:'v2'});
+      return r.fulfill({json:{changed:3}});
+    });
+    await page.goto('https://kg.test/');
+    await page.waitForFunction(() => graph.nodes.some(n => n.id === 'c'));
+    await page.evaluate(() => select('c'));
+    await page.click('#case-sharing');
+    const dialog = page.locator('#sharing-dialog');
+    await dialog.getByText('捆扎',{exact:true}).waitFor();
+    assert.equal(await dialog.locator('article').count(),4);
+    assert.equal(await dialog.locator('input[type=checkbox]').count(),0);
+    assert.match(await dialog.innerText(),/仅园内/);
+    assert.match(await dialog.innerText(),/人工排除/);
+    assert.doesNotMatch(await dialog.innerText(),/其他资源/);
+    assert.match(await dialog.innerText(),/1 个案例 · 1 个活动 · 2 个资源/);
+    await dialog.locator('article').filter({hasText:'白布'}).last().locator('summary').click();
+    assert.match(await dialog.innerText(),/← .*其他案例/);
+    await dialog.locator('summary').first().click();
+    assert.match(await dialog.innerText(),/<img src=x>染布/);
+    assert.equal(await dialog.locator('img').count(),0);
+    assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+
+    account = 'DEMO';
+    await page.reload();
+    page.on('dialog', d => d.accept());
+    await page.click('#sharing-open');
+    await page.selectOption('#sharing-case','c');
+    assert.equal(await dialog.locator(':checked[type=checkbox]').count(),0);
+    await page.click('#sharing-all');
+    assert.equal(await dialog.locator(':checked[type=checkbox]').count(),3);
+    await page.fill('#sharing-query','白布');
+    assert.equal(await dialog.locator(':checked[type=checkbox]').count(),0);
+    await page.fill('#sharing-query','');
+    for (let i=0; i<2; i++) {
+      await page.click('#sharing-all');
+      assert.ok(await page.isDisabled('#sharing-apply'));
+      await page.fill('#sharing-key','x'.repeat(43));
+      await page.click('#sharing-apply');
+      await dialog.getByText(i ? /关键词可查/ : /整批未变更/).first().waitFor();
+      assert.equal(await page.inputValue('#sharing-key'),'');
+      assert.equal(await dialog.locator(':checked[type=checkbox]').count(),0);
+      assert.deepEqual(requests[i],{audience:'agent',key:'x'.repeat(43),
+        nodes:['c','a','r'].map(id=>({id,revision:'v1'}))});
+    }
+    await page.selectOption('#sharing-mode','internal');
+    assert.equal(await dialog.locator('input[type=checkbox]:enabled').count(),3);
+    assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+    assert.ok(await page.locator('#sharing-key').evaluate(el => el.clientWidth >= 110));
+    await page.fill('#sharing-key','private');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('#sharing-key').value);
+  } finally { await browser.close(); }
 });

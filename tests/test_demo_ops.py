@@ -44,6 +44,7 @@ def test_signed_demo_only(credentials, monkeypatch):
     assert client.get(route).headers["X-KG-Route"] == "demo"
     assert b'data-account="DEMO" data-search="true"' in client.get("/").data
     assert client.post("/login").status_code == 403
+    assert client.get("/api/ai-sharing", headers={"X-KG-Account": "DEMO"}).status_code == 404
     assert client.get("/api/graph", headers={"X-KG-Account": "OWNER"}).status_code == 401
     assert list(json.loads(os.environ["KG_ACCESS_HASHES"])) == ["DEMO"]
 

@@ -120,6 +120,29 @@
   [data-cloud]:not([data-account="DEMO"]) :is(#btn-sample,#btn-import),
   [data-cloud]:not([data-account="DEMO"],[data-account="OWNER"]) #btn-clear,
   body:not([data-cloud]) .cloud-only { display:none }
+  #sharing-dialog { width:min(740px,95vw); max-height:92dvh; padding:16px; border:0; border-radius:14px; color:var(--text); overflow-wrap:anywhere }
+  #sharing-dialog[open] { display:flex; flex-direction:column; gap:10px }
+  #sharing-dialog::backdrop { background:#14263b66 }
+  #sharing-dialog :is(footer,nav,article>div) { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+  #sharing-dialog h2 { margin:0 auto 0 0; font-size:19px }
+  #sharing-dialog :is(select,input) { min-width:0; flex:1; width:auto }
+  #sharing-dialog p, #sharing-dialog small { margin:0; color:#526579; font-size:13px }
+  #sharing-list { overflow-y:auto; min-height:110px; background:var(--bg); border:1px solid var(--line); border-radius:9px }
+  #sharing-list article { background:white; padding:12px }
+  #sharing-list article+article { border-top:1px solid var(--line) }
+  #sharing-list summary { cursor:pointer; color:#34537a; font-size:13px; margin-top:5px }
+  #sharing-list section { background:#f4f7fb; border-radius:6px; margin-top:6px; padding:8px; white-space:pre-wrap }
+  #sharing-list span { margin-left:auto; border-radius:6px; padding:2px 7px; font-size:12px; color:#8b4e00; background:#fff0ce }
+  #sharing-list span[data-state=ready] { color:#126b56; background:#e8f6ee }
+  #sharing-list span[data-state=keyword] { color:#205ebd; background:#e8f0fd }
+  #sharing-list :is([data-state=restricted],[data-state=withheld]) { color:#ab321d; background:#ffede8 }
+  #sharing-actions[hidden] { display:none }
+  #sharing-actions footer { margin-top:8px }
+  #sharing-actions :is(select,input) { flex:1 1 118px }
+  #sharing-actions input { padding:7px; border:1px solid var(--line); border-radius:6px; font:inherit }
+  #sharing-list input[type=checkbox] { flex:0 0 17px; height:17px; margin:0; accent-color:var(--accent) }
+  #sharing-list article:has(:checked) { background:#f0f5fc }
+  #sharing-status { color:#205ebd; font-size:13px }
   #review-dialog { width:min(640px,94vw); padding:18px; color:var(--text); border:0; border-radius:14px; overflow-wrap:anywhere }
   #review-dialog::backdrop { background:#14263b66 }
   #review-dialog h2 { margin:0 auto 0 0; font-size:19px }
@@ -178,6 +201,7 @@
     <button id="btn-png">导出图片</button>
     <button id="btn-sample">载入示例</button>
     <button id="btn-clear" class="danger">清空</button>
+    <button id="sharing-open" hidden>AI 共享</button>
     <button id="review-open" hidden>待审核</button>
     <button id="mcp-open" hidden>MCP 令牌</button>
     <form class="cloud-only" method="post" action="/logout"><button>退出</button></form>
@@ -217,10 +241,27 @@
   <aside id="right"><div id="detail"></div></aside>
 </div>
 
+<dialog id="sharing-dialog" aria-labelledby="sharing-title">
+  <footer><h2 id="sharing-title">AI 共享</h2><button id="sharing-refresh">刷新</button><button id="sharing-close" autofocus>关闭</button></footer>
+  <p>仅园内资料需管理员授权，修改后需重新授权。受限资料请联系管理员。AI 向量独立于园内搜索，稍后刷新查看。</p>
+  <nav><select id="sharing-case" aria-label="按案例查看"></select><input type="search" id="sharing-query" aria-label="筛选共享清单" placeholder="名称或 ID"></nav>
+  <div id="sharing-status" role="status"></div>
+  <div id="sharing-list"></div>
+  <div id="sharing-actions" hidden>
+    <p>本库所有有效令牌都能查询共享资料。关联两端共享后可查，操作也会影响引用该资料的其他案例。</p>
+    <footer>
+      <select id="sharing-mode" aria-label="操作"><option value="agent">授权 AI</option><option value="internal">撤回共享</option></select>
+      <button id="sharing-all">全选可操作项</button>
+      <input id="sharing-key" type="password" aria-label="DEMO 独立管理码" placeholder="独立管理码" autocomplete="off">
+      <button class="primary" id="sharing-apply" disabled>确认</button>
+    </footer>
+  </div>
+</dialog>
 <dialog id="review-dialog" aria-labelledby="review-title">
   <footer><h2 id="review-title">待审核稿件</h2><button id="review-refresh">刷新</button><button id="review-close" autofocus>关闭</button></footer>
   <p>通过后，稿件会进入园内图谱。允许 AI 查询这些新内容，需要管理员单独授权。</p>
   <p id="review-status" role="status"></p>
+  <button id="review-sharing" hidden>查看 AI 共享</button>
   <div id="review-list"></div>
   <button id="review-next" hidden>下一页</button>
 </dialog>
@@ -720,10 +761,12 @@ function renderDetail() {
       <button id="btn-unpin">解除固定</button>
       <button class="danger" id="btn-del">删除</button>
     </div>
+    ${openSharing && n.label === 'Case' ? '<button id="case-sharing">查看 AI 共享</button>' : ''}
     <div class="props">${props || '<div style="color:var(--muted)">（暂无属性）</div>'}</div>
     ${sections}
     <div style="font-size:11px;color:var(--muted);margin-top:10px">id: ${esc(n.id)}</div>`;
 
+  if (openSharing && n.label === 'Case') document.getElementById('case-sharing').onclick = () => openSharing(n.id);
   document.getElementById('btn-edit').onclick = () => openNodeForm(n);
   document.getElementById('btn-unpin').onclick = () => { const p = pos.get(n.id); if (p) p.fixed = false; reheat(0.3); };
   document.getElementById('btn-del').onclick = () => {
@@ -1205,6 +1248,130 @@ if (semantic) {
 searchInput.oninput = () => { searchTerm = searchInput.value.trim(); refreshSearch(); };
 
 /* -------------------------------------------------------- pending reviews */
+let openSharing;
+function setupSharing() {
+  const ui = id => document.getElementById('sharing-' + id);
+  const dialog = ui('dialog'), list = ui('list'), filter = ui('case'), query = ui('query'), status = ui('status');
+  ui('title').textContent = (demo ? 'DEMO' : '正式库') + ' · AI 共享';
+  const states = {internal:'仅园内', keyword:'关键词可查 · 向量未就绪', ready:'向量已就绪',
+                  withheld:'人工排除', restricted:'未通过共享检查'};
+  const actions = ui('actions'), mode = ui('mode'), key = ui('key'), apply = ui('apply'), all = ui('all');
+  key.hidden = !demo;
+  let nodes = new Map(), busy = false, manage = false;
+  const checked = () => [...list.querySelectorAll('input:checked')].map(box => nodes.get(box.value));
+  function count() {
+    const size = checked().length;
+    apply.textContent = '确认 ' + size + ' 条';
+    apply.disabled = !size || (demo && !key.value);
+    all.disabled = !list.querySelector('input');
+    all.textContent = size ? '清空选择' : '全选可操作项';
+  }
+  all.onclick = () => {
+    const select = !checked().length;
+    for (const box of list.querySelectorAll('input')) box.checked = select;
+    count();
+  };
+  list.onchange = key.oninput = count;
+  apply.onclick = () => {
+    const selection = checked().map(({id,revision}) => ({id,revision}));
+    if (!selection.length || busy) return;
+    const action = mode.value === 'agent' ? '授权本库所有有效令牌查询' : '撤回';
+    if (!confirm(`已核对字段、脱敏和关联，确认${action}这 ${selection.length} 条资料？`)) return;
+    load(filter.value, {audience:mode.value,nodes:selection,...(demo ? {key:key.value} : {})});
+  };
+  function render() {
+    const root = nodes.get(filter.value);
+    const group = filter.value ? new Set(root ? [root] : []) : new Set(nodes.values());
+    // Follow only this case's activities and the resources they or the case use.
+    if (root) {
+      for (const [type,id] of root.links)
+        if (type === 'HAS_ACTIVITY' && nodes.get(id)?.label === 'Activity') group.add(nodes.get(id));
+      for (const n of [...group]) for (const [type,id] of n.links)
+        if (type === 'USES_RESOURCE' && nodes.get(id)?.label === 'Resource') group.add(nodes.get(id));
+    }
+    const term = query.value.trim().toLowerCase();
+    const visible = [...group].filter(n => (n.name+' '+n.id).toLowerCase().includes(term));
+    key.value = '';
+    actions.hidden = !manage;
+    all.hidden = !root;
+    const internal = visible.filter(n => n.status === 'internal').length;
+    const total = label => visible.filter(n => n.label === label).length;
+    const summary = root ? `${total('Case')} 个案例 · ${total('Activity')} 个活动 · ${total('Resource')} 个资源` : `共 ${visible.length} 条`;
+    status.textContent = summary + ` · 仅园内 ${internal} 条`;
+    const incoming = new Map();
+    for (const src of nodes.values()) for (const [type,id] of src.links) {
+      if (!incoming.has(id)) incoming.set(id, []);
+      incoming.get(id).push([type,src.id]);
+    }
+    list.innerHTML = visible.map(n => {
+      const spec = LABELS[n.label];
+      const fields = Object.entries(n.fields || {}).map(([k,v]) =>
+        `<div>${esc(spec.properties.find(p => p.key === k)?.zh || k)}　${esc(Array.isArray(v) ? v.join('、') : v)}</div>`);
+      const relation = (arrow, [type,id]) =>
+        `<div>${arrow} ${esc(RELS[type]?.zh || type)} · ${esc(nodes.get(id)?.name)} (${esc(id)})</div>`;
+      const links = n.links.map(edge => relation('→',edge)).concat((incoming.get(n.id) || []).map(edge => relation('←',edge)));
+      const eligible = mode.value === 'agent' ? n.status === 'internal' : n.audience !== 'internal';
+      const box = manage && eligible ? `<input type="checkbox" value="${esc(n.id)}" aria-label="选择${esc(n.name)}">` : '';
+      return `<article><div>${box}<small>${esc(spec.zh)}</small><b>${esc(n.name)}</b>
+        <span data-state="${esc(n.status)}">${states[n.status]}${n.audience === 'public' ? ' · 可公开' : ''}</span></div>
+        <details><summary>${n.fields ? '共享字段' : '禁止共享'} · ${links.length} 条关联</summary>
+        <section>${esc(n.id)} · ${esc(n.label)} ${esc(n.subtype)}${fields.join('')}${links.join('')}</section></details></article>`;
+    }).join('') || '<article>没有符合条件的已发布知识。</article>';
+    list.scrollTop = 0;
+    count();
+  }
+  async function load(id, change) {
+    if (busy) return;
+    busy = true;
+    key.value = '';
+    actions.hidden = true;
+    status.textContent = change ? '正在提交…' : '正在读取…';
+    list.replaceChildren();
+    filter.disabled = query.disabled = ui('refresh').disabled = true;
+    let message = '';
+    try {
+      if (change) {
+        const result = await fetch('/api/ai-sharing', {method:'POST', headers:{...accountHeaders,'Content-Type':'application/json'},
+          body:JSON.stringify(change), signal:AbortSignal.timeout(12000)});
+        if (result.status === 409) message = '版本或权限已变化，整批未变更，请重新核对。';
+        else if (result.status === 403) message = '未获授权，请核对管理码或账号。';
+        else if (!result.ok) throw Error();
+        else message = (change.audience === 'agent' ? '已授权 ' : '已撤回 ') + change.nodes.length + ' 条。';
+      }
+      const res = await fetch('/api/ai-sharing', {headers:accountHeaders, signal:AbortSignal.timeout(10000)});
+      if (!res.ok) throw Error();
+      const data = await res.json();
+      manage = data.manage;
+      nodes = new Map(data.nodes.map(n => [n.id,n]));
+      filter.replaceChildren(new Option('全部已发布知识',''));
+      for (const n of nodes.values()) if (n.label === 'Case') filter.add(new Option(n.name + ' · ' + n.id,n.id));
+      if (id && nodes.get(id)?.label !== 'Case') filter.add(new Option('案例已变更',id));
+      filter.value = id;
+      filter.disabled = query.disabled = false;
+      render();
+      status.textContent = message + status.textContent;
+    } catch {
+      status.textContent = message + '无法确认共享状态，请刷新核对或重新登录。';
+    } finally {
+      busy = ui('refresh').disabled = false;
+    }
+  }
+  mode.onchange = filter.onchange = query.oninput = render;
+  dialog.onclose = () => { key.value = ''; };
+  ui('refresh').onclick = () => load(filter.value);
+  ui('close').onclick = () => dialog.close();
+  openSharing = (id = '') => {
+    if (dirty || saving) return alert('请先保存当前图谱改动。');
+    if (busy) return alert('正在核对共享状态，请稍后再试。');
+    query.value = '';
+    mode.value = 'agent';
+    dialog.showModal();
+    load(id);
+  };
+  ui('open').hidden = false;
+  ui('open').onclick = () => openSharing();
+}
+
 function setupReviews() {
   const open = document.getElementById('review-open'), dialog = document.getElementById('review-dialog');
   const list = document.getElementById('review-list'), status = document.getElementById('review-status');
@@ -1238,15 +1405,17 @@ function setupReviews() {
       actions.innerHTML = '<button data-decision="reject" class="danger">驳回</button><button data-decision="approve" class="primary">通过并发布</button>';
       for (const btn of actions.children) btn.onclick = () => {
         if (busy || !confirm('确认' + btn.textContent + '「' + row.draft_id + '」第 ' + row.revision + ' 版？')) return;
-        update(0, {id:row.id, revision:row.revision, action:btn.dataset.decision});
+        update(0, {id:row.id, revision:row.revision, action:btn.dataset.decision}, nodes.find(n => n.label === 'Case')?.id);
       };
       item.append(actions);
     } else item.append('等待其他审核人处理');
     list.append(item);
   }
-  async function update(after = 0, decision = null) {
+  const sharing = document.getElementById('review-sharing');
+  async function update(after = 0, decision = null, caseId) {
     if (busy) return;
     busy = true;
+    sharing.hidden = true;
     const controls = [refresh,next,...list.querySelectorAll('button')];
     controls.forEach(b => b.disabled = true);
     status.textContent = decision ? '正在处理…' : '正在读取…';
@@ -1260,7 +1429,14 @@ function setupReviews() {
           message = detail?.error || '稿件已变更，请重新核对。';
         } else if (res.status === 413) message = '发布后图谱过大，请先精简。';
         else if (!res.ok) throw Error();
-        else if (decision.action === 'approve') { message = '已发布到园内图谱。'; await readCloud(); }
+        else if (decision.action === 'approve') {
+          message = '已发布到园内图谱。新资料仅园内可见。';
+          await readCloud();
+          if (openSharing) {
+            sharing.hidden = false;
+            sharing.onclick = () => { dialog.close(); openSharing(caseId); };
+          }
+        }
         else message = '已驳回。';
       }
       const res = await fetch('/api/reviews?after='+after, {headers:accountHeaders, signal:AbortSignal.timeout(10000)});
@@ -1380,6 +1556,7 @@ document.getElementById('app-version').textContent = 'v' + APP_VERSION;
 setGraphActionsDisabled(cloud);
 if (cloud) {
   if (document.body.dataset.mcp === 'true') setupMcpToken();
+  if (document.body.dataset.sharing === 'true') setupSharing();
   if (document.body.dataset.reviews === 'true') setupReviews();
   document.getElementById('account').textContent = demo ? '演示图谱 · Demo' : '正式图谱 · ' + (account === 'OWNER' ? '管理员' : '教师 ' + account);
   document.getElementById('first-case').onclick = () => openNodeForm(null, 'Case');

@@ -88,6 +88,12 @@ systemd-analyze verify "$STAGE/$ROUTER_UNIT.service" "$STAGE/$WEB_UNIT.service" 
 
 按[云端配置](mcp.md#云端配置)单独迁移演示库、更新运维目录中的网关、设置 Web 和 MCP 的 `KG_MCP_SCOPE=demo`。仅升级版本目录不会替换网关。替换 Nginx 模板时保留 [MCP 双入口](mcp.md#双入口)和各自的服务配置。接管失败时先停用 MCP 入口。恢复备份时排除令牌表数据，防止已撤销的令牌复活。
 
+### 可选的 AI 共享管理
+
+已有按版本授权的 DEMO，按[共享管理](ai-access.md#启用与关闭)单独传输、核验并应用 `db/ai_sharing.sql`。只更新 DEMO Web 版本和运维目录的 `demo_gate.py`，确保同源 `/api/ai-sharing` 由原会话分流。仅 DEMO Web 设置 `KG_AI_SHARING=demo`。先不配摘要验证只读，再按需启用独立管理码。保留 MCP、索引、唯一编码器与正式服务原状。共享搜索环境按[共享部署](shared-search.md)核对版本切换流程。
+
+验收应核对现有可见范围、向量状态和图谱指纹不变，共用登录无法自行授权。在隔离库测试完整写入流程。线上未经逐项确认不要为验收授权、撤回或改写资料。失败时同时回退 DEMO Web、网关及新增配置，按共享管理手册撤销新增权限。
+
 ## 常规升级与验收
 
 在干净检出中核对待发的完整 Git 提交。仅打包运行文件，经受控渠道传输并在两端核对 SHA-256。

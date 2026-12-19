@@ -71,7 +71,7 @@ def create_app():
                 if not original.get("account") or original["account"] == "DEMO":
                     abort(403)
             return "", 204, {"X-KG-Route": "demo" if demo else "legacy"}
-        if not demo or request.path not in ("/", "/api/graph", "/api/search", "/api/mcp-token", "/api/reviews"):
+        if not demo or request.path not in ("/", "/api/graph", "/api/search", "/api/mcp-token", "/api/reviews", "/api/ai-sharing"):
             abort(403)
 
     return app

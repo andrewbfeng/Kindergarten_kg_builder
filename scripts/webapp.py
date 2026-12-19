@@ -98,6 +98,12 @@ def create_app():
 
     mcp_scope = os.getenv("KG_MCP_SCOPE")
 
+    sharing_scope = os.getenv("KG_AI_SHARING")
+    demo_digest = os.getenv("KG_AI_DEMO_KEY_SHA256", "")
+
+    def sharing_enabled():
+        return sharing_scope == mcp_scope == search_scope()
+
     draft_scope = os.getenv("KG_MCP_DRAFTS")
     reviewers = {"OWNER", "DEMO"}
     for account in os.getenv("KG_REVIEWERS", "").split(","):
@@ -140,6 +146,8 @@ def create_app():
         flag = ' data-search="true"' if search_scope() in search_service.databases() else ""
         if mcp_scope == search_scope():
             flag += ' data-mcp="true"'
+        if sharing_enabled():
+            flag += ' data-sharing="true"'
         if drafts_enabled():
             flag += ' data-reviews="true"'
         return builder.replace('data-cloud="true"', f'data-cloud="true" data-account="{account}"{flag}', 1)
@@ -227,6 +235,48 @@ def create_app():
 
     def token_info(row):
         return {"generation": str(row[0]), "suffix": row[1], "created_at": row[2].isoformat()}
+
+    @app.route("/api/ai-sharing", methods=["GET", "POST"])
+    def ai_sharing():
+        if not sharing_enabled():
+            abort(404)
+        account = session["account"]
+        if request.headers.get("X-KG-Account") != account:
+            abort(403)
+        manage = account == "OWNER" or (account == "DEMO" and bool(re.fullmatch("[a-f0-9]{64}", demo_digest)))
+        if request.method == "POST":
+            if not manage:
+                abort(403)
+            data = request.get_json()
+            if not isinstance(data, dict) or data.get("audience") not in ("agent", "internal"):
+                abort(400)
+            if account == "DEMO":
+                key = data.get("key")
+                if (not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", key) or
+                        not secrets.compare_digest(hashlib.sha256(key.encode()).hexdigest(), demo_digest)):
+                    abort(403)
+            nodes = data.get("nodes")
+            if (not isinstance(nodes, list) or not nodes or
+                    any(not isinstance(n, dict) or n.keys() != {"id", "revision"} or
+                        not all(isinstance(v, str) and v and "\x00" not in v for v in n.values())
+                        for n in nodes)):
+                abort(400)
+            with database() as conn:
+                try:
+                    changed = conn.execute("SELECT public.kg_ai_share(%s, %s, %s::jsonb)",
+                                           (sharing_scope, data["audience"], json.dumps(nodes))).fetchone()[0]
+                except psycopg.Error as error:
+                    if error.sqlstate == "P0058":
+                        abort(409)
+                    raise
+                return {"changed": changed}
+        with database() as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute("SELECT scope FROM public.kg_ai_binding")
+            if cur.fetchall() != [{"scope": sharing_scope}]:
+                abort(503)
+            cur.execute("SELECT * FROM public.kg_ai_status WHERE scope=%s ORDER BY label, name, id",
+                        (sharing_scope,))
+            return {"nodes": cur.fetchall(), "manage": manage}
 
     @app.route("/api/reviews", methods=["GET", "POST"])
     def review_queue():
