@@ -1150,3 +1150,47 @@ test('MCP revision review shows escaped before and after values and prevents sta
     assert.deepEqual(actions,[{id:7,revision:2,action:'approve_revision'}]);
   } finally { await browser.close(); }
 });
+
+test('named client defaults to read only and revokes one grant on mobile', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({viewport:{width:375,height:750}});
+    page.setDefaultTimeout(2500);
+    const html = await readFile(join(ROOT,'builder/index.html'),'utf8');
+    const secret = 'kg_' + 'z'.repeat(43);
+    let clients = [];
+    await page.route('https://kg.test/', route => route.fulfill({contentType:'text/html',
+      body:html.replace('<body>', '<body data-cloud="true" data-account="T01" data-mcp="true" data-clients="true" data-reviews="true">')}));
+    await page.route('https://kg.test/api/graph', route => route.fulfill({json:{version:'1',graph:{nodes:[],edges:[]}}}));
+    await page.route('https://kg.test/api/agent-clients', route => {
+      const req = route.request();
+      assert.equal(req.headers()['x-kg-account'],'T01');
+      if (req.method()==='GET') return route.fulfill({json:{clients}});
+      const data = req.postDataJSON();
+      if (req.method()==='POST') {
+        assert.deepEqual(data,{name:'WorkBuddy',access:'read',days:30});
+        clients = [{...data,id:'abc',suffix:'zzzz',expires_at:'2027-01-01T12:00:00Z'}];
+        return route.fulfill({status:201,json:{id:'abc',token:secret}});
+      }
+      assert.deepEqual(data,{id:'abc'});
+      clients = [];
+      return route.fulfill({status:204});
+    });
+    await page.goto('https://kg.test/');
+    await page.click('#mcp-open');
+    const dialog = page.getByRole('dialog');
+    const click = name => dialog.getByRole('button',{name,exact:true}).click();
+    await page.getByLabel('客户端名称').fill('WorkBuddy');
+    await click('创建令牌');
+    await dialog.getByText(secret,{exact:true}).waitFor();
+    await click('关闭');
+    assert.ok(!(await page.content()).includes(secret));
+    await page.click('#mcp-open');
+    await dialog.getByText(/••••zzzz/).waitFor();
+    assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await click('撤销 WorkBuddy');
+    await click('确认撤销');
+    await dialog.getByText('还没有独立授权').waitFor();
+    assert.deepEqual(clients,[]);
+  } finally { await browser.close(); }
+});

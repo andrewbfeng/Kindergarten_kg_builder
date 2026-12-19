@@ -163,6 +163,9 @@
   #mcp-value { display:block; background:#f0f5fc; padding:12px; border-radius:8px; font:15px/1.6 monospace; overflow-wrap:anywhere; user-select:all }
   #mcp-value[hidden] { display:none }
   #mcp-status { line-height:1.7 }
+  #client-panel > div, #client-panel form { display:grid; gap:8px; padding:12px 0; border-top:1px solid #dae2ef; overflow-wrap:anywhere; line-height:1.6 }
+  #client-panel input, #client-panel select { display:block; width:100%; padding:8px; border:1px solid #becde0; border-radius:6px; font-size:16px }
+  #client-panel button { justify-self:start; white-space:normal; overflow-wrap:anywhere; max-width:100% }
   #mcp-dialog footer, #mcp-actions { display:flex; flex-wrap:wrap; gap:8px }
   #mcp-dialog footer { margin-top:20px; justify-content:space-between }
   #account { white-space:nowrap; border-radius:6px; font-size:13px; padding:4px 8px; color:#126b56; background:#e8f6ee }
@@ -279,6 +282,7 @@
   <p id="mcp-scope"></p>
   <code id="mcp-value" hidden></code>
   <p id="mcp-status" role="status"></p>
+  <div id="client-panel"></div>
   <footer><button id="mcp-close" autofocus>关闭</button><div id="mcp-actions"></div></footer>
 </dialog>
 <div id="modal-bg"><div id="modal"></div></div>
@@ -1516,11 +1520,79 @@ function setupMcpToken() {
     status.textContent = message;
     value.textContent = text;
     value.hidden = !text;
+    panel.replaceChildren();
     actions.replaceChildren();
+  }
+  const named = document.body.dataset.clients === 'true';
+  const panel = document.getElementById('client-panel');
+  const accessNames = {read:'查询共享知识',drafts:'查询知识和本人稿件',write:'查询及提交本人稿件'};
+  async function clients(method = 'GET', data) {
+    const id = ++sequence;
+    show('正在处理…');
+    try {
+      const res = await fetch('/api/agent-clients', {method, cache:'no-store',
+        headers:{...accountHeaders,'Content-Type':'application/json'},
+        body:data ? JSON.stringify(data) : undefined, signal:AbortSignal.timeout(10000)});
+      if (id !== sequence) return;
+      if (res.status === 409) {
+        show('名称已被使用或授权已变化，请刷新。');
+        button('刷新', '', () => clients());
+        return;
+      }
+      if (!res.ok) throw new Error();
+      if (method === 'DELETE') return clients();
+      const body = await res.json();
+      if (id !== sequence) return;
+      if (body.token) return reveal(id, body.token);
+      show(body.clients.length ? '已授权客户端' : '还没有独立授权');
+      for (const grant of body.clients) {
+        const row = document.createElement('div');
+        const details = document.createElement('div');
+        const revoke = document.createElement('button');
+        details.textContent = grant.name + ' · ••••' + grant.suffix + ' · ' + accessNames[grant.access]
+          + ' · ' + (grant.expired ? '已到期' : new Date(grant.expires_at).toLocaleString() + ' 到期');
+        revoke.textContent = '撤销 ' + grant.name;
+        revoke.onclick = () => {
+          show('仅撤销 ' + grant.name + ' 的授权，其他客户端不受影响。');
+          button('取消','', () => clients());
+          button('确认撤销','danger', () => clients('DELETE',{id:grant.id}));
+        };
+        row.append(details, revoke);
+        panel.append(row);
+      }
+      const form = document.createElement('form');
+      form.innerHTML = '<label>客户端名称<input required maxlength="40" placeholder="例如 WorkBuddy" name="client"></label>'
+        + '<label>授权范围<select name="access"></select></label>'
+        + '<label>有效天数<input type="number" name="days" min="1" max="365" value="30" required></label>'
+        + '<button class="primary" type="submit">创建令牌</button>';
+      for (const [key,label] of Object.entries(accessNames)) {
+        if (key === 'read' || document.body.dataset.reviews === 'true') form.elements.access.add(new Option(label,key));
+      }
+      form.onsubmit = event => {
+        event.preventDefault();
+        clients('POST',{name:form.elements.client.value.trim(), access:form.elements.access.value,
+          days:Number(form.elements.days.value)});
+      };
+      panel.append(form);
+      button('管理原账号令牌','', () => request('GET'));
+    } catch {
+      if (id === sequence) show('无法确认授权状态，请关闭后重新打开。');
+    }
+  }
+  function reveal(id, token) {
+    show('完整令牌仅显示一次。请复制到 AI 客户端的安全设置中，关闭后无法再次查看。', token);
+    button('复制令牌', 'primary', async () => {
+      try {
+        await navigator.clipboard.writeText(value.textContent);
+        if (id === sequence) status.textContent = '已复制。请妥善保管，关闭后无法再次查看。';
+      } catch {
+        if (id === sequence) status.textContent = '请选中上方令牌手动复制，关闭后无法再次查看。';
+      }
+    });
   }
   function summary() {
     if (!current) {
-      show('尚未申请。每个账号可以拥有一枚有效令牌。');
+      show(named ? '尚未申请原账号令牌。建议优先使用独立授权。' : '尚未申请。每个账号可以拥有一枚有效令牌。');
       button('申请令牌', 'primary', () => request('POST'));
       return;
     }
@@ -1549,15 +1621,7 @@ function setupMcpToken() {
       if (id !== sequence) return;
       current = data.current;
       if (!data.token) return summary();
-      show('完整令牌仅显示一次。请复制到 AI 客户端的安全设置中，关闭后无法再次查看。', data.token);
-      button('复制令牌', 'primary', async () => {
-        try {
-          await navigator.clipboard.writeText(value.textContent);
-          if (id === sequence) status.textContent = '已复制。请妥善保管，关闭后无法再次查看。';
-        } catch {
-          if (id === sequence) status.textContent = '请选中上方令牌手动复制，关闭后无法再次查看。';
-        }
-      });
+      reveal(id, data.token);
     } catch {
       if (id === sequence) show('无法确认令牌状态，请关闭后重新打开查看。');
     }
@@ -1576,7 +1640,8 @@ function setupMcpToken() {
   document.getElementById('mcp-close').onclick = close;
   open.onclick = () => {
     dialog.showModal();
-    request('GET');
+    if (named) clients();
+    else request('GET');
   };
 }
 

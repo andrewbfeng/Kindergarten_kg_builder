@@ -49,7 +49,7 @@ def post(c, token, path, request, expected):
         conn.close()
 
 
-def probe(state, case, rpc):
+def probe(state, case, rpc, access="write"):
     visible = state["visible"]
     if not case:
         case = min(i for i, row in visible.items() if row[0] == "Case")
@@ -57,7 +57,9 @@ def probe(state, case, rpc):
     request = dict(jsonrpc="2.0", id=1, method="tools/list")
     rpc("/mcp-live", request, 401)
     tools = rpc("/mcp", request, 200)["tools"]
-    if label != "Case" or {t["name"] for t in tools} != TOOLS:
+    excluded = {"read": {"save_draft", "propose_revision", "list_drafts"},
+                "drafts": {"save_draft", "propose_revision"}, "write": set()}[access]
+    if label != "Case" or {t["name"] for t in tools} != TOOLS - excluded:
         raise RuntimeError("Wrong case or tool list")
 
     def call(name, negative=False, **arguments):
@@ -99,4 +101,4 @@ def probe(state, case, rpc):
     for edge in edges + context["relations"]:
         if (edge["src"], edge["type"], edge["dst"]) not in state["links"]:
             raise RuntimeError("Unexpected link")
-    print("DEMO tools=9 reads=5 hybrid=ok cross=401 live-token=skipped")
+    print(f"DEMO tools={len(tools)} reads=5 hybrid=ok cross=401 live-token=skipped")

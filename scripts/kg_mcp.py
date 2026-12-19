@@ -4,6 +4,7 @@ import hashlib
 import logging
 import os
 import re
+import time
 
 import psycopg
 from mcp.server.fastmcp import Context, FastMCP
@@ -19,9 +20,48 @@ from knowledge import After, DraftId, DraftStatus, KnowledgeService, Limit, Revi
 READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 
 
+# Cumulative grants. The service still controls which tools are enabled.
+READ = {"search_nodes", "get_node", "related_nodes", "search_knowledge",
+        "get_teaching_context", "get_ontology"}
+GRANTS = {"read": READ, "drafts": READ | {"list_drafts"},
+          "write": READ | {"list_drafts", "save_draft", "propose_revision"}}
+
+
+def audit(state, operation, result):
+    logging.getLogger(__name__).info(
+        "time=%d account=%s client=%s operation=%s result=%s", time.time(),
+        state.get("account", "local"), state.get("client", "legacy"), operation, result)
+
+
+class SchoolMCP(FastMCP):
+    def identity(self):
+        request = self.get_context().request_context.request
+        return request.scope.get("state", {}) if request is not None else {}
+
+    async def list_tools(self):
+        state = self.identity()
+        permitted = GRANTS[state.get("access", "write")]
+        tools = [tool for tool in await super().list_tools() if tool.name in permitted]
+        audit(state, "tools/list", "ok")
+        return tools
+
+    async def call_tool(self, name, arguments):
+        state = self.identity()
+        if name not in GRANTS[state.get("access", "write")]:
+            audit(state, name if name in GRANTS["write"] else "unknown", "denied")
+            raise PermissionError("没有此工具的权限")
+        try:
+            result = await super().call_tool(name, arguments)
+        except Exception:
+            audit(state, name, "error")
+            raise
+        audit(state, name, "ok")
+        return result
+
+
 def create_server(dsn, pool=None, drafts=False, *, revisions=False, search_scope=None,
                   encoder_socket=None, graph_scope=None):
-    server = FastMCP("Kindergarten KG", stateless_http=True, json_response=True, max_request_body_size=16384)
+    server = SchoolMCP("Kindergarten KG", stateless_http=True, json_response=True, max_request_body_size=16384)
 
     source = pool if pool is not None else dsn
     scope = graph_scope or search_scope
@@ -89,31 +129,51 @@ async def token_account(pool, digest):
         return row[0] if row else None
 
 
+async def authenticate(pool, graph, clients, headers):
+    auth = headers.getlist("authorization")
+    scheme, _, token = auth[0].partition(" ") if len(auth) == 1 else ("", "", "")
+    if scheme.lower() != "bearer" or not re.fullmatch(r"kg_[A-Za-z0-9_-]{43}", token):
+        return None
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    account = await token_account(pool, digest)
+    client, access = "legacy", "write"
+    if account is None and clients:
+        async with pool.connection() as conn:
+            await conn.execute("SET TRANSACTION READ ONLY")
+            await conn.execute("SET LOCAL statement_timeout = '3s'")
+            cursor = await conn.execute("""SELECT account,id,access FROM public.kg_agent_client
+                                           WHERE digest=%s AND expires_at > clock_timestamp()""", (digest,))
+            row = await cursor.fetchone()
+            if row:
+                account, client, access = row
+    if account and (account == "DEMO") == (graph == "demo"):
+        return dict(account=account, client=str(client), access=access)
+
+
 class BearerAuth:
-    def __init__(self, app, pool, graph):
+    def __init__(self, app, pool, graph, clients):
         self.app = app
         self.pool = pool
         self.graph = graph
+        self.clients = clients
         self.gate = Gate(pool.max_size)
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] == "http":
-            auth = Headers(scope=scope).getlist("authorization")
-            scheme, _, value = auth[0].partition(" ") if len(auth) == 1 else ("", "", "")
-            if scheme.lower() == "bearer" and re.fullmatch(r"kg_[A-Za-z0-9_-]{43}", value):
-                try:
-                    with self.gate.slot():
-                        account = await token_account(self.pool, hashlib.sha256(value.encode()).hexdigest())
-                        if account and (account == "DEMO") == (self.graph == "demo"):
-                            scope.setdefault("state", {})["account"] = account
-                            logging.getLogger(__name__).info("MCP authenticated scope=%s account=%s", self.graph, account)
-                            return await self.app(scope, receive, send)
-                except (Busy, psycopg.Error):
-                    response = Response(status_code=503, headers={"Retry-After": "1"})
-                    return await response(scope, receive, send)
-            response = Response(status_code=401, headers={"WWW-Authenticate": "Bearer"})
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        try:
+            with self.gate.slot():
+                state = await authenticate(self.pool, self.graph, self.clients, Headers(scope=scope))
+                if state:
+                    scope.setdefault("state", {}).update(state)
+                    audit(state, "authenticate", "ok")
+                    return await self.app(scope, receive, send)
+        except (Busy, psycopg.Error):
+            response = Response(status_code=503, headers={"Retry-After": "1"})
             return await response(scope, receive, send)
-        await self.app(scope, receive, send)
+        audit({"account": "-", "client": "-"}, "authenticate", "denied")
+        response = Response(status_code=401, headers={"WWW-Authenticate": "Bearer"})
+        return await response(scope, receive, send)
 
 
 def create_app():
@@ -143,5 +203,5 @@ def create_app():
             yield state
 
     app.router.lifespan_context = with_pool
-    app.add_middleware(BearerAuth, pool=pool, graph=graph)
+    app.add_middleware(BearerAuth, pool=pool, graph=graph, clients=os.getenv("KG_AGENT_CLIENTS") == graph)
     return app

@@ -244,3 +244,5 @@ async def teaching_context(keyword):
 - Copilot 仅删除自己添加的 `kindergarten` 配置项。
 
 更多配置细节见 [Codex MCP](https://developers.openai.com/codex/mcp/) · [Claude Code MCP](https://code.claude.com/docs/en/mcp) · [VS Code Copilot MCP](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) · [Python MCP SDK](https://github.com/modelcontextprotocol/python-sdk)
+
+如已启用[独立客户端授权](agent-clients.md)，优先为每个应用创建只读令牌，再按需授予投稿权限。

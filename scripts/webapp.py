@@ -96,6 +96,7 @@ def create_app():
     login_page = (kg.ROOT / "web/login.html").read_text()
     builder = (kg.ROOT / "builder/index.html").read_text().replace("<body>", '<body data-cloud="true">', 1)
 
+    client_scope = os.getenv("KG_AGENT_CLIENTS")
     mcp_scope = os.getenv("KG_MCP_SCOPE")
 
     sharing_scope = os.getenv("KG_AI_SHARING")
@@ -147,6 +148,8 @@ def create_app():
         flag = ' data-search="true"' if search_scope() in search_service.databases() else ""
         if mcp_scope == search_scope():
             flag += ' data-mcp="true"'
+        if client_scope == mcp_scope == search_scope():
+            flag += ' data-clients="true"'
         if sharing_enabled():
             flag += ' data-sharing="true"'
         if drafts_enabled():
@@ -189,6 +192,52 @@ def create_app():
                                                  connect_timeout=3) as conn:
             conn.execute("SET LOCAL statement_timeout = '5s'")
             yield conn
+
+    @app.route("/api/agent-clients", methods=["GET", "POST", "DELETE"])
+    def agent_clients():
+        if client_scope != search_scope() or mcp_scope != search_scope():
+            abort(404)
+        account = session["account"]
+        if (request.headers.get("X-KG-Account") != account or
+                request.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"):
+            abort(403)
+        with database() as conn, conn.cursor(row_factory=dict_row) as cur:
+            if request.method in ("GET", "HEAD"):
+                cur.execute("""SELECT id,name,access,suffix,expires_at,expires_at<=now() AS expired
+                               FROM public.kg_agent_client WHERE account=%s ORDER BY created_at,id""", (account,))
+                return {"clients": cur.fetchall()}
+            data = request.get_json(silent=True)
+            if not isinstance(data, dict):
+                abort(400)
+            if request.method == "DELETE":
+                if set(data) != {"id"} or not isinstance(data["id"], str):
+                    abort(400)
+                cur.execute("""DELETE FROM public.kg_agent_client WHERE account=%s AND id::text=%s
+                               RETURNING id""", (account, data["id"]))
+                row = cur.fetchone()
+                if not row:
+                    abort(409)
+                app.logger.info("account=%s client=%s operation=revoke result=ok", account, row["id"])
+                return "", 204
+            name, days, access = data.get("name"), data.get("days", 30), data.get("access", "read")
+            if (set(data) - {"name", "days", "access"} or not isinstance(name, str)
+                    or not 1 <= len(name.strip()) <= 40 or not name.isprintable()
+                    or type(days) is not int or not 1 <= days <= 365
+                    or access not in ("read", "drafts", "write")
+                    or access != "read" and not drafts_enabled()):
+                abort(400)
+            token = "kg_" + secrets.token_urlsafe(32)
+            cur.execute("""INSERT INTO public.kg_agent_client
+                           (account,name,access,digest,suffix,expires_at)
+                           VALUES (%s,%s,%s,%s,%s,now()+make_interval(days=>%s))
+                           ON CONFLICT DO NOTHING RETURNING id""",
+                        (account, name.strip(), access, hashlib.sha256(token.encode()).hexdigest(),
+                         token[-4:], days))
+            row = cur.fetchone()
+            if not row:
+                abort(409)
+            app.logger.info("account=%s client=%s operation=issue result=ok", account, row["id"])
+            return {"id": row["id"], "token": token}, 201
 
     @app.route("/api/mcp-token", methods=["GET", "POST", "PUT", "DELETE"])
     def mcp_token():
