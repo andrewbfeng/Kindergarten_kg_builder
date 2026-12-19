@@ -38,3 +38,8 @@ id_ed25519
 !/deploy/demo/web.service
 !/deploy/demo/search.service
 !/deploy/demo/router.service
+!/deploy/demo/bundle.py
+!/deploy/demo/delivery.py
+!/deploy/demo/demo_check.py
+!/deploy/demo/delivery.service
+!/deploy/demo/delivery.timer

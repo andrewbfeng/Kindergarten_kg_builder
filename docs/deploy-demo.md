@@ -145,3 +145,7 @@ sha256sum "$STAGE/release.tar"
 恢复演练只使用另建的空白测试实例。先核对目标集群及备份校验和，再用
 `pg_restore --exit-on-error --no-owner --no-acl` 导入，复核角色授权、节点、边及向量，
 在隔离站点验证读取和保存。禁止将恢复命令直接指向正式库或仍在服务的演示库。
+
+## 可选的自动交付
+
+已启用共享检索和 MCP 的 DEMO 见[首次安装、验签和回退演练](demo-delivery.md)。

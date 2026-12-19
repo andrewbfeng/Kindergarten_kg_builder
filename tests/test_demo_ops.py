@@ -899,3 +899,19 @@ def test_shared_rollback_still_refuses_changed_demo_runtime(rollout, shared, mon
     with pytest.raises(RuntimeError, match="runtime"):
         ops.rollback(c, "demo-ready")
     assert not events and ops.pending(c).exists()
+
+
+def test_code_only_timer_restores_both_units_without_init_or_index_restart(rollout):
+    import demo_ops as ops
+    cfg, current, events = rollout
+    cfg.update(json.loads((OPS / "shared.example.json").read_text()))
+    with pytest.raises(ValueError):
+        ops.deploy(cfg, "second", code_unit=cfg["live_unit"])
+    assert not events
+    ops.deploy(cfg, "second", code_unit="demo-mcp")
+    assert current.resolve().name == "second"
+    ops.rollback(cfg, "demo-ready")
+    assert current.resolve().name == "first"
+    assert events.count("systemctl stop example-demo demo-mcp") == 2
+    assert events.count("systemctl start example-demo demo-mcp") == 2
+    assert not any(e.startswith("init ") or "example-search" in e or "example-live" in e for e in events)

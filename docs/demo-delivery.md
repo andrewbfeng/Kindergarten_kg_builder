@@ -1,0 +1,56 @@
+# 腾讯云 DEMO 自动交付
+
+仅适用于已按[共享搜索](shared-search.md)、[独立 DEMO](deploy-demo.md)、[共享授权](ai-access.md)和 [MCP](mcp.md) 完成部署的双库、单模型环境。正式服务继续人工发布。这里没有 SSH 入站部署、服务器上的 Actions runner 或 GitHub 部署密钥。
+
+## 发布边界
+
+- test.yml 仅在本仓库 main 推送、Python 和浏览器测试均成功后，在 GitHub 托管机生成 `kg-demo-<完整 SHA>`。内含单个 demo.tar 和包内 manifest.json，保留 30 天。构建来源证明由 GitHub 提供。应用版本仍由 Builder 定义，离线 Release 独立。PR 不产生可部署包。
+- 保护 main 和工作流，限制直接推送，审查所有合入代码。允许更新的 Web、MCP 和 Builder 代码会接触 DEMO 服务凭据及数据。来源证明只能确认构建来源，代码仍需审核。数据库授权、服务隔离和不记录凭据的要求持续有效。
+- 服务器按当前 main 的成功 push 运行下载，核对制品摘要、来源工作流、分支、完整提交、托管机、文件列表和逐项哈希。只前进到后代提交。当前已是该提交则 apply 跳过。若 CI 未完成、制品过期、验签失败或版本过时则停止，下一轮重查。不选旧包兜底。
+- 仅自动切换 bundle.py 的 AUTO 列表。数据库、模型和检索代码、依赖、部署文件、工作流、本体等受保护路径的 Git 树摘要必须与本机可信基线相同。变更时停用定时器，按专项手册人工升级并重建可信基线。包中不会运行 init、安装依赖、执行迁移或替换运维程序。禁止自动签发令牌或授权共享。
+- 切换会短暂停止 DEMO Web 和 MCP。保留旧程序和数据，图谱或共享状态有变化时验收失败，安排在低写入时段。持续监控备份盘容量、失败单元和证书有效期。备份可能含敏感数据，按园方策略加密、限权、留存。
+
+## 首次准备
+
+先在隔离机演练全流程。现场先确认网络和两库健康、无任何待验收、正式与 DEMO 版本及进程稳定。保存当前链接、单元、配置、运维文件、Web/MCP 代码及校验和。按旧手册执行 DEMO 备份和 verify，单独备份原 MCP 文件。确认可以完整撤回首次配置。没有恢复路径时停止。
+
+1. 在可信电脑检出经审核的完整 main 提交。核对 Actions 和合并记录。固定此 SHA，确认 Git 树干净。首次基线由管理员从该提交生成。将以下命令生成的包和该提交的 deploy/demo 下运维文件通过现有安全通道传输，逐项核对 SHA-256。
+
+   ```sh
+   test "$(git rev-parse HEAD)" = "$SHA" && python3 -I deploy/demo/bundle.py "$SHA" /tmp/demo.tar
+   ```
+
+2. 确认现场 Web 和 MCP 运行文件与基线逐项相同。若有差异先查明、人工升级并验收。不要覆盖现场改动。安装 bundle.py、delivery.py、demo_check.py、demo_ops.py 和两份 example JSON 到现有 `$ROOT/ops`，目录、解释器、依赖和文件仅 root 可写。核对 demo_gate.py、共享检索固定目录和原服务配置，保留现场值。将实际共享配置保存为 /etc/kg-delivery/settings.json，使用已核实的独立集群 ID、数据库、域名或有效 IP 证书及 systemd 单元名。rollback_seconds 至少 900，建议 1200。
+3. 用受信任的运维程序在服务器生成**新目录**，已有同名目录时停止检查。确保 releases 及父目录只有 root 可写，服务用户能遍历读取。示意命令在已设置 ROOT、SHA 的 root 会话中执行。
+
+   ```sh
+   umask 022
+   cd "$ROOT/ops"
+   python3 -EBs - "$ROOT" "$SHA" <<'PY'
+   from pathlib import Path
+   import bundle, sys
+   root, sha = Path(sys.argv[1]), sys.argv[2]
+   bundle.install(Path('/tmp/demo.tar').read_bytes(), sha, root / 'releases' / sha)
+   PY
+   ```
+
+   仅在已备份且维护窗口内，将两项 DEMO 服务的 WorkingDirectory 统一为 `$ROOT/current/scripts`，使用各自非 root 账号、原有凭据及独立环境。确保加载该目录内的模块，禁用字节码写入。保留 Web 使用的受信任 ops 路径。先独立设置限时恢复旧链接和两项原单元的保护，再停两项 DEMO 服务，原子切换 current 到上述目录，重载单元后启动两项服务。首次切换与原现场布局有关，必须由管理员核对。不得改动正式进程、模型、索引或数据库。
+4. 安装官方新版 /usr/bin/gh，核对 `gh attestation verify --help` 支持 --source-digest、--source-ref、--signer-workflow、--deny-self-hosted-runners。创建无登录、无附加组、无 sudo 和无数据库权限的系统用户及同名组 kg-fetch。仅 gh 命令降权运行。系统服务由 root 执行固定的本机运维程序，用于备份、读取进程、切换链接和控制 systemd。
+5. 在 root 专用目录 /etc/kg-delivery（0700）以 0600 保存 github 和 mcp 两个文件。前者为仅此仓库的细粒度只读令牌（Contents、Actions、Attestations 读取及默认 Metadata），后者为已有的 DEMO MCP Bearer 值。用本机安全输入或安全存储传输，禁止粘贴到聊天、命令参数、仓库和日志。令牌轮换后同步更新。没有可用令牌则停止。不要使用正式令牌。
+6. 将 delivery.service 和 delivery.timer 转存为 /etc/systemd/system/kg-delivery@.service 与 kg-delivery.timer。替换所有 example 路径、虚拟环境和两个 MCP 单元名（无 .service 后缀），校验 ReadWritePaths 和 ReadOnlyPaths。需要指定一个已授权、可唯一检索的案例时在 %i 后加 --case 和本机 ID。首次保持 timer 禁用。
+
+## 检查与演练
+
+```sh
+systemd-analyze verify kg-delivery@plan.service kg-delivery.timer
+systemctl daemon-reload
+systemctl start kg-delivery@check.service
+systemctl start kg-delivery@plan.service
+journalctl -u kg-delivery@check.service -u kg-delivery@plan.service -n 80 --no-pager
+```
+
+- check 只读检查当前版本、文件、进程、图谱、共享计数、混合检索、九项工具和五项查询，检查 DEMO 令牌访问 /mcp-live 为 401。没有仅园内记录时记录跳过负样本。正式令牌正向查询始终标为未测。plan 额外下载、验签并暂存到临时目录，与基线比较。两者都不切换、不 accept、不写图谱。退出码 0 表示成功，非零时查最后一个完成的阶段和单元状态，禁止打印响应正文。首次须两次检查均通过并核对正式 PID、指纹及备份后，才可撤销首次恢复保护。
+- 仅隔离机用两个不同且同策略的可信提交演练 apply。核对备份可恢复、切换成功、重复跳过。模拟 MCP 失败和进程中断，确认立即回退及计时器到期回退，Web 和 MCP 都回原版本、数据保留、正式 PID 未变。再验证错误摘要、旧版本、错误令牌、无授权或索引未就绪均阻断。禁止在真实腾讯云制造故障。
+- 全部通过、管理员明确决定启用后运行 `systemctl enable --now kg-delivery.timer`，约每 10 分钟检查一次。先观察首个新提交。关闭用 `systemctl disable --now kg-delivery.timer`，检查正在执行的 apply 和 pending.json，勿中断正在进行的恢复。
+- apply 与 demo_ops 共用锁。部署前备份并复核，切换前启动独立限时回退，前后比较正式 Web、MCP、检索、共享模型 PID、图谱指纹和共享授权，全部通过后 accept。服务执行上限 600 秒。失败已暂存的 SHA 不自动重试。备份目录保留 state.json 及校验和。检查旧版 check 结果和现场记录，人工处理后才重试。
+- 主机重启会丢失临时回退计时器。如存在 pending.json 或回退失败，停用轮询，核对状态和备份后用同一配置执行 `demo_ops.py CONFIG rollback` 并检查两项 DEMO 服务，禁止直接删除 pending 或自动覆盖数据库。已经 accept 后如需降版，按人工维护流程回切已验证的旧链接并重新验收。

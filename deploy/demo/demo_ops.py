@@ -29,6 +29,9 @@ def program_files(root):
     if web.resolve() != web or not web.is_file():
         raise ValueError("Invalid webapp file")
     source = web.read_text()
+    if (root / "manifest.json").is_file():
+        from bundle import NAMES
+        return NAMES
     return FILES + tuple(f"scripts/{module}.py" for module in ("reviews", "service_guard")
                          if f"from {module} import" in source)
 
@@ -411,6 +414,21 @@ def check_settings(c, state):
         raise RuntimeError("Deployment settings changed")
 
 
+def check_code_unit(c, unit):
+    if ("demo_index_unit" not in c or not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_-]{0,62}", unit)
+            or unit in (v for k, v in c.items() if k.endswith("_unit"))):
+        raise ValueError("Expected a separate DEMO MCP unit")
+
+
+def switch_code(c, target, unit):
+    # Only the two unprivileged consumers change. Never run downloaded code as owner.
+    check_code_unit(c, unit)
+    for action in ("stop", "start"):
+        if action == "start":
+            point_current(Path(c["root"]) / "current", target)
+        subprocess.run(["systemctl", action, c["web_unit"], unit], check=True, timeout=120)
+
+
 def rollback(c, token=None):
     path = pending(c)
     if not path.exists():
@@ -422,7 +440,11 @@ def rollback(c, token=None):
     check_layout(c, restoring=True)
     old = release(c, state["old"])
     try:
-        switch(c, old, path.parent / state["token"], restoring=True)
+        if "code_unit" in state:
+            switch_code(c, old, state["code_unit"])
+            running_pid(state["code_unit"])
+        else:
+            switch(c, old, path.parent / state["token"], restoring=True)
     except Exception:
         # A persistent search or init failure must not strand the old web offline.
         if (Path(c["root"]) / "current").resolve() == old:
@@ -435,7 +457,9 @@ def rollback(c, token=None):
     print("Restored previous DEMO release")
 
 
-def deploy(c, name):
+def deploy(c, name, *, code_unit=None):
+    if code_unit is not None:
+        check_code_unit(c, code_unit)
     path = pending(c)
     if path.exists():
         raise RuntimeError("A DEMO release is awaiting acceptance")
@@ -459,6 +483,8 @@ def deploy(c, name):
     config.write_text(json.dumps(c))
     state = dict(token=folder.name, old=old.name, new=name, expires=time.time() + c["rollback_seconds"],
                  shared_pids=shared_pids(c))
+    if code_unit is not None:
+        state["code_unit"] = code_unit
     marker = folder / "state.json"
     marker.write_text(json.dumps(state))
     subprocess.run(["systemd-run", "--unit=" + folder.name, "--timer-property=AccuracySec=1s",
@@ -467,14 +493,17 @@ def deploy(c, name):
                    check=True, timeout=15)
     os.link(marker, path)
     try:
-        switch(c, new, folder)
+        if code_unit is not None:
+            switch_code(c, new, code_unit)
+        else:
+            switch(c, new, folder)
         if fingerprint(c) != before:
             raise RuntimeError("Graph changed during upgrade")
         check_candidate(c, state)
     except Exception:
         rollback(c, folder.name)
         raise
-    print("Pending manual acceptance. Automatic rollback is armed.")
+    print("Pending acceptance. Automatic rollback is armed.")
 
 
 def check_candidate(c, state):
