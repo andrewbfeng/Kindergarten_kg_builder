@@ -175,19 +175,19 @@ class KnowledgeService:
                     break
                 # Only IDs already admitted by the filtered view can become sources.
                 await cur.execute("""
-                    SELECT t.src, t.type, n.id, n.label, n.name, n.fields
-                    FROM public.kg_ai_link t JOIN public.kg_ai_current n ON n.id=t.dst
-                    WHERE t.src=ANY(%(ids)s) AND n.scope=%(scope)s AND n.label <> 'Case'
-                      AND t.type IN ('HAS_ACTIVITY','USES_RESOURCE','GOVERNED_BY',
-                                     'SUPPORTED_BY','ALIGNS_WITH','PART_OF')
-                      AND (%(ages)s::text[] IS NULL OR n.label <> 'Resource'
-                           OR NOT n.fields ? 'age_suitability' OR n.fields->'age_suitability' = '[]'::jsonb
-                           OR n.fields->'age_suitability' ?| %(ages)s::text[])
+                    SELECT src, type, dst AS id, dst_label AS label, dst_name AS name, dst_fields AS fields
+                    FROM public.kg_ai_link
+                    WHERE src=ANY(%(ids)s) AND scope=%(scope)s AND dst_label <> 'Case'
+                      AND type IN ('HAS_ACTIVITY','USES_RESOURCE','GOVERNED_BY',
+                                   'SUPPORTED_BY','ALIGNS_WITH','PART_OF')
+                      AND (%(ages)s::text[] IS NULL OR dst_label <> 'Resource'
+                           OR NOT dst_fields ? 'age_suitability' OR dst_fields->'age_suitability' = '[]'::jsonb
+                           OR dst_fields->'age_suitability' ?| %(ages)s::text[])
                     ORDER BY row_number() OVER (
-                        PARTITION BY n.label
-                        ORDER BY (%(community)s AND n.fields->'is_community' = 'true'::jsonb)
-                                 DESC NULLS LAST, n.id, t.src, t.type
-                    ), n.label
+                        PARTITION BY dst_label
+                        ORDER BY (%(community)s AND dst_fields->'is_community' = 'true'::jsonb)
+                                 DESC NULLS LAST, dst, src, type
+                    ), dst_label
                     LIMIT 49
                 """, dict(ids=frontier, scope=self._search_scope, community=prefer_community_resources,
                           ages=ages + ["全园"] if ages else None))

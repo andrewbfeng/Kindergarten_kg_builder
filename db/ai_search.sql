@@ -133,9 +133,10 @@ REVOKE ALL ON public.kg_ai_current FROM PUBLIC;
 
 -- Check both ends even when callers already know an ID. Never expose edge props.
 CREATE OR REPLACE VIEW public.kg_ai_link WITH (security_barrier=true) AS
-WITH visible AS MATERIALIZED (SELECT id, name, label FROM public.kg_ai_source)
+-- Compute the filtered projection once per traversal, not once per matching edge.
+WITH visible AS MATERIALIZED (SELECT scope, id, name, label, fields FROM public.kg_ai_source)
 SELECT e.id, e.type, e.src, s.name AS src_name, s.label AS src_label,
-       e.dst, d.name AS dst_name, d.label AS dst_label
+       e.dst, d.name AS dst_name, d.label AS dst_label, d.fields AS dst_fields, d.scope
 FROM public.kg_edge e
 JOIN visible s ON s.id=e.src
 JOIN visible d ON d.id=e.dst;
