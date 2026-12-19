@@ -10,27 +10,46 @@
 - 仅自动切换 bundle.py 的 AUTO 列表。数据库、模型和检索代码、依赖、部署文件、工作流、本体等受保护路径的 Git 树摘要必须与本机可信基线相同。变更时停用定时器，按专项手册人工升级并重建可信基线。包中不会运行 init、安装依赖、执行迁移或替换运维程序。禁止自动签发令牌或授权共享。
 - 切换会短暂停止 DEMO Web 和 MCP。保留旧程序和数据，图谱或共享状态有变化时验收失败，安排在低写入时段。持续监控备份盘容量、失败单元和证书有效期。备份可能含敏感数据，按园方策略加密、限权、留存。
 
+## 分离代码和私有文件（首次迁移）
+
+示例中 `WEB_ROOT=/srv/example-demo` 保留原有网关和运维文件。共享配置的 `root` 改为独立的 `ROOT=/srv/example-code`，只放 releases 和 current。不要覆盖原版配置。备份、凭据、索引、虚拟环境均在代码树之外。保留原 Web 的 PYTHONPATH 指向 WEB_ROOT/ops。不要用旧的 render 模板覆盖正在使用的单元。
+
+两项 DEMO 单元均须使用独立非 root 身份，追加如下设置，实际路径必须与 settings.json 匹配。
+
+```ini
+[Service]
+WorkingDirectory=/srv/example-code/current/scripts
+ReadOnlyPaths=/srv/example-code
+Environment=PYTHONDONTWRITEBYTECODE=1
+```
+
+MCP 保留 `InaccessiblePaths=/srv/example-demo` 及所有原有私有目录限制。确认 ExecStart 和模块路径不会继续指向旧发布目录。MCP 保留独立的修订开关、账号和凭据。Web 从旧发布目录迁出修订开关，在 `credentials_dir/revisions.env` 单独保存一行 `KG_MCP_REVISIONS=demo`（root 拥有，0600）。用必需的 `EnvironmentFile=/实际凭据目录/revisions.env` 替换 Web 单元原有的修订配置引用，保留其他现有配置。检查没有后续覆盖项。不要将其他配置或字节码写入发布目录。
+
+切换前在隔离机用实际单元和合成凭据验证服务启动、修订审核、目录可见性和回退。首次维护前保存原单元及 drop-in、原配置、链接、备份和校验和。用独立恢复计时器保护首次迁移。失败时恢复这两项服务的原配置及链接，daemon-reload 后启动旧服务，复查修订审核和数据指纹。旧版本仍在回退期时禁止清理。后续 check/plan/apply 均检查两项服务的工作目录、隔离配置及修订文件，apply 预检失败时不停止服务。
+
+发布脚本也属于受保护文件。变更后人工重建基线，用之后同策略的两个已签名版本演练，禁止跳过策略检查。真实演练完成前保持 timer 禁用。
+
 ## 首次准备
 
 先在隔离机演练全流程。现场先确认网络和两库健康、无任何待验收、正式与 DEMO 版本及进程稳定。保存当前链接、单元、配置、运维文件、Web/MCP 代码及校验和。按旧手册执行 DEMO 备份和 verify，单独备份原 MCP 文件。确认可以完整撤回首次配置。没有恢复路径时停止。
 
-1. 在可信电脑检出经审核的完整 main 提交。核对 Actions 和合并记录。固定此 SHA，确认 Git 树干净。首次基线由管理员从该提交生成。将以下命令生成的包和该提交的 deploy/demo 下运维文件通过现有安全通道传输，逐项核对 SHA-256。
+1. 两端先准备仅本人可读写的临时目录（下例为 /var/tmp/kg-private），拒绝复用未知目录。在可信电脑检出经审核的完整 main 提交。核对 Actions 和合并记录。固定此 SHA，确认 Git 树干净。首次基线由管理员从该提交生成。将以下命令生成的包和该提交的 deploy/demo 下运维文件通过现有安全通道传输，逐项核对 SHA-256。
 
    ```sh
-   test "$(git rev-parse HEAD)" = "$SHA" && python3 -I deploy/demo/bundle.py "$SHA" /tmp/demo.tar
+   test "$(git rev-parse HEAD)" = "$SHA" && python3 -I deploy/demo/bundle.py "$SHA" /var/tmp/kg-private/demo.tar
    ```
 
-2. 确认现场 Web 和 MCP 运行文件与基线逐项相同。若有差异先查明、人工升级并验收。不要覆盖现场改动。安装 bundle.py、delivery.py、demo_check.py、demo_ops.py 和两份 example JSON 到现有 `$ROOT/ops`，目录、解释器、依赖和文件仅 root 可写。核对 demo_gate.py、共享检索固定目录和原服务配置，保留现场值。将实际共享配置保存为 /etc/kg-delivery/settings.json，使用已核实的独立集群 ID、数据库、域名或有效 IP 证书及 systemd 单元名。rollback_seconds 至少 900，建议 1200。
-3. 用受信任的运维程序在服务器生成**新目录**，已有同名目录时停止检查。确保 releases 及父目录只有 root 可写，服务用户能遍历读取。示意命令在已设置 ROOT、SHA 的 root 会话中执行。
+2. 确认现场 Web 和 MCP 运行文件与基线逐项相同。若有差异先查明、人工升级并验收。不要覆盖现场改动。安装 bundle.py、delivery.py、demo_check.py、demo_ops.py 和两份 example JSON 到现有 `$WEB_ROOT/ops`，目录、解释器、依赖和文件仅 root 可写。核对 demo_gate.py、共享检索固定目录和原服务配置，保留现场值。将实际共享配置保存为 /etc/kg-delivery/settings.json，使用已核实的独立集群 ID、数据库、域名或有效 IP 证书及 systemd 单元名。rollback_seconds 至少 900，建议 1200。
+3. 用受信任的运维程序在服务器生成**新目录**，已有同名目录时停止检查。确保 releases 及父目录只有 root 可写，服务用户能遍历读取。示意命令在已设置 WEB_ROOT、ROOT、SHA 的 root 会话中执行。
 
    ```sh
    umask 022
-   cd "$ROOT/ops"
+   cd "$WEB_ROOT/ops"
    python3 -EBs - "$ROOT" "$SHA" <<'PY'
    from pathlib import Path
    import bundle, sys
    root, sha = Path(sys.argv[1]), sys.argv[2]
-   bundle.install(Path('/tmp/demo.tar').read_bytes(), sha, root / 'releases' / sha)
+   bundle.install(Path('/var/tmp/kg-private/demo.tar').read_bytes(), sha, root / 'releases' / sha)
    PY
    ```
 
@@ -49,6 +68,7 @@ systemctl start kg-delivery@plan.service
 journalctl -u kg-delivery@check.service -u kg-delivery@plan.service -n 80 --no-pager
 ```
 
+- 可在 check 单元命令追加 `--backup demo-实际备份名` 复核 backup_dir 下指定备份的两个文件摘要，另在隔离机做恢复测试。
 - check 只读检查当前版本、文件、进程、图谱、共享计数、混合检索、九项工具和五项查询，检查 DEMO 令牌访问 /mcp-live 为 401。没有仅园内记录时记录跳过负样本。正式令牌正向查询始终标为未测。plan 额外下载、验签并暂存到临时目录，与基线比较。两者都不切换、不 accept、不写图谱。退出码 0 表示成功，非零时查最后一个完成的阶段和单元状态，禁止打印响应正文。首次须两次检查均通过并核对正式 PID、指纹及备份后，才可撤销首次恢复保护。
 - 仅隔离机用两个不同且同策略的可信提交演练 apply。核对备份可恢复、切换成功、重复跳过。模拟 MCP 失败和进程中断，确认立即回退及计时器到期回退，Web 和 MCP 都回原版本、数据保留、正式 PID 未变。再验证错误摘要、旧版本、错误令牌、无授权或索引未就绪均阻断。禁止在真实腾讯云制造故障。
 - 全部通过、管理员明确决定启用后运行 `systemctl enable --now kg-delivery.timer`，约每 10 分钟检查一次。先观察首个新提交。关闭用 `systemctl disable --now kg-delivery.timer`，检查正在执行的 apply 和 pending.json，勿中断正在进行的恢复。
