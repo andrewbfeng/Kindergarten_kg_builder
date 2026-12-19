@@ -18,6 +18,47 @@ FIELDS = {
 }
 
 
+# Only teaching fields projected by kg_ai_source can be revised. In particular
+# an Agent must never overwrite a field whose previous value it cannot read.
+REVISION_FIELDS = {
+    "Case": ["case_format", "purpose", "age_group", "domain", "summary_reflection", "maturity"],
+    "Activity": FIELDS["Activity"],
+    "Resource": ["description", "specs", "age_suitability", "safety_notes", "tags", "is_community"],
+    "Philosophy": ["statement", "explanation", "do", "dont"],
+    "TheorySupport": ["key_points", "tags"],
+    "GuidingPrinciple": ["level", "requirement", "strength", "check_method"],
+}
+
+
+def draft_ontology(label, revisions):
+    """投稿前查询可用节点类型、属性、枚举、子类型和关系方向。label 可选，例如 Activity。"""
+    if label is not None and label not in FIELDS:
+        raise ValueError("未知类型，可省略 label 获取全部类型")
+    labels = {}
+    for kind, allowed in FIELDS.items():
+        if label and kind != label:
+            continue
+        spec = kg.ONTOLOGY["labels"][kind]
+        labels[kind] = {
+            "zh": spec["zh"], "subtypes": spec["subtypes"],
+            "revision_fields": REVISION_FIELDS[kind] if revisions else [],
+            "properties": [
+                {**field, "multi": bool(field.get("multi") or field["type"] == "tags"),
+                 "required": bool(field.get("required"))}
+                for field in spec["properties"] if field["key"] in ("name", *allowed)
+            ],
+        }
+    return {
+        "labels": labels, "relationships": kg.ONTOLOGY["relationships"],
+        "guidance": ("required 为发布必填，multi 使用数组，mindmap 使用 [{title, ideas: [文字]}]。"
+                     "活动目标和过程写入 Activity.content，探究问题写入 question，勿只保留名称或猜测字段。"
+                     "资源从 Case 关联，按 from → to 方向提交。勿填写个人信息。"),
+        "activity_example": {"id": "ac-visit", "label": "Activity",
+                             "props": {"name": "观察蝴蝶", "category": "参访", "organization": "小组",
+                                       "question": "蝴蝶怎样取食？", "content": "目标是观察取食行为。分组观察并记录。"}},
+    }
+
+
 def valid_id(value):
     return isinstance(value, str) and re.fullmatch(r"[\w.-]{1,128}", value)
 
@@ -59,7 +100,10 @@ def validate_additions(graph, existing, triples, *, publish=False):
                 or n.get("subtype") is not None and not isinstance(n["subtype"], str)
                 or not valid_props(props, kg.ONTOLOGY["labels"][label])
                 or props.keys() - {"name", *FIELDS[label]} or not props.get("name", "").strip()):
-            raise ValueError("节点字段无效，请检查 ID、名称、类型和可共享属性")
+            if label == "Activity":
+                raise ValueError("活动字段无效，请查 get_ontology。目标与过程写入 props.content，"
+                                 "不要使用 purpose 或 process，也不要删减为仅有名称")
+            raise ValueError("节点字段无效，请用 get_ontology 检查 ID、名称、类型和可共享属性")
         if n["id"] in existing:
             raise ValueError("节点 ID 已发布")
         if publish and any(f.get("required") and not props.get(f["key"], "").strip()
@@ -81,3 +125,46 @@ def validate_additions(graph, existing, triples, *, publish=False):
     refs = [{"id": key, "label": label, "props": {"name": key}} for key, label in existing.items()]
     if kg.validate({"nodes": nodes + refs, "edges": edges}, draft=True):
         raise ValueError("检查子类型、重复 ID、关系方向及端点")
+
+
+# Both submission and approval resolve the versions from the filtered view.
+EDITABLE_SQL = """
+    SELECT id, label, name, props, base_version FROM public.kg_mcp_editable
+    WHERE scope=%s AND id=ANY(%s)
+"""
+
+
+def revision_ids(graph):
+    updates = graph.get("updates")
+    if (graph.keys() != {"nodes", "edges", "updates"} or graph["nodes"] != [] or graph["edges"] != []
+            or not isinstance(updates, list) or not updates):
+        raise ValueError("修订稿仅可包含非空 updates")
+    ids = set()
+    for u in updates:
+        if (not isinstance(u, dict) or u.keys() != {"id", "base_version", "props"}
+                or not valid_id(u["id"]) or u["id"] in ids):
+            raise ValueError("每个修订节点需要唯一 ID、base_version 和 props")
+        ids.add(u["id"])
+    return list(ids)
+
+
+def revision_diff(updates, rows):
+    by_id = {r["id"]: r for r in rows}
+    diff = []
+    for u in updates:
+        node = by_id.get(u["id"])
+        if not node or u["base_version"] != node["base_version"]:
+            raise ValueError("节点版本或共享状态已变化，请重新用 get_node 核对")
+        label, props = node["label"], u["props"]
+        if (not props or not valid_props(props, kg.ONTOLOGY["labels"][label])
+                or props.keys() - set(REVISION_FIELDS[label])):
+            raise ValueError("修订字段无效，请查询 get_ontology 的 revision_fields 和字段类型")
+        before = {k: node["props"].get(k) for k in props}
+        for value in props.values():
+            items = value if isinstance(value, list) else [value]
+            if not items or any(isinstance(item, str) and not item.strip() for item in items):
+                raise ValueError("修订不能清空字段")
+        if before == props:
+            raise ValueError("请只提交有变化的节点")
+        diff.append({"id": u["id"], "label": label, "name": node["name"], "before": before, "after": props})
+    return diff

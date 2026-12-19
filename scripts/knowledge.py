@@ -14,7 +14,7 @@ from psycopg_pool import AsyncConnectionPool
 from pydantic import Field, StringConstraints, validate_call
 
 import kg
-from reviews import valid_id, validate_additions
+from reviews import EDITABLE_SQL, revision_diff, revision_ids, valid_id, validate_additions
 
 DRAFT_ERROR = "稿件服务暂不可用，请先查询稿件状态"
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
@@ -27,6 +27,12 @@ After = Annotated[int, Field(ge=0, le=9223372036854775807)]
 
 GROUPS = {"Case": "cases", "Activity": "activities", "Resource": "resources",
           "GuidingPrinciple": "guidelines", "TheorySupport": "theories", "Philosophy": "philosophies"}
+
+
+def check_draft_size(graph):
+    encoded = json.dumps(graph, ensure_ascii=False)
+    if len(encoded.encode()) > 16384 or "\\u0000" in encoded:
+        raise ValueError("稿件过大或包含无效字符")
 
 
 def age_options(age_group):
@@ -95,10 +101,11 @@ class KnowledgeService:
     """Bind the graph and optional authenticated draft owner outside tool arguments."""
 
     def __init__(self, source: str | AsyncConnectionPool, *, draft_author=None,
-                 search_scope=None, encoder_socket=None):
+                 search_scope=None, encoder_socket=None, revisions=False):
         require_database(source if isinstance(source, str) else source.conninfo)
         self._source = source
         self._draft_author = draft_author
+        self._revisions = revisions
         self._search_scope = search_scope
         self._encoder_socket = encoder_socket
         self._encoding = asyncio.Lock()
@@ -246,10 +253,10 @@ class KnowledgeService:
     @validate_call
     async def get_node(self, node_id: Text) -> dict[str, object]:
         """按节点 ID 获取名称、类型和可分享的教学属性。"""
-        found = await self._rows("""
-            SELECT id, name, label, subtype, fields AS props
-            FROM public.kg_ai_current WHERE id = %s
-        """, (node_id,))
+        sql = ("SELECT id,name,label,subtype,props,base_version FROM public.kg_mcp_editable WHERE id=%s"
+               if self._revisions else
+               "SELECT id,name,label,subtype,fields AS props FROM public.kg_ai_current WHERE id=%s")
+        found = await self._rows(sql, (node_id,))
         if not found:
             raise ValueError("未找到节点")
         return found[0]
@@ -279,9 +286,7 @@ class KnowledgeService:
                          revision: Revision = 0) -> dict[str, object]:
         author = self._author()
         graph = {"nodes": nodes, "edges": edges}
-        encoded = json.dumps(graph, ensure_ascii=False)
-        if len(encoded.encode()) > 16384 or "\\u0000" in encoded:
-            raise ValueError("稿件过大或包含无效字符")
+        check_draft_size(graph)
         ids = [n.get("id") for n in nodes] + [e.get(k) for e in edges for k in ("from", "to")]
         edge_ids = [e.get("id") for e in edges]
         if not all(valid_id(key) for key in ids + edge_ids):
@@ -293,21 +298,40 @@ class KnowledgeService:
                 WHERE id = ANY(%s) OR (src = ANY(%s) AND dst = ANY(%s))
             """, (edge_ids, ids, ids))
             validate_additions(graph, dict(await refs.fetchall()), await triples.fetchall())
-            if revision:
-                cur = await conn.execute("""
-                    UPDATE public.kg_mcp_draft SET graph=%s, revision=revision+1, updated_at=now()
-                    WHERE author=%s AND draft_id=%s AND revision=%s AND status='pending'
-                    RETURNING revision
-                """, (Jsonb(graph), author, draft_id, revision))
-            else:
-                cur = await conn.execute("""
-                    INSERT INTO public.kg_mcp_draft (author,draft_id,graph) VALUES (%s,%s,%s)
-                    ON CONFLICT DO NOTHING RETURNING revision
-                """, (author, draft_id, Jsonb(graph)))
-            row = await cur.fetchone()
-            if not row:
-                raise ValueError("稿件不存在、重复或已更新，请先用 list_drafts 核对")
-            return {"draft_id": draft_id, "revision": row[0], "status": "pending"}
+            return await self._store_draft(conn, author, draft_id, revision, graph)
+
+    @validate_call
+    async def propose_revision(self, draft_id: DraftId, updates: list[dict],
+                               revision: Revision = 0) -> dict[str, object]:
+        author = self._author()
+        if not self._revisions or not self._search_scope:
+            raise PermissionError("未开通修订")
+        graph = {"nodes": [], "edges": [], "updates": updates}
+        check_draft_size(graph)
+        ids = revision_ids(graph)
+        async with self._transaction(write=True, error=DRAFT_ERROR) as conn, conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(EDITABLE_SQL, (self._search_scope, ids))
+            revision_diff(updates, await cur.fetchall())
+            return await self._store_draft(conn, author, draft_id, revision, graph)
+
+    @staticmethod
+    async def _store_draft(conn, author, draft_id, revision, graph):
+        if revision:
+            cur = await conn.execute("""
+                UPDATE public.kg_mcp_draft SET graph=%s, revision=revision+1, updated_at=now()
+                WHERE author=%s AND draft_id=%s AND revision=%s AND status='pending'
+                  AND (graph ? 'updates') = %s
+                RETURNING revision
+            """, (Jsonb(graph), author, draft_id, revision, "updates" in graph))
+        else:
+            cur = await conn.execute("""
+                INSERT INTO public.kg_mcp_draft (author,draft_id,graph) VALUES (%s,%s,%s)
+                ON CONFLICT DO NOTHING RETURNING revision
+            """, (author, draft_id, Jsonb(graph)))
+        row = await cur.fetchone()
+        if not row:
+            raise ValueError("稿件不存在、重复或已更新，请先用 list_drafts 核对")
+        return {"draft_id": draft_id, "revision": row[0], "status": "pending"}
 
     @validate_call
     async def list_drafts(self, status: DraftStatus = "pending",

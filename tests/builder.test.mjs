@@ -1111,3 +1111,42 @@ test('AI sharing can complete a partial selection and clear it without submittin
     assert.deepEqual(methods,['GET']);
   } finally { await browser.close(); }
 });
+
+test('MCP revision review shows escaped before and after values and prevents stale approval', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({viewport:{width:375,height:812}});
+    page.setDefaultTimeout(2800);
+    const html = await readFile(join(ROOT,'builder/index.html'),'utf8');
+    const draft = {id:7,author:'T01',draft_id:'butterfly',revision:2,graph:{nodes:[],edges:[],updates:[
+      {id:'visit',base_version:'v1',props:{content:'<img src=x>分组观察',question:'发现什么？'}}]}};
+    const diff = [{id:'visit',name:'实地参访',label:'Activity',before:{content:null,question:'观察什么？'},
+                   after:draft.graph.updates[0].props}];
+    let stale = false;
+    const actions = [];
+    await page.route('https://kg.test/', r => r.fulfill({contentType:'text/html',
+      body:html.replace('<body>', '<body data-cloud="true" data-account="OWNER" data-reviews="true">')}));
+    await page.route('https://kg.test/api/graph', r => r.fulfill({json:{version:'1',graph:{nodes:[],edges:[]}}}));
+    await page.route('https://kg.test/api/reviews**', r => {
+      if (r.request().method() === 'GET') return r.fulfill({json:{
+        reviewer:true,drafts:[stale ? {...draft,conflict:'节点版本已变化'} : {...draft,diff}],more:false}});
+      actions.push(r.request().postDataJSON());
+      stale = true;
+      return r.fulfill({status:409});
+    });
+    page.on('dialog', d=>d.accept());
+    await page.goto('https://kg.test/');
+    await page.click('#review-open');
+    const item = page.locator('#review-list article');
+    const text = await item.innerText();
+    for (const value of ['修订','实地参访','活动内容','未填写','<img src=x>分组观察','观察什么？','发现什么？','重新授权'])
+      assert.ok(text.includes(value),value);
+    assert.equal(await item.locator('img').count(),0);
+    assert.ok(await page.locator('#review-dialog').evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await item.locator('[data-decision=approve]').click();
+    await item.getByText(/节点版本已变化/).waitFor();
+    assert.equal(await item.locator('[data-decision=approve]').count(),0);
+    assert.ok(await item.locator('[data-decision=reject]').isVisible());
+    assert.deepEqual(actions,[{id:7,revision:2,action:'approve_revision'}]);
+  } finally { await browser.close(); }
+});
