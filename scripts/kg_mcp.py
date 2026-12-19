@@ -11,7 +11,7 @@ from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import ToolAnnotations
 from psycopg_pool import AsyncConnectionPool
 from starlette.datastructures import Headers
-from starlette.responses import Response
+from starlette.responses import JSONResponse
 
 from reviews import draft_ontology
 from service_guard import Busy, Gate
@@ -60,12 +60,12 @@ class SchoolMCP(FastMCP):
 
 
 def create_server(dsn, pool=None, drafts=False, *, revisions=False, search_scope=None,
-                  encoder_socket=None, graph_scope=None):
+                  encoder_socket=None, graph_scope=None, service=None):
     server = SchoolMCP("Kindergarten KG", stateless_http=True, json_response=True, max_request_body_size=16384)
 
     source = pool if pool is not None else dsn
     scope = graph_scope or search_scope
-    service = KnowledgeService(source, search_scope=scope, encoder_socket=encoder_socket,
+    service = service or KnowledgeService(source, search_scope=scope, encoder_socket=encoder_socket,
                                revisions=drafts and revisions)
     server.add_tool(service.search_nodes, annotations=READ_ONLY)
     server.add_tool(service.get_node, annotations=READ_ONLY)
@@ -169,10 +169,12 @@ class BearerAuth:
                     audit(state, "authenticate", "ok")
                     return await self.app(scope, receive, send)
         except (Busy, psycopg.Error):
-            response = Response(status_code=503, headers={"Retry-After": "1"})
+            response = JSONResponse({"error": "unavailable"}, status_code=503,
+                                    headers={"Retry-After": "1", "Cache-Control": "no-store"})
             return await response(scope, receive, send)
         audit({"account": "-", "client": "-"}, "authenticate", "denied")
-        response = Response(status_code=401, headers={"WWW-Authenticate": "Bearer"})
+        response = JSONResponse({"error": "unauthorized"}, status_code=401,
+                                headers={"WWW-Authenticate": "Bearer", "Cache-Control": "no-store"})
         return await response(scope, receive, send)
 
 
@@ -191,10 +193,16 @@ def create_app():
     limit = int(os.getenv("KG_MCP_MAX_INFLIGHT", "8"))
     pool = AsyncConnectionPool(dsn, min_size=0, max_size=limit, open=False, timeout=3,
                                max_waiting=limit, kwargs={"connect_timeout": 3})
-    server = create_server(dsn, pool, drafts=os.getenv("KG_MCP_DRAFTS") == graph,
-                           revisions=os.getenv("KG_MCP_REVISIONS") == graph,
-                           graph_scope=graph, search_scope=search_scope, encoder_socket=os.getenv("KG_ENCODER_SOCKET"))
+    drafts = os.getenv("KG_MCP_DRAFTS") == graph
+    revisions = os.getenv("KG_MCP_REVISIONS") == graph
+    socket = os.getenv("KG_ENCODER_SOCKET")
+    service = KnowledgeService(pool, search_scope=graph, encoder_socket=socket, revisions=drafts and revisions)
+    server = create_server(dsn, pool, drafts=drafts, revisions=revisions, graph_scope=graph,
+                           search_scope=search_scope, encoder_socket=socket, service=service)
     app = server.streamable_http_app()
+    if os.getenv("KG_AGENT_API") == search_scope == graph:
+        from agent_api import register
+        register(app, service, audit)
     lifespan = app.router.lifespan_context
 
     @asynccontextmanager

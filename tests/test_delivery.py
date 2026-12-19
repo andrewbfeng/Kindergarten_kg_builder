@@ -13,9 +13,22 @@ OPS = ROOT / "deploy/demo"
 sys.path.insert(0, str(OPS))
 
 
-def test_package_pins_commit_files_and_policy(tmp_path):
+def test_package_pins_commit_files_and_policy(tmp_path, monkeypatch):
     import bundle
-    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    assert "scripts/agent_api.py" in bundle.FILES
+    # Build a real committed fixture, including new runtime modules before the first commit.
+    import shutil
+    repo = tmp_path / "repo"
+    for name in bundle.FILES:
+        (repo / name).parent.mkdir(exist_ok=True, parents=True)
+        shutil.copyfile(ROOT / name, repo / name)
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
+    git("init", "-q")
+    git("add", ".")
+    git("-c", "user.email=test@example.invalid", "-c", "user.name=Test", "commit", "-qm", "fixture")
+    sha = git("rev-parse", "HEAD")
+    monkeypatch.setattr(bundle, "__file__", str(repo / "deploy/demo/bundle.py"))
     output = tmp_path / "demo.tar"
     bundle.build(sha, output)
     with tarfile.open(output) as archive:
