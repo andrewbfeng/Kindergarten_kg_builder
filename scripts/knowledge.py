@@ -1,4 +1,5 @@
 """Agent-facing knowledge operations on a single server-selected graph."""
+import asyncio
 from contextlib import asynccontextmanager
 import json
 from typing import Annotated, Literal
@@ -10,6 +11,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 from pydantic import Field, StringConstraints, validate_call
 
+import kg
 from reviews import FIELDS, valid_id, validate_additions
 
 DRAFT_ERROR = "稿件服务暂不可用，请先查询稿件状态"
@@ -19,6 +21,23 @@ DraftId = Annotated[str, Field(pattern=r"^[\w.-]{1,128}$")]
 Revision = Annotated[int, Field(ge=0, le=2147483646)]
 DraftStatus = Literal["pending", "approved", "rejected"]
 After = Annotated[int, Field(ge=0, le=9223372036854775807)]
+
+
+async def query_vector(path, query):
+    """One normalized vector via the existing isolated encoder's line protocol."""
+    reader, writer = await asyncio.open_unix_connection(path)
+    try:
+        writer.write(json.dumps([kg.query_text(query)]).encode() + b"\n")
+        await writer.drain()
+        rows = json.loads(await reader.readuntil(b"\n"))
+    finally:
+        writer.close()
+        await writer.wait_closed()
+    if (not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], list)
+            or len(rows[0]) != kg.EMBED_DIM or any(type(x) not in (int, float) or not -1 <= x <= 1 for x in rows[0])
+            or not 0.95 <= sum(x*x for x in rows[0]) <= 1.05):
+        raise ValueError("Invalid encoder response")
+    return json.dumps(rows[0])
 
 
 def require_database(dsn, name="Graph DSN"):
@@ -33,10 +52,14 @@ def require_database(dsn, name="Graph DSN"):
 class KnowledgeService:
     """Bind the graph and optional authenticated draft owner outside tool arguments."""
 
-    def __init__(self, source: str | AsyncConnectionPool, *, draft_author=None):
+    def __init__(self, source: str | AsyncConnectionPool, *, draft_author=None,
+                 search_scope=None, encoder_socket=None):
         require_database(source if isinstance(source, str) else source.conninfo)
         self._source = source
         self._draft_author = draft_author
+        self._search_scope = search_scope
+        self._encoder_socket = encoder_socket
+        self._encoding = asyncio.Lock()
 
     @asynccontextmanager
     async def _transaction(self, *, write=False, error="知识库暂时不可用"):
@@ -73,6 +96,53 @@ class KnowledgeService:
             LIMIT %(limit)s
         """, dict(q=query, label=label, limit=limit, fields=Jsonb(FIELDS)))
         return {"nodes": result}
+
+    @validate_call
+    async def search_knowledge(self, query: Text, label: Text | None = None,
+                               limit: Limit = 10) -> dict[str, object]:
+        """在可分享的已发布知识中组合关键词和语义检索。返回节点 ID、名称、类型及命中方式。
+        label 可选 Case、Activity、Resource、Philosophy、TheorySupport、GuidingPrinciple。
+        mode=keyword 表示仅关键词可用。没有依据时请明确说明，勿提交个人信息。"""
+        if self._search_scope not in ("live", "demo"):
+            raise PermissionError("未启用知识检索")
+        vector = None
+        fallback = "encoder_unavailable"
+        # One inference per process. Never hold a database connection while queued.
+        if self._encoder_socket and not self._encoding.locked():
+            async with self._encoding:
+                try:
+                    vector = await asyncio.wait_for(query_vector(self._encoder_socket, query), timeout=3)
+                    fallback = None
+                except (OSError, ValueError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+                    pass
+        async with self._transaction() as conn, conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute("SELECT scope FROM public.kg_ai_scope")
+            if await cur.fetchone() != {"scope": self._search_scope}:
+                raise PermissionError("知识检索范围不匹配")
+            await cur.execute("""
+                WITH candidates AS MATERIALIZED (
+                    SELECT id, label, name, lower(name) = lower(%(q)s) AS exact,
+                           strpos(lower(name), lower(%(q)s)) > 0 AS title,
+                           strpos(lower(body), lower(%(q)s)) > 0 AS literal,
+                           1 - (embedding <=> %(vector)s::vector) AS similarity
+                    FROM public.kg_ai_current
+                    WHERE scope=%(scope)s AND (%(label)s::text IS NULL OR label=%(label)s)
+                ), ranked AS (
+                    SELECT id, label, name, CASE
+                        WHEN literal AND similarity >= 0.50 THEN 'both'
+                        WHEN literal THEN 'keyword' ELSE 'semantic' END AS match
+                    FROM candidates
+                    WHERE literal OR similarity >= 0.50
+                    ORDER BY exact DESC, title DESC, literal DESC, similarity DESC NULLS LAST, id
+                    LIMIT %(limit)s
+                )
+                SELECT (SELECT bool_and(similarity IS NULL) FROM candidates) AS pending,
+                       coalesce(jsonb_agg(ranked), '[]') AS nodes FROM ranked
+            """, dict(q=query, vector=vector, scope=self._search_scope, label=label, limit=limit))
+            result = await cur.fetchone()
+        if vector and result["pending"]:
+            fallback = "index_pending"
+        return {"nodes": result["nodes"], "mode": "keyword" if fallback else "hybrid", "fallback": fallback}
 
     @validate_call
     async def get_node(self, node_id: Text) -> dict[str, object]:

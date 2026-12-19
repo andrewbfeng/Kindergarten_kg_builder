@@ -316,3 +316,31 @@ def test_direct_drafts_require_identity_and_bounded_inputs(monkeypatch):
     for args in (dict(revision=-1), dict(draft_id="bad id"), dict(author="T02")):
         with pytest.raises(ValueError):
             asyncio.run(author.save_draft(**{**DRAFT, **args}))
+
+
+def test_agent_search_is_scoped_and_sees_only_published_drafts(school, monkeypatch):
+    with kg.connect() as conn:
+        conn.execute((ROOT / "db/ai_search.sql").read_text())
+        conn.execute("TRUNCATE kg_ai_scope, kg_ai_vector, kg_ai_withheld")
+        conn.execute("INSERT INTO kg_ai_scope(scope) VALUES ('live')")
+    token = issue(login(school, "T01"))
+    reviewer = login(school, "T03")
+    monkeypatch.delenv("KG_AI_SEARCH", raising=False)
+    assert "search_knowledge" not in {t["name"] for t in mcp(token)["tools"]}
+    monkeypatch.setenv("KG_AI_SEARCH", "demo")
+    with pytest.raises(ValueError, match="KG_AI_SEARCH"):
+        kg_mcp.create_app()
+    monkeypatch.setenv("KG_AI_SEARCH", "live")
+    monkeypatch.setenv("KG_ENCODER_SOCKET", "/unavailable.sock")
+    tools = {t["name"]: t for t in mcp(token)["tools"]}
+    assert tools["search_knowledge"]["annotations"]["readOnlyHint"]
+    assert set(tools["search_knowledge"]["inputSchema"]["properties"]) == {"query", "label", "limit"}
+    assert not mcp(token, "save_draft", **DRAFT)["isError"]
+    assert mcp(token, "search_knowledge", query="雨滴观察")["structuredContent"]["nodes"] == []
+    [draft] = reviewer.get(PATH).json["drafts"]
+    assert reviewer.post(PATH, json=decision(draft)).status_code == 200
+    result = mcp(token, "search_knowledge", query="雨滴观察")["structuredContent"]
+    assert result["mode"] == "keyword" and result["nodes"][0]["id"] == "rain"
+    with kg.connect() as conn:
+        conn.execute("INSERT INTO kg_ai_withheld VALUES ('rain')")
+    assert mcp(token, "search_knowledge", query="雨滴观察")["structuredContent"]["nodes"] == []

@@ -24,11 +24,40 @@ def databases():
     return enabled
 
 
+def index_agent_documents(conn, scope, model):
+    """Use the existing index worker and encoder, never the website's input text."""
+    if conn.execute("SELECT scope FROM public.kg_ai_scope").fetchone() != (scope,):
+        raise ValueError("Agent index scope mismatch")
+    conn.execute("""
+        DELETE FROM public.kg_ai_vector v WHERE NOT EXISTS (
+            SELECT FROM public.kg_ai_source s WHERE s.id=v.id AND s.fingerprint=v.fingerprint
+        )""")
+    while True:
+        rows = conn.execute("""
+            SELECT s.id, s.fingerprint, s.body FROM public.kg_ai_source s
+            LEFT JOIN public.kg_ai_vector v USING (id, fingerprint)
+            WHERE s.scope=%s AND v.id IS NULL ORDER BY s.id LIMIT 2
+        """, (scope,)).fetchall()
+        if not rows:
+            return
+        # The caller uses autocommit. Never hold a transaction during inference.
+        vectors = kg.encode(model, [body for _, _, body in rows])
+        with conn.transaction(), conn.cursor() as cur:
+            cur.executemany("""
+                INSERT INTO public.kg_ai_vector(id, fingerprint, embedding)
+                SELECT id, fingerprint, %s::vector FROM public.kg_ai_source
+                WHERE scope=%s AND id=%s AND fingerprint=%s
+                ON CONFLICT (id) DO UPDATE SET fingerprint=excluded.fingerprint, embedding=excluded.embedding
+            """, [(vector, scope, key, digest) for vector, (key, digest, _) in zip(vectors, rows, strict=True)])
+
+
 def index_pending(model):
     for scope, dsn in databases().items():
         try:
             with psycopg.connect(dsn, autocommit=True, connect_timeout=3) as conn:
                 kg.embed_nodes(conn, model, batch=2)
+                if os.getenv("KG_AI_SEARCH") == scope:
+                    index_agent_documents(conn, scope, model)
         except Exception as exc:
             logging.warning("Indexing %s failed (%s), retrying next cycle", scope, type(exc).__name__)
 

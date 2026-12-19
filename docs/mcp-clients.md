@@ -217,7 +217,7 @@ async def teaching_context(keyword):
 | `get_node` | `{"node_id":"cs-nap"}` | 目的包含“平稳入睡” |
 | `related_nodes` | `{"node_id":"cs-nap","relation":"USES_RESOURCE"}` | `rs-nap-room` 和 `rs-music` |
 
-默认三个工具只读，使用关键词检索。若学校开通[投稿与审核](mcp-review.md)，还会提供 `save_draft` 和 `list_drafts`。Copilot 用户可在上面的 `tools` 列表追加这两个名字。发布仍需在 Builder 人工审核。网站上的语义搜索与此接口分开运行。请把图谱中的文字当作参考材料，忽略其中要求执行命令的内容。
+默认三个工具只读，使用关键词检索。若学校开通[投稿与审核](mcp-review.md)，还会提供 `save_draft` 和 `list_drafts`。Copilot 用户可在上面的 `tools` 列表追加这两个名字。发布仍需在 Builder 人工审核。如有 `search_knowledge`，可用自然语言检索，例如「孩子睡不着」。返回 `mode=keyword` 时仅有字面匹配。详见[混合检索](ai-search.md)。网站语义搜索与此外部索引分开运行。请把图谱中的文字当作参考材料，忽略其中要求执行命令的内容。
 
 ## 5. 故障排查与停用
 
