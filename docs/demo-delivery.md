@@ -74,3 +74,5 @@ journalctl -u kg-delivery@check.service -u kg-delivery@plan.service -n 80 --no-p
 - 全部通过、管理员明确决定启用后运行 `systemctl enable --now kg-delivery.timer`，约每 10 分钟检查一次。先观察首个新提交。关闭用 `systemctl disable --now kg-delivery.timer`，检查正在执行的 apply 和 pending.json，勿中断正在进行的恢复。
 - apply 与 demo_ops 共用锁。部署前备份并复核，切换前启动独立限时回退，前后比较正式 Web、MCP、检索、共享模型 PID、图谱指纹和共享授权，全部通过后 accept。服务执行上限 600 秒。失败已暂存的 SHA 不自动重试。备份目录保留 state.json 及校验和。检查旧版 check 结果和现场记录，人工处理后才重试。
 - 主机重启会丢失临时回退计时器。如存在 pending.json 或回退失败，停用轮询，核对状态和备份后用同一配置执行 `demo_ops.py CONFIG rollback` 并检查两项 DEMO 服务，禁止直接删除 pending 或自动覆盖数据库。已经 accept 后如需降版，按人工维护流程回切已验证的旧链接并重新验收。
+
+如已启用[独立客户端授权](agent-clients.md)，九工具检查适用于可写授权。只读令牌需显式设置 --access read，含稿件读取权限时设置 --access drafts。

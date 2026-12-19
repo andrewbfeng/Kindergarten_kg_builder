@@ -223,3 +223,99 @@ def test_database_outage_is_safe_and_does_not_expose_diagnostics(website, monkey
             assert result.status_code == 503
             assert "private-database-details" not in result.text + caplog.text
     asyncio.run(run())
+
+
+CLIENTS = "/api/agent-clients"
+
+
+@pytest.fixture
+def named(website, live, monkeypatch):
+    monkeypatch.setenv("KG_AGENT_CLIENTS", "live")
+    monkeypatch.setenv("KG_MCP_DSN", live)
+    monkeypatch.setenv("KG_MCP_DRAFTS", "live")
+    return create_app()
+
+
+def test_named_management_is_scoped_opt_in_and_legacy_safe(website, named, live):
+    h = headers("T01")
+    assert login(website, "T01").post(CLIENTS, headers=h).status_code == 404
+    a, b = login(named, "T01"), login(named, "T02")
+    assert a.post(CLIENTS, json={"name": "test"}).status_code == 403
+    assert b.get(CLIENTS, headers=h).status_code == 401
+    with psycopg.connect(live) as db:
+        db.execute((ROOT / "db/agent_clients.sql").read_text())
+        db.execute("TRUNCATE kg_agent_client")
+    assert b'data-clients="true"' in a.get("/").data
+    legacy = a.post(PATH, headers=h).json
+    for bad in ({"name": ""}, {"name": "a", "days": 0}, {"name": "b", "access": "publish"},
+                {"name": "c", "account": "T02"}):
+        assert a.post(CLIENTS, headers=h, json=bad).status_code == 400
+    one = a.post(CLIENTS, headers=h, json={"name": "Codex"})
+    assert one.status_code == 201 and one.headers["Cache-Control"] == "no-store"
+    assert a.post(CLIENTS, headers=h, json={"name": "Codex"}).status_code == 409
+    second = a.post(CLIENTS, headers=h, json={"name": "WorkBuddy", "days": 7, "access": "write"}).json
+    listing = a.get(CLIENTS, headers=h)
+    clients = listing.json["clients"]
+    assert [c["access"] for c in clients] == ["read", "write"]
+    assert one.json["token"] not in listing.text and second["token"] not in listing.text
+    assert clients[0]["expires_at"] and clients[0]["suffix"] == one.json["token"][-4:]
+    assert b.get(CLIENTS, headers=headers("T02")).json == {"clients": []}
+    body = {"id": clients[0]["id"]}
+    assert b.delete(CLIENTS, headers=headers("T02"), json=body).status_code == 409
+    assert a.delete(CLIENTS, headers=h, json=body).status_code == 204
+    assert a.get(CLIENTS, headers=h).json == {"clients": clients[1:]}
+    assert a.get(PATH, headers=h).json["current"] == legacy["current"]
+
+
+def test_named_mcp_permissions_expiry_revocation_and_audit(named, live, monkeypatch, caplog):
+    import asyncio
+    import httpx
+    import kg_mcp
+    with psycopg.connect(live) as db:
+        db.execute((ROOT / "db/agent_clients.sql").read_text())
+        db.execute("TRUNCATE kg_agent_client")
+    a = login(named, "T01")
+    credentials = [a.post(CLIENTS, json={"name": "private-"+level, "access": level},
+                          headers=headers("T01")).json for level in ("read", "drafts", "write")]
+    caplog.set_level("INFO", logger="kg_mcp")
+    app = kg_mcp.create_app()
+    monkeypatch.setenv("KG_MCP_SCOPE", "demo")
+    monkeypatch.setenv("KG_AGENT_CLIENTS", "demo")
+    wrong = kg_mcp.create_app()
+
+    async def run():
+        async with app.router.lifespan_context(app), httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://localhost:8000") as client:
+            async def ask(i, tool=None):
+                body = dict(jsonrpc="2.0", id=1, method="tools/list")
+                if tool:
+                    body.update(method="tools/call", params=dict(name=tool, arguments={"query": "private-text"}))
+                return await client.post("/mcp", headers={
+                    "Authorization": "Bearer "+credentials[i]["token"],
+                    "Accept": "application/json, text/event-stream"}, json=body)
+            for i in (2, 0, 1):
+                response = await ask(i)
+                assert response.status_code == 200
+                tools = {t["name"] for t in response.json()["result"]["tools"]}
+                assert ("save_draft" in tools) == (i == 2)
+                assert ("list_drafts" in tools) == (i > 0)
+            denied = (await ask(0, "save_draft")).json()["result"]
+            assert denied["isError"] and "权限" in str(denied)
+            with psycopg.connect(live) as db:
+                db.execute("""UPDATE kg_agent_client SET created_at=now()-interval '2 days',
+                              expires_at=now()-interval '1 day' WHERE id=%s""", (credentials[1]["id"],))
+            assert (await ask(1)).status_code == 401
+            def revoke():
+                return a.delete(CLIENTS, headers=headers("T01"), json={"id": credentials[0]["id"]})
+            assert (await asyncio.to_thread(revoke)).status_code == 204
+            results = await asyncio.gather(ask(0), ask(2), ask(0))
+            assert [r.status_code for r in results] == [401, 200, 401]
+        async with wrong.router.lifespan_context(wrong), httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=wrong), base_url="http://localhost:8000") as client:
+            assert (await ask(2)).status_code == 401
+
+    asyncio.run(run())
+    assert "operation=save_draft result=denied" in caplog.text
+    assert credentials[0]["id"] in caplog.text
+    assert not any(c["token"] in caplog.text for c in credentials)
+    assert "private-text" not in caplog.text and "private-read" not in caplog.text

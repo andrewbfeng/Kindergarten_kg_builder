@@ -114,7 +114,7 @@ def check_consumers(c, unit, target, *, proc=Path("/proc"), private=ops.HERE.par
         raise RuntimeError("Expected stable Web revision settings")
 
 
-def audit(c, unit, live_mcp, case, sha):
+def audit(c, unit, live_mcp, case, sha, access='write'):
     current = Path(c["root"]) / "current"
     target = ops.release(c, sha)
     if not current.is_symlink() or current.resolve() != target:
@@ -128,19 +128,19 @@ def audit(c, unit, live_mcp, case, sha):
     stable.update(ops.shared_pids(c))
     graph = ops.fingerprint(c)
     state = demo_check.snapshot(c)
-    demo_check.probe(state, case, lambda *args: demo_check.post(c, secret("mcp"), *args))
+    demo_check.probe(state, case, lambda *args: demo_check.post(c, secret("mcp"), *args), access)
     print(f"Verified DEMO {sha} v{doc['version']} graph={graph}")
     return stable, graph, state
 
 
-def run(c, unit, live_mcp, case, mode):
+def run(c, unit, live_mcp, case, mode, access='write'):
     if ops.pending(c).exists():
         raise RuntimeError("Pending deployment")
     releases = Path(c["root"]) / "releases"
     old = (releases.parent / "current").resolve(strict=True).name
     base = bundle.verify(releases / old, old)
     if mode == "check":
-        audit(c, unit, live_mcp, case, old)
+        audit(c, unit, live_mcp, case, old, access)
         return
     sha = head()
     if mode == "apply" and sha == old:
@@ -153,7 +153,7 @@ def run(c, unit, live_mcp, case, mode):
     with tempfile.TemporaryDirectory(dir=releases if mode == "apply" else None) as tmp:
         staged = Path(tmp) / "candidate"
         bundle.install(data, sha, staged, base)
-        before = audit(c, unit, live_mcp, case, old)
+        before = audit(c, unit, live_mcp, case, old, access)
         if head() != sha:
             raise RuntimeError("Head changed")
         if mode == "plan":
@@ -164,7 +164,7 @@ def run(c, unit, live_mcp, case, mode):
         staged.rename(target)
     ops.deploy(c, sha, code_unit=unit)
     try:
-        if audit(c, unit, live_mcp, case, sha) != before or head() != sha:
+        if audit(c, unit, live_mcp, case, sha, access) != before or head() != sha:
             raise RuntimeError("Deployment drift")
         ops.accept(c)
     except Exception:
@@ -180,6 +180,7 @@ def main():
     parser.add_argument("live_mcp")
     parser.add_argument("mode", choices=("plan", "check", "apply"))
     parser.add_argument("--case")
+    parser.add_argument("--access", choices=("read", "drafts", "write"), default="write")
     parser.add_argument("--backup", help="also verify a named backup under backup_dir")
     args = parser.parse_args()
     try:
@@ -193,7 +194,7 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             if args.backup:
                 check_backup(c, args.backup)
-            run(c, args.unit, args.live_mcp, args.case, args.mode)
+            run(c, args.unit, args.live_mcp, args.case, args.mode, args.access)
         return 0
     except Exception as exc:
         print(f"DEMO {args.mode} failed ({type(exc).__name__})", file=sys.stderr)

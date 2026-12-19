@@ -170,6 +170,15 @@ def test_readonly_acceptance_against_disposable_graph(monkeypatch, capsys):
         return responses[key]
 
     check.probe(state, "cs-nap", rpc)
+    catalog = next(v for (k, _), v in responses.items() if k == "list")
+    full = catalog["tools"]
+    catalog["tools"] = [t for t in full if t["name"] not in ("save_draft", "propose_revision", "list_drafts")]
+    check.probe(state, "cs-nap", rpc, access="read")
+    with pytest.raises(RuntimeError):
+        check.probe(state, "cs-nap", rpc, access="write")
+    catalog["tools"] = full
+    with pytest.raises(RuntimeError):
+        check.probe(state, "cs-nap", rpc, access="read")
     result = next(v for (k, _), v in responses.items() if k == "search_knowledge")["structuredContent"]
     result["mode"] = "keyword"
     with pytest.raises(RuntimeError):
