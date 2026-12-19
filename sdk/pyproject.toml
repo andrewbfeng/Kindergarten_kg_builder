@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kindergarten-kg-agent"
+version = "0.1.0"
+description = "Read-only client for the kindergarten knowledge API v1"
+requires-python = ">=3.11"
+dependencies = ["httpx>=0.27,<1"]
+
+[project.scripts]
+kg-agent = "kg_agent.__main__:main"
