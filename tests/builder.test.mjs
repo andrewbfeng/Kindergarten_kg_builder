@@ -883,6 +883,7 @@ test('MCP review shows safe previews, checks revisions and refreshes only after 
     const dialog = page.locator('#review-dialog');
     await dialog.getByText(/观察雨滴/).first().waitFor();
     assert.match(await dialog.innerText(), /<img src=x>看雨/);
+    assert.match(await dialog.innerText(), /园内图谱.*AI 查询.*单独授权/);
     assert.equal(await dialog.locator('img, [data-decision]').count(), 0);
     assert.equal(await page.evaluate(() => graph.nodes.length), 0);
     account = 'T03';
@@ -895,6 +896,7 @@ test('MCP review shows safe previews, checks revisions and refreshes only after 
     await page.waitForFunction(() => graph.nodes[0]?.id === 'c1');
     assert.deepEqual(actions,[{id:2,revision:1,action:'reject'},{id:2,revision:2,action:'approve'}]);
     await dialog.getByText(/没有待审核/).waitFor();
+    assert.match(await dialog.locator("#review-status").innerText(), /已发布到园内图谱/);
     await page.keyboard.press('Escape');
     assert.ok(!await dialog.isVisible());
   } finally { await browser.close(); }

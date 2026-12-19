@@ -9,7 +9,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 import pytest
 
-from conftest import ROOT, kg
+from conftest import ROOT, kg, share
 
 MIGRATION = ROOT / "db/ai_search.sql"
 
@@ -33,6 +33,7 @@ def add(conn, key, name, label="Case", **props):
     conn.execute("""INSERT INTO kg_node(id, label, name, props, content)
                     VALUES (%s,%s,%s,%s,'private website text')""",
                  (key, label, name, Jsonb(dict(name=name, **props))))
+    share(conn, key)
 
 
 def test_shareable_projection_precedes_indexing(graph):
@@ -51,6 +52,7 @@ def test_shareable_projection_precedes_indexing(graph):
     assert all(t in body for t in ["入园适应", "缓解分离焦虑", "小班"])
     assert "private" not in body and "王老师" not in body
     graph.execute("UPDATE kg_node SET props=props || '{\"teacher\":\"李老师\"}'")
+    share(graph, "safe")
     assert graph.execute("SELECT body FROM kg_ai_source").fetchall() == [(body,)]
 
 
@@ -64,8 +66,10 @@ def test_freshness_and_withdrawal_at_read_time(graph):
 
     assert current() == [("case", True)]
     graph.execute("UPDATE kg_node SET props=props || '{\"teacher\":\"王老师\"}'")
+    share(graph, "case")
     assert current() == [("case", True)]
     graph.execute("UPDATE kg_node SET props=props || '{\"purpose\":\"交流\"}'")
+    share(graph, "case")
     assert current() == [("case", False)]
     graph.execute("INSERT INTO kg_ai_withheld VALUES ('case')")
     assert current() == []
@@ -94,9 +98,11 @@ def test_indexer_uses_only_safe_text_and_rechecks_after_inference(graph, monkeyp
     class EditingModel(StubModel):
         def encode(self, texts, **kwargs):
             graph.execute("UPDATE kg_node SET name='最新标题' WHERE id='nap'")
+            share(graph, "nap")
             return super().encode(texts, **kwargs)
 
     graph.execute("UPDATE kg_node SET name='旧标题' WHERE id='nap'")
+    share(graph, "nap")
     search_service.index_pending(EditingModel())
     assert not graph.execute("""SELECT 1 FROM kg_ai_vector v JOIN kg_ai_source s USING(id)
                                 WHERE v.fingerprint <> s.fingerprint""").fetchall()
@@ -321,8 +327,10 @@ def test_context_filters_before_limit_and_versions_only_public_content(graph):
     assert case["source"] == "/#kg=live&node=b" and case["version"]
     assert not result["truncated"] and "private" not in str(result)
     graph.execute("UPDATE kg_node SET props=props || '{\"teacher\":\"王老师\"}' WHERE id='b'")
+    share(graph, "b")
     assert context(age_group="中班 4-5")["cases"] == [case]
     graph.execute("UPDATE kg_node SET props=props || '{\"purpose\":\"找树\"}' WHERE id='b'")
+    share(graph, "b")
     assert context(age_group="中班")["cases"][0]["version"] != case["version"]
     for empty in [context(age_group="大班"), context("不存在")]:
         for key in ("cases", "activities", "resources", "guidelines", "theories", "philosophies", "relations"):
@@ -336,6 +344,7 @@ def link(conn, source, kind, target):
     conn.execute("""INSERT INTO kg_edge(id,src,type,dst,props)
                     VALUES (%s,%s,%s,%s,'{"note":"private link"}')""",
                  (f"{source}-{kind}-{target}", source, kind, target))
+    share(conn, source)
 
 
 def test_context_walks_two_visible_outgoing_hops_and_preserves_evidence(graph):
@@ -389,11 +398,13 @@ def test_context_bounds_size_and_never_leaves_dangling_references(graph):
     assert small["truncated"] and len(small["resources"]) <= 23
     graph.execute("""UPDATE kg_node SET props=jsonb_build_object('description',repeat('花',3900))
                      WHERE label='Resource'""")
+    share(graph, *(f"park{i:02}" for i in range(60)))
     large = context()
     assert large["truncated"] and large["resources"]
     assert len(json.dumps(large, ensure_ascii=False).encode()) <= 32768
     assert {r["dst"] for r in large["relations"]} == {n["id"] for n in large["resources"]}
     graph.execute("UPDATE kg_node SET props=jsonb_build_object('purpose',repeat('花',3900)) WHERE id='c'")
+    share(graph, "c")
     for i in range(4):
         add(graph, f"c{i}", "春天", purpose="树" * 3900)
     roots = context(limit=5)
@@ -427,3 +438,136 @@ def test_context_hybrid_scope_checks_and_single_encoder_call(graph, encoder):
     for scope in (None, "demo"):
         with pytest.raises(PermissionError):
             asyncio.run(KnowledgeService(kg.DSN, search_scope=scope).get_teaching_context("午睡"))
+
+
+def test_withdrawal_blocks_all_five_reads_and_both_link_directions(graph):
+    from knowledge import KnowledgeService
+
+    add(graph, "case", "远足", purpose="探索", origin="private", teacher="private")
+    add(graph, "park", "公园", "Resource", availability="private")
+    link(graph, "case", "USES_RESOURCE", "park")
+    graph.execute("INSERT INTO kg_ai_withheld VALUES ('case')")
+    service = KnowledgeService(kg.DSN, search_scope="live")
+
+    async def check():
+        assert (await service.search_knowledge("远足"))["nodes"] == []
+        assert (await service.get_teaching_context("远足"))["cases"] == []
+        for reader in (service, KnowledgeService(kg.DSN)):
+            assert await reader.search_nodes("远足") == {"nodes": []}
+            with pytest.raises(ValueError, match="未找到节点"):
+                await reader.get_node("case")
+            for endpoint in ("case", "park"):
+                assert await reader.related_nodes(endpoint) == {"edges": []}
+            assert await reader.search_nodes("private") == {"nodes": []}
+            assert (await reader.get_node("park"))["props"] == {}
+
+    asyncio.run(check())
+
+
+def test_publication_is_internal_until_exact_version_is_shared(graph):
+    import search_service
+    from test_embed import StubModel
+
+    graph.execute("INSERT INTO kg_node(id,label,name) VALUES ('story','Case','故事')")
+    assert graph.execute("SELECT id FROM kg_ai_source").fetchall() == []
+    model = StubModel()
+    search_service.index_agent_documents(graph, "live", model)
+    assert not model.calls
+    share(graph, "story")
+    graph.execute(MIGRATION.read_text())
+    assert graph.execute("SELECT id FROM kg_ai_source").fetchall() == [("story",)]
+    graph.execute("UPDATE kg_node SET embedding=array_fill(1.0, ARRAY[1024])::vector")
+    assert graph.execute("SELECT id FROM kg_ai_current").fetchall() == [("story",)]
+    graph.execute("UPDATE kg_node SET name='改写'")
+    assert graph.execute("SELECT id FROM kg_ai_current").fetchall() == []
+    graph.execute("UPDATE kg_node SET name='故事'")
+    assert graph.execute("SELECT id FROM kg_ai_current").fetchall() == []
+    share(graph, "story")
+    graph.execute("DELETE FROM kg_node")
+    graph.execute("INSERT INTO kg_node(id,label,name) VALUES ('story','Case','故事')")
+    assert graph.execute("SELECT id FROM kg_ai_current").fetchall() == []
+    share(graph, "story")
+    graph.execute("TRUNCATE kg_node CASCADE")
+    graph.execute("INSERT INTO kg_node(id,label,name) VALUES ('story','Case','故事')")
+    assert graph.execute("SELECT id FROM kg_ai_current").fetchall() == []
+
+
+def test_outgoing_edge_change_resets_its_approval(graph):
+    add(graph, "a", "远足")
+    add(graph, "b", "郊游")
+    add(graph, "park", "公园", "Resource")
+
+    def visible():
+        return {row[0] for row in graph.execute("SELECT id FROM kg_ai_current")}
+
+    graph.execute("INSERT INTO kg_edge(id,type,src,dst) VALUES ('e','USES_RESOURCE','a','park')")
+    assert visible() == {"b", "park"}
+    share(graph, "a")
+    graph.execute("UPDATE kg_edge SET props=props")
+    assert visible() == {"a", "b", "park"}
+    graph.execute("UPDATE kg_edge SET src='b'")
+    assert visible() == {"park"}
+    share(graph, "a", "b")
+    graph.execute("DELETE FROM kg_edge")
+    assert visible() == {"a", "park"}
+    share(graph, "b")
+    graph.execute("TRUNCATE kg_edge")
+    assert visible() == set()
+
+
+def test_basic_queries_also_reject_mismatched_scope(graph):
+    from knowledge import KnowledgeService
+
+    add(graph, "live", "远足")
+    wrong = KnowledgeService(kg.DSN, search_scope="demo")
+    for read in (wrong.get_node, wrong.search_nodes, wrong.related_nodes):
+        with pytest.raises(PermissionError):
+            asyncio.run(read("live"))
+
+
+def test_review_file_only_authorizes_exact_safe_versions(graph, tmp_path, monkeypatch, capsys):
+    import ai_access
+
+    path = tmp_path / "review.json"
+    monkeypatch.setenv("KG_AI_ADMIN_DSN", kg.DSN)
+    graph.execute("""INSERT INTO kg_node(id,label,name,props) VALUES
+        ('a','Case','远足','{"purpose":"探索","teacher":"private"}'),
+        ('b','Resource','公园','{"safety_notes":"结伴"}'),
+        ('c','Resource','联系张老师','{}')""")
+    graph.execute("INSERT INTO kg_edge(id,type,src,dst) VALUES ('e','USES_RESOURCE','a','b')")
+
+    def review():
+        path.unlink(missing_ok=True)
+        ai_access.main(["live", "review", str(path)])
+        assert path.stat().st_mode & 0o077 == 0
+        assert "private" not in path.read_text() and "张老师" not in path.read_text()
+        return json.loads(path.read_text())
+
+    def apply(audience, rows):
+        path.write_text(json.dumps(rows))
+        ai_access.main(["live", audience, str(path)])
+
+    rows = review()
+    assert [r["id"] for r in rows] == ["a", "b", "c"]
+    assert rows[0]["fields"] == {"purpose": "探索"}
+    assert rows[0]["links"] == [["USES_RESOURCE", "b"]]
+    assert not rows[2]["eligible"]
+    with pytest.raises(ValueError):
+        apply("agent", rows)
+    with pytest.raises(ValueError):
+        ai_access.main(["demo", "agent", str(path)])
+    graph.execute("UPDATE kg_node SET name='绿地' WHERE id='b'")
+    with pytest.raises(ValueError):
+        apply("agent", rows[:2])
+    assert graph.execute("SELECT count(*) FROM kg_ai_current").fetchone() == (0,)
+    rows = review()
+    apply("agent", rows[:1])
+    apply("public", rows[1:2])
+    assert graph.execute("SELECT src,dst FROM kg_ai_link").fetchall() == [("a", "b")]
+    assert [r["audience"] for r in review()] == ["agent", "public", "internal"]
+    apply("internal", review()[:1])
+    with pytest.raises(ValueError):
+        apply("agent", rows[:1])
+    assert graph.execute("SELECT id FROM kg_ai_current").fetchall() == [("b",)]
+    assert graph.execute("SELECT * FROM kg_ai_link").fetchall() == []
+    assert "远足" not in capsys.readouterr().out

@@ -12,7 +12,7 @@ from werkzeug.security import generate_password_hash
 
 import kg_mcp
 import webapp
-from conftest import ROOT, SAMPLE_PATH, kg
+from conftest import ROOT, SAMPLE_PATH, kg, share, share_sample
 
 CASE = {"id": "rain", "label": "Case", "props": {"name": "雨滴观察", "purpose": "体验自然"}}
 EDGE = {"id": "rain-music", "type": "USES_RESOURCE", "from": "rain", "to": "rs-music"}
@@ -32,6 +32,7 @@ def school(monkeypatch):
         conn.execute((ROOT / "db/mcp_tokens.sql").read_text())
         conn.execute((ROOT / "db/mcp_drafts.sql").read_text())
         conn.execute("TRUNCATE kg_mcp_token, kg_mcp_draft")
+        share_sample(conn)
     monkeypatch.setenv("KG_WEB_SECRET", secrets.token_hex())
     monkeypatch.setenv("KG_TEACHER_HASH", generate_password_hash("owner"))
     monkeypatch.setenv("KG_ACCESS_HASHES", json.dumps({
@@ -151,6 +152,9 @@ def test_review_permissions_stale_and_atomic_publication(school, monkeypatch):
     assert not reviewer.get(PATH).json["drafts"]
     assert owner.put("/api/graph", json=before).status_code == 409
     assert mcp(token, "save_draft", **DRAFT, revision=2)["isError"]
+    assert mcp(token, "get_node", node_id="rain")["isError"]
+    with kg.connect() as conn:
+        share(conn, "rain")
     assert mcp(token, "get_node", node_id="rain")["structuredContent"]["name"] == "雨滴观察"
     assert mcp(token, "related_nodes", node_id="rain")["structuredContent"]["edges"][0]["dst"] == "rs-music"
     assert mcp(token, "list_drafts", status="approved")["structuredContent"]["drafts"][0]["revision"] == 2
@@ -183,6 +187,7 @@ def test_disabled_by_default_and_demo_self_review_isolated(school, monkeypatch):
             conn.execute((ROOT / "db/mcp_tokens.sql").read_text())
             conn.execute((ROOT / "db/mcp_drafts.sql").read_text())
             conn.execute("TRUNCATE kg_mcp_draft, kg_mcp_token, kg_node CASCADE")
+            share_sample(conn, "demo")
     monkeypatch.setenv("KG_MCP_SCOPE", "demo")
     monkeypatch.setenv("KG_MCP_DSN", demo)
     disabled = login(webapp.create_app(), "DEMO")
@@ -198,6 +203,9 @@ def test_disabled_by_default_and_demo_self_review_isolated(school, monkeypatch):
     assert not mcp(token, "save_draft", **dict(DRAFT, edges=[]))["isError"]
     [row] = client.get(PATH).json["drafts"]
     assert client.post(PATH, json=decision(row)).status_code == 200
+    assert mcp(token, "get_node", node_id="rain")["isError"]
+    with psycopg.connect(demo) as conn:
+        share(conn, "rain")
     assert mcp(token, "get_node", node_id="rain")["structuredContent"]["name"] == "雨滴观察"
     assert "雨滴观察" not in str(login(school, "OWNER").get("/api/graph").json)
 
@@ -344,6 +352,9 @@ def test_agent_search_is_scoped_and_sees_only_published_drafts(school, monkeypat
     assert mcp(token, "get_teaching_context", topic="雨滴观察")["structuredContent"]["cases"] == []
     [draft] = reviewer.get(PATH).json["drafts"]
     assert reviewer.post(PATH, json=decision(draft)).status_code == 200
+    assert mcp(token, "get_node", node_id="rain")["isError"]
+    with kg.connect() as conn:
+        share(conn, "rain")
     result = mcp(token, "search_knowledge", query="雨滴观察")["structuredContent"]
     assert result["mode"] == "keyword" and result["nodes"][0]["id"] == "rain"
     evidence = mcp(token, "get_teaching_context", topic="雨滴观察")["structuredContent"]
@@ -352,3 +363,16 @@ def test_agent_search_is_scoped_and_sees_only_published_drafts(school, monkeypat
         conn.execute("INSERT INTO kg_ai_withheld VALUES ('rain')")
     assert mcp(token, "search_knowledge", query="雨滴观察")["structuredContent"]["nodes"] == []
     assert mcp(token, "get_teaching_context", topic="雨滴观察")["structuredContent"]["cases"] == []
+
+
+def test_ai_rules_apply_to_draft_references_and_when_search_is_off(school, monkeypatch):
+    with kg.connect() as conn:
+        conn.execute((ROOT / "db/ai_search.sql").read_text())
+        conn.execute("TRUNCATE kg_ai_scope, kg_ai_withheld")
+        conn.execute("INSERT INTO kg_ai_scope(scope) VALUES ('live')")
+        conn.execute("INSERT INTO kg_ai_withheld VALUES ('rs-music')")
+    monkeypatch.delenv("KG_AI_SEARCH", raising=False)
+    token = issue(login(school, "T01"))
+    assert mcp(token, "get_node", node_id="rs-music")["isError"]
+    assert mcp(token, "save_draft", **DRAFT)["isError"]
+    assert mcp(token, "list_drafts")["structuredContent"]["drafts"] == []

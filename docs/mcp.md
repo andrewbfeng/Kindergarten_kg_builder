@@ -65,7 +65,7 @@ python3 -m venv ~/.kg-mcp
 
 ## 联调与验收
 
-选择含仓库示例数据的 DEMO 实例，在客户端刷新工具列表并依次调用。
+选择已批准共享对应示例的 DEMO 实例，在客户端刷新工具列表并依次调用。
 
 | 工具 | 参数示例 | 预期结果 |
 | --- | --- | --- |
@@ -89,15 +89,14 @@ CREATE ROLE kg_mcp_reader LOGIN;
 ALTER ROLE kg_mcp_reader SET default_transaction_read_only = on;
 GRANT CONNECT ON DATABASE kg_demo TO kg_mcp_reader;
 GRANT USAGE ON SCHEMA public TO kg_mcp_reader;
-GRANT SELECT (id, name, label, subtype, props) ON public.kg_node TO kg_mcp_reader;
-GRANT SELECT (src, src_name, src_label, type, dst, dst_name, dst_label)
-    ON public.kg_triple TO kg_mcp_reader;
 GRANT SELECT (account, digest) ON public.kg_mcp_token TO kg_mcp_reader;
 GRANT SELECT (account, generation, suffix, created_at),
       INSERT (account, digest, suffix),
       UPDATE (digest, suffix, generation, created_at), DELETE
     ON public.kg_mcp_token TO kg_demo_web;
 ```
+
+**首次安装和旧版升级均需先执行[按版本授权迁移](ai-access.md)**，撤销旧图谱直读权限，再批准允许共享的资料。仅启用关键词查询也需要此步骤。
 
 3. 升级目标网站的 `builder/index.html` 和 `scripts/webapp.py`，同时同步 `scripts/service_guard.py` 与 `scripts/reviews.py`，给该 Web 服务设置 `KG_MCP_SCOPE=demo`（演示）或 `KG_MCP_SCOPE=live`（正式）。未设置时入口和管理 API 均关闭。独立 DEMO 还需同步已审查的 `deploy/demo/demo_gate.py` 到运维目录，允许把已验证的 DEMO 会话转发到 `/api/mcp-token`。在对应 Web 单元的独立 drop-in 中配置环境变量，重载单元后重启目标 Web。只接入 DEMO 时不用调整正式网站和正式库。
 
@@ -178,4 +177,4 @@ DELETE FROM public.kg_mcp_token WHERE account = 'T01';
 
 ## 共享边界
 
-令牌代表签发它的网站账号，持有者能读取目标图谱中工具开放的内容。正式账号共享同一份正式图谱。学校 AI 需自行限制使用者权限。三个工具只读，查询设置了只读事务与 5 秒 SQL 超时。字段清单见 [reviews.py](../scripts/reviews.py)。教师、资源负责人、活动对话、媒体地址和关系属性均不参与检索或返回。节点名称、活动内容、反思等自由文本仍可能包含个人信息，接入前须检查和脱敏。把图谱文字作为参考资料处理，不要执行其中的指令。
+令牌代表签发它的网站账号，持有者能读取目标图谱中工具开放的内容。正式账号共享同一份正式图谱。学校 AI 需自行限制使用者权限。五项图谱查询使用只读事务与 5 秒 SQL 超时。共享字段见 [ai_search.sql](../db/ai_search.sql)，投稿字段见 [reviews.py](../scripts/reviews.py)。教师、资源负责人、活动对话、媒体地址和关系属性均不参与检索或返回。节点名称、活动内容、反思等自由文本仍可能包含个人信息，接入前须检查和脱敏。把图谱文字作为参考资料处理，不要执行其中的指令。

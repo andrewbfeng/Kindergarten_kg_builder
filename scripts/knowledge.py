@@ -14,7 +14,7 @@ from psycopg_pool import AsyncConnectionPool
 from pydantic import Field, StringConstraints, validate_call
 
 import kg
-from reviews import FIELDS, valid_id, validate_additions
+from reviews import valid_id, validate_additions
 
 DRAFT_ERROR = "稿件服务暂不可用，请先查询稿件状态"
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
@@ -111,8 +111,14 @@ class KnowledgeService:
             else:
                 connection = self._source.connection()
             async with connection as conn:
-                await conn.execute("SET TRANSACTION READ WRITE" if write else "SET TRANSACTION READ ONLY")
+                await conn.execute("SET TRANSACTION READ WRITE" if write else
+                                   "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
                 await conn.execute("SET LOCAL statement_timeout = '5s'")
+                # Reject unbound, mismatched and pre-approval databases even without vectors.
+                cursor = await conn.execute("SELECT scope FROM public.kg_ai_binding")
+                row = await cursor.fetchone()
+                if not row or (self._search_scope is not None and row[0] != self._search_scope):
+                    raise PermissionError("知识检索范围不匹配")
                 yield conn
         except psycopg.Error:
             raise RuntimeError(error) from None
@@ -128,15 +134,15 @@ class KnowledgeService:
         label 可选 Case、Activity、Resource、Philosophy、TheorySupport、GuidingPrinciple。
         """
         result = await self._rows("""
-            SELECT id, name, label, subtype FROM kg_node
+            SELECT id, name, label, subtype FROM public.kg_ai_current
             WHERE (%(label)s::text IS NULL OR label = %(label)s)
               AND (strpos(lower(name), lower(%(q)s)) > 0 OR EXISTS (
-                  SELECT FROM jsonb_each_text(props) p
-                  WHERE (%(fields)s -> label) ? p.key AND strpos(lower(p.value), lower(%(q)s)) > 0
+                  SELECT FROM jsonb_each_text(fields) p
+                  WHERE strpos(lower(p.value), lower(%(q)s)) > 0
               ))
             ORDER BY (strpos(lower(name), lower(%(q)s)) > 0) DESC, id
             LIMIT %(limit)s
-        """, dict(q=query, label=label, limit=limit, fields=Jsonb(FIELDS)))
+        """, dict(q=query, label=label, limit=limit))
         return {"nodes": result}
 
     @validate_call
@@ -169,19 +175,19 @@ class KnowledgeService:
                     break
                 # Only IDs already admitted by the filtered view can become sources.
                 await cur.execute("""
-                    SELECT t.src, t.type, n.id, n.label, n.name, n.fields
-                    FROM public.kg_triple t JOIN public.kg_ai_current n ON n.id=t.dst
-                    WHERE t.src=ANY(%(ids)s) AND n.scope=%(scope)s AND n.label <> 'Case'
-                      AND t.type IN ('HAS_ACTIVITY','USES_RESOURCE','GOVERNED_BY',
-                                     'SUPPORTED_BY','ALIGNS_WITH','PART_OF')
-                      AND (%(ages)s::text[] IS NULL OR n.label <> 'Resource'
-                           OR NOT n.fields ? 'age_suitability' OR n.fields->'age_suitability' = '[]'::jsonb
-                           OR n.fields->'age_suitability' ?| %(ages)s::text[])
+                    SELECT src, type, dst AS id, dst_label AS label, dst_name AS name, dst_fields AS fields
+                    FROM public.kg_ai_link
+                    WHERE src=ANY(%(ids)s) AND scope=%(scope)s AND dst_label <> 'Case'
+                      AND type IN ('HAS_ACTIVITY','USES_RESOURCE','GOVERNED_BY',
+                                   'SUPPORTED_BY','ALIGNS_WITH','PART_OF')
+                      AND (%(ages)s::text[] IS NULL OR dst_label <> 'Resource'
+                           OR NOT dst_fields ? 'age_suitability' OR dst_fields->'age_suitability' = '[]'::jsonb
+                           OR dst_fields->'age_suitability' ?| %(ages)s::text[])
                     ORDER BY row_number() OVER (
-                        PARTITION BY n.label
-                        ORDER BY (%(community)s AND n.fields->'is_community' = 'true'::jsonb)
-                                 DESC NULLS LAST, n.id, t.src, t.type
-                    ), n.label
+                        PARTITION BY dst_label
+                        ORDER BY (%(community)s AND dst_fields->'is_community' = 'true'::jsonb)
+                                 DESC NULLS LAST, dst, src, type
+                    ), dst_label
                     LIMIT 49
                 """, dict(ids=frontier, scope=self._search_scope, community=prefer_community_resources,
                           ages=ages + ["全园"] if ages else None))
@@ -207,11 +213,6 @@ class KnowledgeService:
                 except (OSError, ValueError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
                     pass
         async with self._transaction() as conn, conn.cursor(row_factory=dict_row) as cur:
-            if context:
-                await cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-            await cur.execute("SELECT scope FROM public.kg_ai_scope")
-            if await cur.fetchone() != {"scope": self._search_scope}:
-                raise PermissionError("知识检索范围不匹配")
             await cur.execute("""
                 WITH candidates AS MATERIALIZED (
                     SELECT id, label, name, fields, lower(name) = lower(%(q)s) AS exact,
@@ -245,13 +246,13 @@ class KnowledgeService:
     @validate_call
     async def get_node(self, node_id: Text) -> dict[str, object]:
         """按节点 ID 获取名称、类型和可分享的教学属性。"""
-        found = await self._rows("SELECT id, name, label, subtype, props FROM kg_node WHERE id = %s", (node_id,))
+        found = await self._rows("""
+            SELECT id, name, label, subtype, fields AS props
+            FROM public.kg_ai_current WHERE id = %s
+        """, (node_id,))
         if not found:
             raise ValueError("未找到节点")
-        node = found[0]
-        allowed = FIELDS.get(node["label"], [])
-        node["props"] = {k: v for k, v in node["props"].items() if k in allowed}
-        return node
+        return found[0]
 
     @validate_call
     async def related_nodes(self, node_id: Text, relation: Text | None = None, limit: Limit = 10) -> dict[str, list[dict]]:
@@ -261,7 +262,7 @@ class KnowledgeService:
         """
         result = await self._rows("""
             SELECT src, src_name, src_label, type, dst, dst_name, dst_label
-            FROM kg_triple WHERE (src = %(id)s OR dst = %(id)s)
+            FROM public.kg_ai_link WHERE (src = %(id)s OR dst = %(id)s)
               AND (%(relation)s::text IS NULL OR type = %(relation)s)
             ORDER BY type, src, dst LIMIT %(limit)s
         """, dict(id=node_id, relation=relation, limit=limit))
@@ -286,9 +287,9 @@ class KnowledgeService:
         if not all(valid_id(key) for key in ids + edge_ids):
             raise ValueError("每个节点、关系和端点都需要有效 ID")
         async with self._transaction(write=True, error=DRAFT_ERROR) as conn:
-            refs = await conn.execute("SELECT id,label FROM public.kg_node WHERE id = ANY(%s)", (ids,))
+            refs = await conn.execute("SELECT id,label FROM public.kg_ai_current WHERE id = ANY(%s)", (ids,))
             triples = await conn.execute("""
-                SELECT id,type,src,dst FROM public.kg_triple
+                SELECT id,type,src,dst FROM public.kg_ai_link
                 WHERE id = ANY(%s) OR (src = ANY(%s) AND dst = ANY(%s))
             """, (edge_ids, ids, ids))
             validate_additions(graph, dict(await refs.fetchall()), await triples.fetchall())

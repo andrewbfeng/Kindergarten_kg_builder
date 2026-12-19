@@ -219,6 +219,7 @@
 
 <dialog id="review-dialog" aria-labelledby="review-title">
   <footer><h2 id="review-title">待审核稿件</h2><button id="review-refresh">刷新</button><button id="review-close" autofocus>关闭</button></footer>
+  <p>通过后，稿件会进入园内图谱。允许 AI 查询这些新内容，需要管理员单独授权。</p>
   <p id="review-status" role="status"></p>
   <div id="review-list"></div>
   <button id="review-next" hidden>下一页</button>
@@ -1259,7 +1260,7 @@ function setupReviews() {
           message = detail?.error || '稿件已变更，请重新核对。';
         } else if (res.status === 413) message = '发布后图谱过大，请先精简。';
         else if (!res.ok) throw Error();
-        else if (decision.action === 'approve') { message = '已发布到图谱。'; await readCloud(); }
+        else if (decision.action === 'approve') { message = '已发布到园内图谱。'; await readCloud(); }
         else message = '已驳回。';
       }
       const res = await fetch('/api/reviews?after='+after, {headers:accountHeaders, signal:AbortSignal.timeout(10000)});

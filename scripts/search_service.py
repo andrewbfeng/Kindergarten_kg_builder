@@ -26,7 +26,7 @@ def databases():
 
 def index_agent_documents(conn, scope, model):
     """Use the existing index worker and encoder, never the website's input text."""
-    if conn.execute("SELECT scope FROM public.kg_ai_scope").fetchone() != (scope,):
+    if conn.execute("SELECT scope FROM public.kg_ai_binding").fetchone() != (scope,):
         raise ValueError("Agent index scope mismatch")
     conn.execute("""
         DELETE FROM public.kg_ai_vector v WHERE NOT EXISTS (

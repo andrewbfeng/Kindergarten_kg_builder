@@ -9,7 +9,7 @@ import httpx
 import pytest
 from mcp.shared.memory import create_connected_server_and_client_session
 
-from conftest import SAMPLE_PATH, kg
+from conftest import SAMPLE_PATH, kg, share, share_sample
 
 
 @pytest.fixture
@@ -20,6 +20,8 @@ def graph(monkeypatch):
     monkeypatch.setattr(kg, "DSN", dsn)
     kg.cmd_init(None)
     kg.cmd_load(argparse.Namespace(file=SAMPLE_PATH, replace=True, force=False))
+    with kg.connect() as conn:
+        share_sample(conn)
     return dsn
 
 
@@ -85,6 +87,7 @@ def test_detail_excludes_media_and_staff_fields(graph):
     with psycopg.connect(graph) as conn:
         conn.execute("INSERT INTO kg_node (id,label,name,props) VALUES ('a','Activity','散步',%s)",
                      (Jsonb(props),))
+        share(conn, "a")
     result = call(graph, "get_node", node_id="a")
     assert not result.isError, result.content
     assert result.structuredContent == {"id": "a", "label": "Activity", "name": "散步",
