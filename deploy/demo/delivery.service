@@ -1,0 +1,19 @@
+[Unit]
+Description=DEMO code delivery (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+TimeoutStartSec=600
+TimeoutStopSec=30
+UMask=0022
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/example-demo /var/backups/example-demo
+ReadOnlyPaths=/srv/example-demo/ops
+NoNewPrivileges=yes
+LoadCredential=github:/etc/kg-delivery/github
+LoadCredential=mcp:/etc/kg-delivery/mcp
+ExecStart=/srv/example-web/venv/bin/python -EBsu /srv/example-demo/ops/delivery.py /etc/kg-delivery/settings.json example-demo-mcp example-live-mcp %i

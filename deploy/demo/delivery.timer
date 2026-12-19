@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for a verified DEMO package
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=10min
+RandomizedDelaySec=60
+Unit=kg-delivery@apply.service
+
+[Install]
+WantedBy=timers.target
