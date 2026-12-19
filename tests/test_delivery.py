@@ -29,6 +29,11 @@ def test_package_pins_commit_files_and_policy(tmp_path):
         bundle.install(output.read_bytes(), "0" * 40, tmp_path / "bad")
     with pytest.raises(ValueError):
         bundle.install(output.read_bytes(), sha, tmp_path / "bad-policy", dict(doc, policy="other"))
+    extra = folder / "scripts/override.py"
+    extra.touch()
+    with pytest.raises(ValueError):
+        bundle.verify(folder, sha)
+    extra.unlink()
     (folder / "builder/index.html").write_text("changed")
     with pytest.raises(ValueError):
         bundle.verify(folder, sha)
@@ -263,3 +268,88 @@ def test_audit_requires_correct_consumer_and_stable_unit_names(monkeypatch, tmp_
     monkeypatch.setattr(d.ops, "unit_property", lambda u, k: "other")
     with pytest.raises(RuntimeError):
         d.audit(cfg, "demo-mcp", "live-mcp", None, "new")
+
+
+@pytest.mark.parametrize("fault", ["blocked", "legacy", "missing", "wrong", "writable", "private", "ok"])
+def test_independent_code_root(monkeypatch, tmp_path, fault):
+    import delivery as d
+    root = tmp_path / "code"
+    web = tmp_path / "web"
+    settings = web / "private"
+    settings.mkdir(parents=True)
+    target = root / "releases" / ("a"*40)
+    (target / "scripts").mkdir(parents=True)
+    (root / "current").symlink_to(target)
+    flags = settings / "revisions.env"
+    if fault != "missing":
+        flags.write_text("KG_MCP_REVISIONS=demo\n")
+    cfg = dict(root=str(root), web_unit="web", credentials_dir=str(settings),
+               backup_dir=str(tmp_path / "backup"))
+    properties = dict(WorkingDirectory=str(root / "current/scripts"), User="app",
+                      ReadOnlyPaths="" if fault == "writable" else str(root),
+                      InaccessiblePaths={"blocked": str(root), "private": ""}.get(fault, str(web)),
+                      EnvironmentFiles=str(target/"revisions.env" if fault == "legacy" else flags)
+                      + " (ignore_errors=no)")
+    monkeypatch.setattr(d.ops, "unit_property", lambda u, k: properties[k])
+    monkeypatch.setattr(d.ops, "running_pid", lambda u: u)
+    proc = tmp_path / "proc"
+    for u in ("web", "mcp"):
+        (proc / u).mkdir(parents=True)
+        (proc / u / "cwd").symlink_to(web if fault == "wrong" and u == "mcp" else target / "scripts")
+    if fault == "ok":
+        d.check_consumers(cfg, "mcp", target, proc=proc, private=web)
+    else:
+        with pytest.raises(RuntimeError):
+            d.check_consumers(cfg, "mcp", target, proc=proc, private=web)
+
+
+def test_readonly_check_verifies_named_backup_without_switching(tmp_path, monkeypatch):
+    import delivery as d
+    archive = tmp_path / "demo-1"
+    archive.mkdir()
+    for f in ("database.dump", "program.tar"):
+        (archive / f).write_bytes(b"archive")
+    (archive / "SHA256SUMS").write_text(d.ops.manifest(archive))
+    cfg = {"backup_dir": str(tmp_path)}
+    d.check_backup(cfg, archive.name)
+    (archive / "program.tar").write_bytes(b"corrupt")
+    with pytest.raises(RuntimeError):
+        d.check_backup(cfg, archive.name)
+    with pytest.raises(ValueError):
+        d.check_backup(cfg, "../other")
+
+
+def test_hosted_systemd_isolation():
+    """Use transient non-root consumers on the disposable GitHub Ubuntu VM."""
+    import os
+    from pathlib import Path
+    import tempfile
+    if os.getenv("RUNNER_ENVIRONMENT") != "github-hosted" or not Path("/run/systemd/system").is_dir():
+        pytest.skip("requires the disposable hosted Ubuntu VM")
+    with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+        base = Path(tmp)
+        base.chmod(0o755)
+        code, web = base / "code", base / "web"
+        web.mkdir()
+        (web / "marker").touch()
+        flags = web / "revisions.env"
+        flags.write_text("KG_MCP_REVISIONS=demo\n")
+        for version in ("old", "new"):
+            scripts = code / version / "scripts"
+            scripts.mkdir(parents=True)
+            (scripts / version).touch()
+            scripts.chmod(0o777)  # isolate the effect of the read-only mount
+        import demo_ops as ops
+        for version in ("old", "new", "old"):
+            ops.point_current(code / "current", code / version)
+            for role in ("web", "mcp"):
+                restrictions = (f"InaccessiblePaths={web}" if role == "mcp"
+                                else f"EnvironmentFile={flags}")
+                script = ('test ! -e "$1/marker"' if role == "mcp"
+                          else 'test "$KG_MCP_REVISIONS" = demo')
+                subprocess.run(["sudo", "-n", "systemd-run", "--wait", "--pipe",
+                                "--collect", "-p", "User=nobody", "-p", restrictions,
+                                "-p", f"ReadOnlyPaths={code}",
+                                "-p", f"WorkingDirectory={code}/current/scripts",
+                                "/bin/sh", "-ec", 'test -r "$2"; test ! -w .; ' + script,
+                                "probe", str(web), version], check=True, timeout=25)

@@ -53,6 +53,9 @@ def build(sha, output):
 
 
 def verify(folder, sha):
+    allowed = set(NAMES) | {str(Path(n).parent) for n in FILES}
+    if any(p.is_symlink() or str(p.relative_to(folder)) not in allowed for p in folder.rglob("*")):
+        raise ValueError("Unexpected release contents")
     for name in NAMES:
         path = folder / name
         if path.resolve() != path or not path.is_file():

@@ -79,6 +79,41 @@ def download(sha, previous=None):
     return data
 
 
+def check_backup(c, name):
+    if not re.fullmatch(r"demo-[a-zA-Z0-9_-]+", name):
+        raise ValueError("Unexpected backup")
+    folder = Path(c["backup_dir"]) / name
+    if folder.resolve() != folder:
+        raise ValueError("Unexpected backup location")
+    ops.verify(folder)
+    print("Backup checksums verified", name)
+
+
+def check_consumers(c, unit, target, *, proc=Path("/proc"), private=ops.HERE.parent):
+    """A common code-only root. Keep the old Web tree inaccessible to MCP."""
+    root = Path(c["root"])
+    for consumer in (c["web_unit"], unit):
+        pid = ops.running_pid(consumer)
+        blocked = ops.unit_property(consumer, "InaccessiblePaths").split()
+        if (ops.unit_property(consumer, "WorkingDirectory") != str(root / "current/scripts")
+                or ops.unit_property(consumer, "User") in ("", "0", "root")
+                or str(root) not in ops.unit_property(consumer, "ReadOnlyPaths").split()
+                or any(root.is_relative_to(p.lstrip("-")) for p in blocked)
+                or (consumer == unit and str(private) not in blocked)
+                or (proc / pid / "cwd").resolve(strict=True) != target / "scripts"):
+            raise RuntimeError("Wrong consumer, isolation or version")
+    if (root.resolve() != root or root.is_relative_to(private)
+            or any(p.resolve().is_relative_to(root) for p in
+                   (private, Path(c["backup_dir"]), Path(c["credentials_dir"])))):
+        raise RuntimeError("Expected a separate code root")
+    flags = Path(c["credentials_dir"]) / "revisions.env"
+    files = ops.unit_property(c["web_unit"], "EnvironmentFiles").split()
+    if (str(flags) not in files or flags.resolve() != flags or not flags.is_file()
+            or flags.read_text().strip() != "KG_MCP_REVISIONS=demo"
+            or any(Path(p.lstrip("-")).is_relative_to(root) for p in files)):
+        raise RuntimeError("Expected stable Web revision settings")
+
+
 def audit(c, unit, live_mcp, case, sha):
     current = Path(c["root"]) / "current"
     target = ops.release(c, sha)
@@ -87,12 +122,7 @@ def audit(c, unit, live_mcp, case, sha):
     doc = bundle.verify(target, sha)
     ops.check_layout(c)
     ops.healthy(c)
-    for consumer in (c["web_unit"], unit):
-        pid = ops.running_pid(consumer)
-        if (ops.unit_property(consumer, "WorkingDirectory") != str(current / "scripts")
-                or ops.unit_property(consumer, "User") in ("", "0", "root")
-                or Path(f"/proc/{pid}/cwd").resolve(strict=True) != target / "scripts"):
-            raise RuntimeError("Wrong consumer or version")
+    check_consumers(c, unit, target)
     stable = {u: ops.running_pid(u) for u in
               (c["live_unit"], live_mcp, c["router_unit"], c["demo_index_unit"])}
     stable.update(ops.shared_pids(c))
@@ -150,6 +180,7 @@ def main():
     parser.add_argument("live_mcp")
     parser.add_argument("mode", choices=("plan", "check", "apply"))
     parser.add_argument("--case")
+    parser.add_argument("--backup", help="also verify a named backup under backup_dir")
     args = parser.parse_args()
     try:
         c = json.loads(args.config.read_text())
@@ -160,6 +191,8 @@ def main():
             raise ValueError("Unsafe settings")
         with (Path(c["backup_dir"]) / ".lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if args.backup:
+                check_backup(c, args.backup)
             run(c, args.unit, args.live_mcp, args.case, args.mode)
         return 0
     except Exception as exc:
