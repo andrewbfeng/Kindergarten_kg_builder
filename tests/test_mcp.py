@@ -356,3 +356,33 @@ def test_direct_knowledge_reads_validate_before_connecting(monkeypatch):
     ]:
         with pytest.raises(ValueError):
             asyncio.run(method(**args))
+
+
+def test_stdio_bridge_can_discover_and_submit_revisions_over_https(graph, monkeypatch, request):
+    import sys
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    with kg.connect() as conn:
+        conn.execute((kg.ROOT / "db/mcp_drafts.sql").read_text())
+        conn.execute((kg.ROOT / "db/mcp_revisions.sql").read_text())
+        conn.execute("TRUNCATE kg_mcp_draft")
+    monkeypatch.setenv("KG_MCP_DRAFTS", "live")
+    monkeypatch.setenv("KG_MCP_REVISIONS", "live")
+    cloud = request.getfixturevalue("cloud")
+
+    async def run():
+        params = StdioServerParameters(command=sys.executable,
+                                       args=[str(kg.ROOT / "scripts/kg_mcp_stdio.py")], env=cloud)
+        async with stdio_client(params) as streams, ClientSession(*streams) as client:
+            await client.initialize()
+            schema = await client.call_tool("get_ontology", {"label": "Case"})
+            assert "purpose" in schema.structuredContent["labels"]["Case"]["revision_fields"]
+            node = await client.call_tool("get_node", {"node_id": "cs-nap"})
+            result = await client.call_tool("propose_revision", {"draft_id": "nap-update", "updates": [
+                {"id": "cs-nap", "base_version": node.structuredContent["base_version"],
+                 "props": {"purpose": "帮助幼儿建立午休习惯"}}]})
+            assert result.structuredContent["status"] == "pending"
+            assert (await client.call_tool("get_node", {"node_id": "cs-nap"})).structuredContent == node.structuredContent
+
+    asyncio.run(asyncio.wait_for(run(), 20))

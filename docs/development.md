@@ -22,6 +22,7 @@ Run everything with `./scripts/test.sh`.
 | `tests/test_search.py`, `tests/test_web.py` | Local model socket, indexing, account isolation and fallback | Set both `KG_TEST_DSN` and `KG_TEST_DEMO_DSN` to distinct disposable databases |
 | `tests/test_mcp.py`, `tests/test_mcp_tokens.py` | Personal tokens, revocation, isolation, MCP tool discovery, field filtering, authorization, HTTPS and a real stdio child process | MCP SDK, OpenSSL CLI and both disposable test databases |
 | `tests/test_ai_sharing.py` | Builder sharing, demo key, batch rollback, MCP visibility and database grants | Both disposable databases, cluster admin for the temporary role test |
+| `tests/test_revisions.py` | Ontology discovery, versioned patches, concurrent revocation, human review and re-sharing | Both disposable databases and MCP SDK |
 | `tests/test_reviews.py`, `tests/test_capacity.py` | Draft isolation, concurrent review, atomic publication, overload rejection and recovery | MCP SDK and both disposable databases |
 | `tests/test_db.py` | schema, loader, edge trigger, export round-trip, gap view, example queries | Postgres + pgvector, `KG_TEST_DSN` |
 | `tests/builder.test.mjs` | builder smoke test in Chromium, export without dialog | Node 22, Playwright + Chromium |

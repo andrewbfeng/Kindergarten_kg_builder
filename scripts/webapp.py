@@ -17,7 +17,7 @@ from psycopg.rows import dict_row
 import kg
 import search_service
 from service_guard import Busy, Gate
-from reviews import validate_additions
+from reviews import EDITABLE_SQL, revision_diff, revision_ids, validate_additions
 
 
 def version(graph):
@@ -105,6 +105,7 @@ def create_app():
         return sharing_scope == mcp_scope == search_scope()
 
     draft_scope = os.getenv("KG_MCP_DRAFTS")
+    revision_scope = os.getenv("KG_MCP_REVISIONS")
     reviewers = {"OWNER", "DEMO"}
     for account in os.getenv("KG_REVIEWERS", "").split(","):
         if account.strip():
@@ -171,6 +172,10 @@ def create_app():
         return redirect("/", 303)
 
     gates = {scope: Gate(int(os.getenv("KG_WEB_MAX_INFLIGHT", "4"))) for scope in ("demo", "live")}
+
+    @app.errorhandler(psycopg.errors.SerializationFailure)
+    def version_conflict(error):
+        return {"error": "版本已变化，请重新核对"}, 409
 
     @app.errorhandler(Busy)
     @app.errorhandler(psycopg.Error)
@@ -278,6 +283,14 @@ def create_app():
                         (sharing_scope,))
             return {"nodes": cur.fetchall(), "manage": manage}
 
+    def review_diff(conn, graph):
+        if revision_scope != search_scope():
+            raise ValueError("修订功能未开启")
+        ids = revision_ids(graph)
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(EDITABLE_SQL, (revision_scope, ids))
+            return revision_diff(graph["updates"], cur.fetchall())
+
     @app.route("/api/reviews", methods=["GET", "POST"])
     def review_queue():
         if not drafts_enabled():
@@ -298,15 +311,27 @@ def create_app():
                     ORDER BY id LIMIT 11
                 """, (after, reviewer, account))
                 rows = cur.fetchall()
+                for row in rows[:10]:
+                    if "updates" in row["graph"]:
+                        try:
+                            row["diff"] = review_diff(conn, row["graph"])
+                        except ValueError as error:
+                            row["conflict"] = str(error)
                 return {"drafts": rows[:10], "more": len(rows) > 10, "reviewer": reviewer}
         if not reviewer:
             abort(403)
         data = request.get_json()
-        if (not isinstance(data, dict) or data.get("action") not in ("approve", "reject")
+        if (not isinstance(data, dict) or data.get("action") not in ("approve", "approve_revision", "reject")
                 or any(type(data.get(k)) is not int or not 0 < data[k] < 2**63 for k in ("id", "revision"))):
             abort(400)
         with database() as conn, conn.cursor() as cur:
             cur.execute("SET LOCAL lock_timeout = '4s'")
+            revise = data["action"] == "approve_revision"
+            if revise:
+                # Take the graph lock before the first snapshot. If a concurrent
+                # revoke changes the approval UUID, the reset trigger must conflict.
+                cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                cur.execute("LOCK TABLE kg_node, kg_edge IN SHARE ROW EXCLUSIVE MODE")
             cur.execute("""
                 SELECT author, graph FROM public.kg_mcp_draft
                 WHERE id=%s AND revision=%s AND status='pending' FOR UPDATE
@@ -314,26 +339,45 @@ def create_app():
             row = cur.fetchone()
             if not row:
                 abort(409)
-            author, additions = row
+            author, draft_graph = row
             if author == account and account != "DEMO":
                 abort(403)
             status = "rejected"
-            if data["action"] == "approve":
-                # Serialize with Builder PUT. Recheck IDs under the lock before any upsert.
-                cur.execute("LOCK TABLE kg_node, kg_edge IN SHARE ROW EXCLUSIVE MODE")
+            if data["action"] != "reject":
+                if revise != ("updates" in draft_graph):
+                    return {"error": "请刷新页面并核对稿件类型和差异"}, 409
+                if not revise:
+                    cur.execute("LOCK TABLE kg_node, kg_edge IN SHARE ROW EXCLUSIVE MODE")
                 current = kg.read_graph(cur)
                 try:
-                    validate_additions(additions, {n["id"]: n["label"] for n in current["nodes"]},
-                                       [(e["id"], e["type"], e["from"], e["to"]) for e in current["edges"]],
-                                       publish=True)
+                    if revise:
+                        diff = review_diff(conn, draft_graph)
+                        nodes = {n["id"]: n for n in current["nodes"]}
+                        for change in diff:
+                            nodes[change["id"]]["props"].update(change["after"])
+                    else:
+                        validate_additions(draft_graph, {n["id"]: n["label"] for n in current["nodes"]},
+                                           [(e["id"], e["type"], e["from"], e["to"]) for e in current["edges"]],
+                                           publish=True)
+                        for key in ("nodes", "edges"):
+                            current[key].extend(draft_graph[key])
                 except ValueError as error:
                     return {"error": str(error)}, 409
-                for key in ("nodes", "edges"):
-                    current[key].extend(additions[key])
                 payload = json.dumps({"version": "0" * 64, "graph": current}, ensure_ascii=False)
                 if len(payload.encode()) > app.config["MAX_CONTENT_LENGTH"]:
                     abort(413)
-                kg.upsert_graph(cur, additions)
+                if revise:
+                    # Patch only the reviewed keys, including for legacy imports
+                    # whose stored name/subtype differ from the canonical export.
+                    for change in diff:
+                        node = nodes[change["id"]]
+                        node["props"].setdefault("name", change["name"])
+                        cur.execute("""
+                            UPDATE public.kg_node SET props=props || %s::jsonb, content=%s, embedding=NULL
+                            WHERE id=%s
+                        """, (json.dumps(change["after"]), kg.node_content(node), change["id"]))
+                else:
+                    kg.upsert_graph(cur, draft_graph)
                 status = "approved"
             cur.execute("""
                 UPDATE public.kg_mcp_draft SET status=%s, reviewer=%s, decided_at=now()

@@ -152,6 +152,8 @@
   #review-list article { padding:15px; border:1px solid var(--line); margin:12px 0; border-radius:10px }
   #review-list section { margin:10px 0; background:#f4f7fb; border-radius:6px; padding:10px; line-height:1.7 }
   #review-list section div { white-space:pre-wrap }
+  #review-list .previous { color:#566477; margin-top:4px }
+  #review-list .proposed { color:#126b56; background:#e8f6ee; border-radius:5px; padding:4px 7px; margin:4px 0 8px }
   #review-status { color:#526579 }
   #mcp-open { color:#205ebd; border-color:#cadaf5 }
   #mcp-dialog { width:min(420px,92vw); padding:22px; color:var(--text); border:0; border-radius:14px; box-shadow:0 16px 60px #14263b30 }
@@ -1396,6 +1398,20 @@ function setupReviews() {
       return `<div><b>${esc(title)}</b>　${esc(value)}</div>`;
     }).join('');
   }
+  function revisionPreview(row) {
+    if (!row.graph.updates) return '';
+    if (!row.diff) return `<p class="err">修订暂不可发布。${esc(row.conflict || '请刷新后重新核对。')}</p>`;
+    const value = v => v == null || v === '' ? '未填写' : Array.isArray(v) ? v.join('、')
+                      : typeof v === 'boolean' ? (v ? '是' : '否') : v;
+    return `<p>修订 ${row.diff.length} 个节点。通过后保留原有关联，修改的资料需重新授权 AI 访问。</p>` +
+      row.diff.map(n => {
+        const spec = LABELS[n.label];
+        return `<section><b>${esc(spec.zh)} · ${esc(n.name)}</b> (${esc(n.id)})
+          ${Object.entries(n.after).map(([k,v]) => `<div><b>${esc(spec.properties.find(p=>p.key===k)?.zh || k)}</b></div>
+            <div class="previous">原值　${esc(value(n.before[k]))}</div>
+            <div class="proposed">建议　${esc(value(v))}</div>`).join('')}</section>`;
+      }).join('');
+  }
   function render(row, reviewer) {
     const item = document.createElement('article'), {nodes, edges} = row.graph;
     const endpoint = id => {
@@ -1403,6 +1419,7 @@ function setupReviews() {
       return n ? nameOf(n) + ' (' + id + ')' : id;
     };
     item.innerHTML = `<strong>${esc(row.draft_id)}</strong> · ${esc(row.author)} · 第 ${esc(row.revision)} 版
+      ${revisionPreview(row)}
       ${nodes.map(n => {
         const spec = LABELS[n.label];
         return `<section><b>${esc(spec.zh)} · ${esc(nameOf(n))}</b> (${esc(n.id)})
@@ -1413,9 +1430,11 @@ function setupReviews() {
     if (reviewer && (demo || row.author !== account)) {
       const actions = document.createElement('footer');
       actions.innerHTML = '<button data-decision="reject" class="danger">驳回</button><button data-decision="approve" class="primary">通过并发布</button>';
+      if (row.graph.updates && !row.diff) actions.querySelector('[data-decision=approve]').remove();
       for (const btn of actions.children) btn.onclick = () => {
         if (busy || !confirm('确认' + btn.textContent + '「' + row.draft_id + '」第 ' + row.revision + ' 版？')) return;
-        update(0, {id:row.id, revision:row.revision, action:btn.dataset.decision}, nodes.find(n => n.label === 'Case')?.id);
+        const action = row.diff && btn.dataset.decision === 'approve' ? 'approve_revision' : btn.dataset.decision;
+        update(0, {id:row.id, revision:row.revision, action}, (row.diff || nodes).find(n => n.label === 'Case')?.id);
       };
       item.append(actions);
     } else item.append('等待其他审核人处理');
@@ -1439,8 +1458,8 @@ function setupReviews() {
           message = detail?.error || '稿件已变更，请重新核对。';
         } else if (res.status === 413) message = '发布后图谱过大，请先精简。';
         else if (!res.ok) throw Error();
-        else if (decision.action === 'approve') {
-          message = '已发布到园内图谱。新资料仅园内可见。';
+        else if (decision.action !== 'reject') {
+          message = '已发布到园内图谱。新增和修订的资料仅园内可见。';
           await readCloud();
           if (openSharing) {
             sharing.hidden = false;
