@@ -32,3 +32,6 @@ div{min-height:24px;color:#ac3625;font-size:13px}
 <small>编辑内容会保存到云端。请勿录入幼儿姓名、照片、健康状况等个人信息。</small>
 </main>
 </html>
+<script>
+if (location.hash.startsWith('#kg=')) document.querySelector('form').action = '/login' + location.hash;
+</script>

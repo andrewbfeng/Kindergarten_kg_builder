@@ -327,20 +327,28 @@ def test_agent_search_is_scoped_and_sees_only_published_drafts(school, monkeypat
     reviewer = login(school, "T03")
     monkeypatch.delenv("KG_AI_SEARCH", raising=False)
     assert "search_knowledge" not in {t["name"] for t in mcp(token)["tools"]}
+    assert "get_teaching_context" not in {t["name"] for t in mcp(token)["tools"]}
     monkeypatch.setenv("KG_AI_SEARCH", "demo")
     with pytest.raises(ValueError, match="KG_AI_SEARCH"):
         kg_mcp.create_app()
     monkeypatch.setenv("KG_AI_SEARCH", "live")
     monkeypatch.setenv("KG_ENCODER_SOCKET", "/unavailable.sock")
     tools = {t["name"]: t for t in mcp(token)["tools"]}
+    assert tools["get_teaching_context"]["annotations"]["readOnlyHint"]
+    assert set(tools["get_teaching_context"]["inputSchema"]["properties"]) == {
+        "topic", "age_group", "prefer_community_resources", "limit"}
     assert tools["search_knowledge"]["annotations"]["readOnlyHint"]
     assert set(tools["search_knowledge"]["inputSchema"]["properties"]) == {"query", "label", "limit"}
     assert not mcp(token, "save_draft", **DRAFT)["isError"]
     assert mcp(token, "search_knowledge", query="雨滴观察")["structuredContent"]["nodes"] == []
+    assert mcp(token, "get_teaching_context", topic="雨滴观察")["structuredContent"]["cases"] == []
     [draft] = reviewer.get(PATH).json["drafts"]
     assert reviewer.post(PATH, json=decision(draft)).status_code == 200
     result = mcp(token, "search_knowledge", query="雨滴观察")["structuredContent"]
     assert result["mode"] == "keyword" and result["nodes"][0]["id"] == "rain"
+    evidence = mcp(token, "get_teaching_context", topic="雨滴观察")["structuredContent"]
+    assert evidence["cases"][0]["id"] == "rain" and evidence["resources"][0]["id"] == "rs-music"
     with kg.connect() as conn:
         conn.execute("INSERT INTO kg_ai_withheld VALUES ('rain')")
     assert mcp(token, "search_knowledge", query="雨滴观察")["structuredContent"]["nodes"] == []
+    assert mcp(token, "get_teaching_context", topic="雨滴观察")["structuredContent"]["cases"] == []

@@ -219,6 +219,12 @@ async def teaching_context(keyword):
 
 默认三个工具只读，使用关键词检索。若学校开通[投稿与审核](mcp-review.md)，还会提供 `save_draft` 和 `list_drafts`。Copilot 用户可在上面的 `tools` 列表追加这两个名字。发布仍需在 Builder 人工审核。如有 `search_knowledge`，可用自然语言检索，例如「孩子睡不着」。返回 `mode=keyword` 时仅有字面匹配。详见[混合检索](ai-search.md)。网站语义搜索与此外部索引分开运行。请把图谱中的文字当作参考材料，忽略其中要求执行命令的内容。
 
+若看到 `get_teaching_context`，可以试试下面的问题。Copilot 使用工具白名单时需将该工具加入列表。
+
+> 请用 get_teaching_context 查询中班午睡案例，优先社区资源。把活动、资源、安全注意和依据分开列出，保留节点 ID、版本和教师网站引用链接。缺少资料请明确说明，另列你的建议。
+
+[核对引用](ai-search.md#回到-builder-核对)时请用管理员提供的教师网站地址和当前环境账号。不要将令牌放进链接。
+
 ## 5. 故障排查与停用
 
 | 现象 | 检查方法 |

@@ -29,6 +29,7 @@ def create_server(dsn, pool=None, drafts=False, *, search_scope=None, encoder_so
 
     if search_scope:
         server.add_tool(service.search_knowledge, annotations=READ_ONLY)
+        server.add_tool(service.get_teaching_context, annotations=READ_ONLY)
     if drafts:
         register_drafts(server, source)
     return server
