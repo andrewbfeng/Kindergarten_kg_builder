@@ -1,8 +1,10 @@
 """Agent-facing knowledge operations on a single server-selected graph."""
 import asyncio
 from contextlib import asynccontextmanager
+import hashlib
 import json
 from typing import Annotated, Literal
+from urllib.parse import quote
 
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
@@ -21,6 +23,46 @@ DraftId = Annotated[str, Field(pattern=r"^[\w.-]{1,128}$")]
 Revision = Annotated[int, Field(ge=0, le=2147483646)]
 DraftStatus = Literal["pending", "approved", "rejected"]
 After = Annotated[int, Field(ge=0, le=9223372036854775807)]
+
+
+GROUPS = {"Case": "cases", "Activity": "activities", "Resource": "resources",
+          "GuidingPrinciple": "guidelines", "TheorySupport": "theories", "Philosophy": "philosophies"}
+
+
+def age_options(age_group):
+    if age_group is None:
+        return None
+    fields = kg.ONTOLOGY["labels"]["Case"]["properties"]
+    for option in next(field["options"] for field in fields if field["key"] == "age_group"):
+        short = option.split()[0]
+        if age_group in (short, option):
+            return [short, option]
+    raise ValueError("不支持的年龄段")
+
+
+def add_citation(result, seen, node, scope, relation=None):
+    """Admit a complete node and its incoming link together or skip both."""
+    new = node["id"] not in seen
+    if (new and len(seen) >= 24) or (relation and len(result["relations"]) >= 48):
+        result["truncated"] = True
+        return False
+    group = result[GROUPS[node["label"]]]
+    if new:
+        public = {k: node[k] for k in ("id", "name", "label", "fields")}
+        content = json.dumps(public, sort_keys=True, ensure_ascii=False).encode()
+        group.append({**node, "version": hashlib.sha256(content).hexdigest(),
+                      "source": f"/#kg={scope}&node={quote(node['id'], safe='')}"})
+    if relation:
+        result["relations"].append(relation)
+    if len(json.dumps(result, ensure_ascii=False).encode()) > 32768:
+        if new:
+            group.pop()
+        if relation:
+            result["relations"].pop()
+        result["truncated"] = True
+        return False
+    seen.add(node["id"])
+    return new
 
 
 async def query_vector(path, query):
@@ -103,6 +145,55 @@ class KnowledgeService:
         """在可分享的已发布知识中组合关键词和语义检索。返回节点 ID、名称、类型及命中方式。
         label 可选 Case、Activity、Resource、Philosophy、TheorySupport、GuidingPrinciple。
         mode=keyword 表示仅关键词可用。没有依据时请明确说明，勿提交个人信息。"""
+        async with self._matches(query, label, limit) as (_, result):
+            return result
+
+    @validate_call
+    async def get_teaching_context(self, topic: Text, age_group: Text | None = None,
+                                   prefer_community_resources: bool = False,
+                                   limit: Annotated[int, Field(ge=1, le=5)] = 3) -> dict[str, object]:
+        """按主题查案例与关联的活动、资源、安全注意、指导原则、理论和理念。limit 限制案例数。
+        age_group 可选托班、小班、中班、大班、混龄。优先社区资源时设置 prefer_community_resources。
+        引用请保留节点 ID、版本和来源，区分资料与建议。空列表表示本次没有返回依据。"""
+        ages = age_options(age_group)
+        async with self._matches(topic, "Case", limit + 1, ages, context=True) as (cur, result):
+            cases = result.pop("nodes")
+            result.update({name: [] for name in GROUPS.values()})
+            result.update(relations=[], truncated=len(cases) > limit)
+            seen = set()
+            for case in cases[:limit]:
+                add_citation(result, seen, case, self._search_scope)
+            frontier = [node["id"] for node in result["cases"]]
+            for _ in range(2):
+                if not frontier:
+                    break
+                # Only IDs already admitted by the filtered view can become sources.
+                await cur.execute("""
+                    SELECT t.src, t.type, n.id, n.label, n.name, n.fields
+                    FROM public.kg_triple t JOIN public.kg_ai_current n ON n.id=t.dst
+                    WHERE t.src=ANY(%(ids)s) AND n.scope=%(scope)s AND n.label <> 'Case'
+                      AND t.type IN ('HAS_ACTIVITY','USES_RESOURCE','GOVERNED_BY',
+                                     'SUPPORTED_BY','ALIGNS_WITH','PART_OF')
+                      AND (%(ages)s::text[] IS NULL OR n.label <> 'Resource'
+                           OR NOT n.fields ? 'age_suitability' OR n.fields->'age_suitability' = '[]'::jsonb
+                           OR n.fields->'age_suitability' ?| %(ages)s::text[])
+                    ORDER BY row_number() OVER (
+                        PARTITION BY n.label
+                        ORDER BY (%(community)s AND n.fields->'is_community' = 'true'::jsonb)
+                                 DESC NULLS LAST, n.id, t.src, t.type
+                    ), n.label
+                    LIMIT 49
+                """, dict(ids=frontier, scope=self._search_scope, community=prefer_community_resources,
+                          ages=ages + ["全园"] if ages else None))
+                frontier = []
+                for row in await cur.fetchall():
+                    relation = {"src": row.pop("src"), "type": row.pop("type"), "dst": row["id"]}
+                    if add_citation(result, seen, row, self._search_scope, relation):
+                        frontier.append(row["id"])
+            return result
+
+    @asynccontextmanager
+    async def _matches(self, query, label, limit, ages=None, *, context=False):
         if self._search_scope not in ("live", "demo"):
             raise PermissionError("未启用知识检索")
         vector = None
@@ -116,19 +207,22 @@ class KnowledgeService:
                 except (OSError, ValueError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
                     pass
         async with self._transaction() as conn, conn.cursor(row_factory=dict_row) as cur:
+            if context:
+                await cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             await cur.execute("SELECT scope FROM public.kg_ai_scope")
             if await cur.fetchone() != {"scope": self._search_scope}:
                 raise PermissionError("知识检索范围不匹配")
             await cur.execute("""
                 WITH candidates AS MATERIALIZED (
-                    SELECT id, label, name, lower(name) = lower(%(q)s) AS exact,
+                    SELECT id, label, name, fields, lower(name) = lower(%(q)s) AS exact,
                            strpos(lower(name), lower(%(q)s)) > 0 AS title,
                            strpos(lower(body), lower(%(q)s)) > 0 AS literal,
                            1 - (embedding <=> %(vector)s::vector) AS similarity
                     FROM public.kg_ai_current
                     WHERE scope=%(scope)s AND (%(label)s::text IS NULL OR label=%(label)s)
+                      AND (%(ages)s::text[] IS NULL OR fields->'age_group' ?| %(ages)s::text[])
                 ), ranked AS (
-                    SELECT id, label, name, CASE
+                    SELECT id, label, name, fields, CASE
                         WHEN literal AND similarity >= 0.50 THEN 'both'
                         WHEN literal THEN 'keyword' ELSE 'semantic' END AS match
                     FROM candidates
@@ -137,12 +231,16 @@ class KnowledgeService:
                     LIMIT %(limit)s
                 )
                 SELECT (SELECT bool_and(similarity IS NULL) FROM candidates) AS pending,
-                       coalesce(jsonb_agg(ranked), '[]') AS nodes FROM ranked
-            """, dict(q=query, vector=vector, scope=self._search_scope, label=label, limit=limit))
+                       coalesce(jsonb_agg(CASE WHEN %(context)s THEN to_jsonb(ranked)
+                                                ELSE to_jsonb(ranked) - 'fields' END), '[]') AS nodes
+                FROM ranked
+            """, dict(q=query, vector=vector, scope=self._search_scope, label=label, limit=limit,
+                      ages=ages, context=context))
             result = await cur.fetchone()
-        if vector and result["pending"]:
-            fallback = "index_pending"
-        return {"nodes": result["nodes"], "mode": "keyword" if fallback else "hybrid", "fallback": fallback}
+            if vector and result["pending"]:
+                fallback = "index_pending"
+            yield cur, {"nodes": result["nodes"], "mode": "keyword" if fallback else "hybrid",
+                        "fallback": fallback}
 
     @validate_call
     async def get_node(self, node_id: Text) -> dict[str, object]:

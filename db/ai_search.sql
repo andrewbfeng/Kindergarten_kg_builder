@@ -26,10 +26,15 @@ WITH allowed(label, keys) AS (VALUES
     ('TheorySupport', ARRAY['key_points','tags']),
     ('GuidingPrinciple', ARRAY['level','requirement','strength','check_method'])
 ), projected AS (
-    SELECT n.id, n.label, n.name, concat_ws(E'\n', n.name, p.details) AS body
+    SELECT n.id, n.label, n.name, concat_ws(E'\n', n.name, p.details) AS body,
+           coalesce(p.fields, '{}'::jsonb) ||
+           CASE WHEN n.label = 'Resource' AND jsonb_typeof(n.props->'is_community') = 'boolean'
+                THEN jsonb_build_object('is_community', n.props->'is_community')
+                ELSE '{}'::jsonb END AS fields
     FROM public.kg_node n JOIN allowed a ON a.label = n.label
     CROSS JOIN LATERAL (
         SELECT string_agg(f.value #>> '{}', E'\n' ORDER BY f.key) AS details,
+               jsonb_object_agg(f.key, f.value) AS fields,
                bool_and(jsonb_typeof(f.value) = 'string' OR
                         (jsonb_typeof(f.value) = 'array' AND
                          NOT jsonb_path_exists(f.value, '$[*] ? (@.type() != "string")'))) AS valid
@@ -41,7 +46,7 @@ WITH allowed(label, keys) AS (VALUES
       AND NOT EXISTS (SELECT FROM public.kg_ai_withheld w WHERE w.id = n.id)
 )
 SELECT s.scope, p.id, p.label, p.name, p.body,
-       sha256(convert_to('v1:' || p.body, 'UTF8')) AS fingerprint
+       sha256(convert_to('v1:' || p.body, 'UTF8')) AS fingerprint, p.fields
 FROM projected p CROSS JOIN public.kg_ai_scope s
 WHERE char_length(p.body) <= 4096
   AND regexp_replace(normalize(p.id || E'\n' || p.body, NFKC) COLLATE "C",
@@ -51,7 +56,7 @@ WHERE char_length(p.body) <= 4096
 REVOKE ALL ON public.kg_ai_source, public.kg_ai_scope, public.kg_ai_withheld, public.kg_ai_vector FROM PUBLIC;
 
 CREATE OR REPLACE VIEW public.kg_ai_current WITH (security_barrier=true) AS
-SELECT s.scope, s.id, s.label, s.name, s.body, v.embedding
+SELECT s.scope, s.id, s.label, s.name, s.body, v.embedding, s.fields
 FROM public.kg_ai_source s LEFT JOIN public.kg_ai_vector v USING (id, fingerprint);
 
 REVOKE ALL ON public.kg_ai_current FROM PUBLIC;

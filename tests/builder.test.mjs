@@ -899,3 +899,67 @@ test('MCP review shows safe previews, checks revisions and refreshes only after 
     assert.ok(!await dialog.isVisible());
   } finally { await browser.close(); }
 });
+
+test('teaching citations resolve only in the signed-in graph without writing', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const html = await readFile(join(ROOT, 'builder/index.html'), 'utf8');
+    const nodes = [{id:'春&风', label:'Case', props:{name:'春天户外观察'}}];
+    const methods = [];
+    await page.route('https://kg.test/', route => route.fulfill({
+      contentType:'text/html', body:html.replace('<body>', '<body data-cloud="true" data-account="T01">')
+    }));
+    await page.route('https://kg.test/api/graph', route => {
+      methods.push(route.request().method());
+      return route.fulfill({json:{version:'v1', graph:{nodes,edges:[]}}});
+    });
+    const id = encodeURIComponent(nodes[0].id);
+    await page.goto('https://kg.test/#kg=live&node='+id);
+    await page.waitForSelector('#detail h2', {timeout:2000});
+    assert.equal(await page.innerText('#detail h2'), nodes[0].props.name);
+    await page.goto('https://kg.test/#kg=demo&node='+id);
+    await page.waitForSelector('#detail .err', {timeout:2000});
+    assert.equal(await page.locator('#detail h2').count(), 0);
+    assert.match(await page.innerText('#detail'), /图谱不符/);
+    await page.goto('https://kg.test/#kg=live&node=removed');
+    await page.getByText(/未找到引用/).waitFor({timeout:2000});
+    assert.deepEqual(methods, ['GET']);
+  } finally { await browser.close(); }
+});
+
+test('a citation survives login without sending the node ID to the server', async () => {
+  const {createServer} = await import('node:http');
+  const login = await readFile(join(ROOT, 'web/login.html'), 'utf8');
+  const html = await readFile(join(ROOT, 'builder/index.html'), 'utf8');
+  const requests = [];
+  let loggedIn = false;
+  // Playwright route handlers skip the redirected GET. Exercise a real HTTP 303.
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    requests.push([req.url, body]);
+    if (req.url === '/login' && req.method === 'POST') {
+      loggedIn = true;
+      res.writeHead(303, {Location:'/'});
+      return res.end();
+    }
+    if (req.url === '/api/graph') {
+      const nodes = [{id:'ref123', label:'Case', props:{name:'树叶拓印'}}];
+      return res.end(JSON.stringify({version:'v1',graph:{nodes,edges:[]}}));
+    }
+    res.setHeader('Content-Type', 'text/html;charset=utf-8');
+    res.end(loggedIn ? html.replace('<body>', '<body data-cloud="true" data-account="DEMO">') : login);
+  });
+  const browser = await chromium.launch();
+  try {
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const page = await browser.newPage();
+    await page.goto('http://127.0.0.1:'+server.address().port+'/#kg=demo&node=ref123');
+    await page.fill('#password', 'example');
+    await page.click('form button');
+    await page.waitForSelector('#detail h2', {timeout:2500});
+    assert.equal(await page.innerText('#detail h2'), '树叶拓印');
+    assert.doesNotMatch(JSON.stringify(requests), /ref123/);
+  } finally { server.close(); await browser.close(); }
+});

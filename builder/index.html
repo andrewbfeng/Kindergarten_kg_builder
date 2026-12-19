@@ -345,6 +345,7 @@ async function readCloud() {
     syncNote('已同步到云端');
     resize(); ensurePositions(); reheat(0.6); refresh();
     if (!before) { for (let i=0; i<300; i++) tick(); fit(); }
+    if (!before) openCitation();
   } catch { if (!busy()) syncFailed(0); }
   finally { reading = false; }
 }
@@ -589,6 +590,20 @@ document.getElementById('z-fit').onclick = fit;
 window.addEventListener('resize', resize);
 
 function select(id) { selectedId = id; renderDetail(); }
+
+function openCitation() {
+  if (!revision || schemaMode) return;
+  const ref = new URLSearchParams(location.hash.slice(1));
+  if (!ref.has('node')) return;
+  const id = ref.get('node');
+  const sameGraph = ref.get('kg') === (demo ? 'demo' : 'live');
+  if (sameGraph && nodeById(id)) return select(id);
+  select(null);
+  const notice = document.createElement('p');
+  notice.className = 'err';
+  notice.textContent = sameGraph ? '未找到引用的节点，请核对资料是否已更新。' : '当前图谱与引用图谱不符，请核对登录账号。';
+  document.getElementById('detail').prepend(notice);
+}
 
 /* ------------------------------------------------------------ side panels */
 function renderLegend() {
@@ -1370,6 +1385,7 @@ if (cloud) {
   window.addEventListener('beforeunload', e => {
     if (dirty) { e.preventDefault(); e.returnValue = ''; }
   });
+  window.addEventListener('hashchange', openCitation);
   window.addEventListener('pageshow', e => { if (e.persisted) reloadCloud(); });
   new ResizeObserver(resize).observe(document.getElementById('stage'));
   readCloud();

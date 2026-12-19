@@ -1,5 +1,6 @@
 """The opt-in Agent index must never reuse a website vector or private text."""
 import asyncio
+import json
 import os
 import socketserver
 import threading
@@ -289,3 +290,140 @@ def test_two_actual_databases_never_cross_read(graph, monkeypatch, encoder):
     for dsn, scope, expected in [(live, "live", "school"), (demo, "demo", "demo")]:
         service = KnowledgeService(dsn, search_scope=scope, encoder_socket=path)
         assert [n["id"] for n in asyncio.run(service.search_knowledge("睡不着"))["nodes"]] == [expected]
+
+
+def test_context_fields_use_only_the_filtered_projection(graph):
+    add(graph, "spring", "春天", purpose="观察", age_group=["中班 4-5"], teacher="张老师")
+    add(graph, "park", "公园", "Resource", is_community=True, safety_notes="远离水边", owner="李老师")
+    add(graph, "invalid", "果园", "Resource", is_community="private")
+    add(graph, "unsafe", "操场", "Resource", safety_notes="电话 13800000000")
+    fields = dict(graph.execute("SELECT id, fields FROM kg_ai_current").fetchall())
+    assert fields == {"spring": {"purpose": "观察", "age_group": ["中班 4-5"]},
+                      "park": {"is_community": True, "safety_notes": "远离水边"},
+                      "invalid": {}}
+
+
+def context(topic="春天", **options):
+    from knowledge import KnowledgeService
+    service = KnowledgeService(kg.DSN, search_scope="live")
+    return asyncio.run(service.get_teaching_context(topic, **options))
+
+
+def test_context_filters_before_limit_and_versions_only_public_content(graph):
+    add(graph, "a", "春天", age_group=["小班 3-4"])
+    add(graph, "b", "春天散步", age_group=["中班 4-5"], purpose="找花", teacher="private")
+    add(graph, "c", "春天唱歌")
+    result = context(age_group="中班", limit=1)
+    assert result["mode"] == "keyword" and result["fallback"] == "encoder_unavailable"
+    [case] = result["cases"]
+    assert case["id"] == "b" and case["name"] == "春天散步" and case["match"] == "keyword"
+    assert case["fields"] == {"purpose": "找花", "age_group": ["中班 4-5"]}
+    assert case["source"] == "/#kg=live&node=b" and case["version"]
+    assert not result["truncated"] and "private" not in str(result)
+    graph.execute("UPDATE kg_node SET props=props || '{\"teacher\":\"王老师\"}' WHERE id='b'")
+    assert context(age_group="中班 4-5")["cases"] == [case]
+    graph.execute("UPDATE kg_node SET props=props || '{\"purpose\":\"找树\"}' WHERE id='b'")
+    assert context(age_group="中班")["cases"][0]["version"] != case["version"]
+    for empty in [context(age_group="大班"), context("不存在")]:
+        for key in ("cases", "activities", "resources", "guidelines", "theories", "philosophies", "relations"):
+            assert empty[key] == []
+    for args in (dict(limit=0), dict(limit=6), dict(age_group="初三"), dict(topic=" ")):
+        with pytest.raises(ValueError):
+            context(**args)
+
+
+def link(conn, source, kind, target):
+    conn.execute("""INSERT INTO kg_edge(id,src,type,dst,props)
+                    VALUES (%s,%s,%s,%s,'{"note":"private link"}')""",
+                 (f"{source}-{kind}-{target}", source, kind, target))
+
+
+def test_context_walks_two_visible_outgoing_hops_and_preserves_evidence(graph):
+    add(graph, "c", "春天", age_group=["中班 4-5"])
+    add(graph, "other", "雨天")
+    add(graph, "walk", "找春天", "Activity", question="嫩芽在哪里？", dialogue="private")
+    add(graph, "a", "园内花坛", "Resource", is_community=False)
+    add(graph, "z", "公园", "Resource", is_community=True, safety_notes="结伴观察", location="private")
+    add(graph, "t", "自然学习", "TheorySupport", key_points="主动观察")
+    add(graph, "g", "出行要求", "GuidingPrinciple", requirement="结伴")
+    add(graph, "parent", "上级文件", "GuidingPrinciple")
+    add(graph, "third", "三级资料", "GuidingPrinciple")
+    add(graph, "secret", "private", "Resource")
+    add(graph, "hidden", "不可达", "Philosophy")
+    add(graph, "unsafe", "张老师的记录", "Activity")
+    graph.execute("INSERT INTO kg_ai_withheld VALUES ('secret')")
+    link(graph, "c", "HAS_ACTIVITY", "walk")
+    link(graph, "c", "HAS_ACTIVITY", "unsafe")
+    for key in ("a", "z", "secret"):
+        link(graph, "c", "USES_RESOURCE", key)
+    link(graph, "secret", "ALIGNS_WITH", "hidden")
+    link(graph, "other", "USES_RESOURCE", "z")
+    link(graph, "c", "SUPPORTED_BY", "t")
+    link(graph, "z", "SUPPORTED_BY", "t")
+    link(graph, "c", "GOVERNED_BY", "g")
+    link(graph, "g", "PART_OF", "parent")
+    link(graph, "parent", "PART_OF", "g")
+    link(graph, "parent", "PART_OF", "third")
+    result = context(age_group="中班", prefer_community_resources=True)
+    assert [n["id"] for n in result["resources"]] == ["z", "a"]
+    assert result["resources"][0]["fields"] == {"is_community": True, "safety_notes": "结伴观察"}
+    assert result["activities"][0]["fields"] == {"question": "嫩芽在哪里？"}
+    assert [n["id"] for n in result["guidelines"]] == ["g", "parent"]
+    assert [n["id"] for n in result["theories"]] == ["t"]
+    assert result["philosophies"] == []
+    assert {r["src"] for r in result["relations"] if r["dst"] == "t"} == {"c", "z"}
+    assert all(set(r) == {"src", "type", "dst"} for r in result["relations"])
+    assert not any(term in str(result) for term in ("private", "other", "secret", "hidden", "unsafe", "third"))
+    assert not result["truncated"]
+    assert [r["id"] for r in context()["resources"]] == ["a", "z"]
+
+
+def test_context_bounds_size_and_never_leaves_dangling_references(graph):
+    add(graph, "c", "春天")
+    for i in range(60):
+        key = f"park{i:02}"
+        add(graph, key, "公园", "Resource", is_community=i == 59)
+        link(graph, "c", "USES_RESOURCE", key)
+    small = context(prefer_community_resources=True)
+    assert small["resources"][0]["id"] == "park59"
+    assert small["truncated"] and len(small["resources"]) <= 23
+    graph.execute("""UPDATE kg_node SET props=jsonb_build_object('description',repeat('花',3900))
+                     WHERE label='Resource'""")
+    large = context()
+    assert large["truncated"] and large["resources"]
+    assert len(json.dumps(large, ensure_ascii=False).encode()) <= 32768
+    assert {r["dst"] for r in large["relations"]} == {n["id"] for n in large["resources"]}
+    graph.execute("UPDATE kg_node SET props=jsonb_build_object('purpose',repeat('花',3900)) WHERE id='c'")
+    for i in range(4):
+        add(graph, f"c{i}", "春天", purpose="树" * 3900)
+    roots = context(limit=5)
+    assert roots["truncated"] and len(json.dumps(roots, ensure_ascii=False).encode()) <= 32768
+
+
+def test_context_hidden_after_withdrawal_and_resource_age_conflicts(graph):
+    add(graph, "c", "春天", age_group=["中班 4-5"])
+    for name, ages in (("one", ["全园"]), ("two", ["大班 5-6"]), ("three", ["中班 4-5"])):
+        add(graph, name, "公园", "Resource", age_suitability=ages)
+        link(graph, "c", "USES_RESOURCE", name)
+    assert [n["id"] for n in context(age_group="中班")["resources"]] == ["one", "three"]
+    graph.execute("INSERT INTO kg_ai_withheld VALUES ('c')")
+    assert not context()["cases"] and not context()["relations"]
+
+
+def test_context_hybrid_scope_checks_and_single_encoder_call(graph, encoder):
+    from knowledge import KnowledgeService
+    import search_service
+
+    path, model = encoder
+    add(graph, "nap", "午睡", age_group=["小班 3-4"])
+    add(graph, "music", "音乐", "Resource")
+    link(graph, "nap", "USES_RESOURCE", "music")
+    search_service.index_agent_documents(graph, "live", model)
+    model.calls.clear()
+    service = KnowledgeService(kg.DSN, search_scope="live", encoder_socket=path)
+    result = asyncio.run(service.get_teaching_context("睡不着", age_group="小班"))
+    assert result["cases"][0]["match"] == "semantic" and result["resources"][0]["id"] == "music"
+    assert result["mode"] == "hybrid" and len(model.calls) == 1
+    for scope in (None, "demo"):
+        with pytest.raises(PermissionError):
+            asyncio.run(KnowledgeService(kg.DSN, search_scope=scope).get_teaching_context("午睡"))
