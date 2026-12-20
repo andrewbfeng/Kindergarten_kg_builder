@@ -1365,3 +1365,110 @@ test('AI guide resets stale copy feedback and keeps the active client clear on r
     assert.match(await page.getByLabel('客户端名称').getAttribute('placeholder'),/DeepSeek Harness/);
   } finally { await browser.close(); }
 });
+
+test('AI guide gives Qwen Go an actionable setup task without opening manual settings', async () => {
+  const browser = await chromium.launch();
+  try {
+    const {page,requests} = await openGuide(browser);
+    await page.getByLabel('选择助手').selectOption('qwen');
+    await page.getByLabel('操作系统').selectOption('macOS');
+    await page.evaluate(() => { navigator.clipboard.writeText = async text => { window.copy = text; }; });
+    const send = page.getByRole('button',{name:'复制给 AI',exact:true});
+    assert.ok(await send.isVisible(), 'Teachers should see a direct copy action');
+    assert.ok(!await page.isVisible('#agent-config'));
+    await send.click();
+    const task = await page.evaluate(() => window.copy);
+    assert.match(task,/^请.*配置.*验证.*MCP/);
+    for (const term of ['Qwen Go','macOS','DEMO','https://kg.test:8443/mcp','Streamable HTTP',
+      'Bearer','已有','密钥栏','不要在聊天','证书','只读','search_nodes','午睡','节点 ID','下一步']) {
+      assert.ok(task.includes(term),term);
+    }
+    assert.doesNotMatch(task,/Authorization:|<从安全存储读取>|kg_/);
+    assert.match(await page.innerText('#agent-guide'),/已复制.*粘贴.*发送/);
+    await page.getByText('预览指令').click();
+    assert.equal(await page.textContent('#agent-task'),task);
+    assert.deepEqual(requests,['GET']);
+  } finally { await browser.close(); }
+});
+
+test('AI guide exposes only the task for manual copying when the clipboard is blocked', async () => {
+  const browser = await chromium.launch();
+  try {
+    const {page} = await openGuide(browser);
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = async () => { throw new Error('denied'); };
+    });
+    await page.getByRole('button',{name:'复制给 AI'}).click();
+    assert.match(await page.innerText('#agent-feedback'),/复制失败.*不要.*粘贴.*手动复制/);
+    assert.ok(await page.isVisible('#agent-task'));
+    assert.match(await page.textContent('#agent-task'),/^请帮我配置/);
+    assert.ok(!await page.isVisible('#agent-config'));
+  } finally { await browser.close(); }
+});
+
+test('AI guide never includes a token or client data in the task and clears unsafe paste advice', async () => {
+  const browser = await chromium.launch();
+  try {
+    const {page} = await openGuide(browser,'T01');
+    const secret = 'kg_'+'z'.repeat(43);
+    await page.route('**/api/agent-clients', route => route.fulfill({status:201,json:{token:secret}}));
+    await page.evaluate(() => { navigator.clipboard.writeText = async text => { window.copy = text; }; });
+    const copyTask = page.getByRole('button',{name:'复制给 AI'});
+    await page.getByLabel('客户端名称').fill('私人电脑');
+    await copyTask.click();
+    await page.getByText('创建令牌').click();
+    await page.getByText(secret,{exact:true}).waitFor();
+    assert.equal(await page.textContent('#agent-feedback'),'');
+    await copyTask.click();
+    const task = await page.evaluate(() => window.copy);
+    assert.match(task,/正式库/);
+    assert.match(task,/https:\/\/kg.test:8443\/mcp-live\n/);
+    assert.doesNotMatch(task,/T01|私人电脑|kg_|DEMO/);
+    await page.getByRole('button',{name:'复制令牌'}).click();
+    assert.equal(await page.evaluate(() => window.copy),secret);
+    assert.equal(await page.textContent('#agent-feedback'),'');
+    assert.match(await page.innerText('#mcp-status'),/不要.*聊天/);
+  } finally { await browser.close(); }
+});
+
+test('AI guide ignores a delayed task copy result after the teacher switches clients', async () => {
+  const browser = await chromium.launch();
+  try {
+    const {page} = await openGuide(browser);
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = () => new Promise(resolve => { window.finishCopy = resolve; });
+    });
+    await page.getByRole('button',{name:'复制给 AI'}).click();
+    await page.getByLabel('选择助手').selectOption('workbuddy');
+    await page.evaluate(() => window.finishCopy());
+    assert.equal(await page.textContent('#agent-feedback'),'');
+  } finally { await browser.close(); }
+});
+
+test('AI guide tailors the task to each client and OS without carrying over a prior choice', async () => {
+  const browser = await chromium.launch();
+  try {
+    const {page,requests} = await openGuide(browser);
+    await page.evaluate(() => { navigator.clipboard.writeText = async text => { window.copy = text; }; });
+    for (const [agent,name,hint] of [
+      ['qwen','Qwen Go','自定义工具'],['deepseek','DeepSeek Harness','运行框架'],
+      ['workbuddy','腾讯 WorkBuddy','stdio'],['custom','教育局自研 Agent','服务端'],
+      ['codex','Codex','--bearer-token-env-var']
+    ]) {
+      await page.getByLabel('选择助手').selectOption(agent);
+      for (const os of ['Windows','macOS']) {
+        await page.getByLabel('操作系统').selectOption(os);
+        await page.getByRole('button',{name:'复制给 AI'}).click();
+        const task = await page.evaluate(() => window.copy);
+        assert.ok(task.includes(name) && task.includes(hint),name);
+        assert.ok(task.includes(os));
+        assert.ok(task.includes(os==='Windows'?'Windows 凭据管理器':'macOS 钥匙串'));
+        assert.ok(!task.includes(os==='Windows'?'macOS':'Windows'));
+        if (agent!=='qwen') assert.ok(!task.includes('Qwen Go'));
+        assert.match(task,/实际调用只读工具 search_nodes/);
+        assert.ok(await page.locator('#mcp-dialog').evaluate(el => el.scrollWidth <= el.clientWidth));
+      }
+    }
+    assert.deepEqual(requests,['GET']);
+  } finally { await browser.close(); }
+});

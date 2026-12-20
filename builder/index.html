@@ -168,6 +168,10 @@
   .agent-select { display:grid; grid-template-columns:2fr 1fr; gap:10px }
   .agent-select label { min-width:0; font-weight:600 }
   #agent-guide p { margin:8px 0 }
+  #agent-task-copy { width:100%; padding:9px; font-weight:600 }
+  #agent-guide #agent-task { font:inherit; max-height:32vh; overflow:auto }
+  #agent-guide .small { color:#526579 }
+  #agent-grant { margin:16px 0 4px; font-size:15px }
   #agent-guide summary { cursor:pointer; font-weight:600; color:#205ebd; padding-top:6px }
   #agent-guide pre { padding:10px; background:white; border-radius:6px; white-space:pre-wrap; font:13px/1.5 monospace; user-select:all }
   #agent-feedback { color:#126b56 }
@@ -313,10 +317,17 @@
       </label>
       <label>操作系统<select id="agent-os"><option>Windows</option><option>macOS</option></select></label>
     </div>
-    <p id="agent-note"></p>
-    <div class="agent-line"><div>MCP · <code id="agent-endpoint"></code></div><button id="agent-url-copy">复制地址</button></div>
+    <p id="agent-how"></p>
+    <button id="agent-task-copy" class="primary">复制给 AI</button>
+    <div id="agent-feedback" role="status"></div>
     <details>
-      <summary>查看配置步骤</summary>
+      <summary>预览指令</summary>
+      <pre id="agent-task"></pre>
+    </details>
+    <div class="agent-line"><div>MCP · <code id="agent-endpoint"></code></div><button class="small" id="agent-url-copy">复制地址</button></div>
+    <details>
+      <summary>手动设置 · 查看配置步骤</summary>
+      <p id="agent-note"></p>
       <p id="agent-steps"></p>
       <pre id="agent-config"></pre>
       <button id="agent-config-copy">复制配置模板</button>
@@ -336,8 +347,8 @@
         <li>证书报错请停止连接并联系管理员。切勿把令牌发给 AI。</li>
       </ul>
     </details>
-    <div id="agent-feedback" role="status"></div>
   </section>
+  <div id="agent-grant" hidden><strong>AI 提示需要令牌时</strong>，在下方填写客户端名称，保留「查询共享知识」。令牌只填安全输入框，切勿发到聊天里。</div>
   <code id="mcp-value" hidden></code>
   <p id="mcp-status" role="status"></p>
   <div id="client-panel"></div>
@@ -1565,7 +1576,22 @@ function setupAgentGuide() {
   const guide = document.getElementById('agent-guide');
   const choice = document.getElementById('agent-choice'), os = document.getElementById('agent-os');
   const feedback = document.getElementById('agent-feedback');
+  const task = document.getElementById('agent-task');
+  let copyId = 0;
+  function clearFeedback() {
+    copyId++;
+    feedback.textContent = '';
+  }
   const endpoint = document.getElementById('agent-endpoint'), config = document.getElementById('agent-config');
+  const variable = demo ? 'KG_MCP_TOKEN' : 'KG_LIVE_MCP_TOKEN';
+  const name = demo ? 'kindergarten' : 'kindergarten-live';
+  const hints = {
+    codex:'若使用 Codex CLI，请检查 codex mcp list，新增时使用 --bearer-token-env-var ' + variable + '，确认当前进程可安全读取该变量。',
+    qwen:'请先判断我正在使用的千问版本是否允许添加自定义工具，不要把百炼后台的能力当作当前客户端的能力。',
+    workbuddy:'请核对 WorkBuddy 是否支持远程 MCP。若仅支持 stdio，说明所需的安全转接条件，不要自行安装程序。',
+    deepseek:'请检查 DeepSeek 所在运行框架能否注册远程 MCP。只有函数调用能力时，请说明维护者需要做什么。',
+    custom:'请检查学校应用是否支持在服务端接入 MCP 和托管凭据。需要管理员权限时，请给我可转交的说明。'
+  };
   const notes = {
     codex:'Codex CLI 支持远程 MCP。先用 codex mcp list 检查已有配置，已连接时无需重复添加。',
     qwen:'千问普通客户端需核对自定义工具权限。百炼智能体需另查工作空间的 MCP 与密钥托管能力。',
@@ -1578,36 +1604,54 @@ function setupAgentGuide() {
   endpoint.textContent = location.origin + (demo ? '/mcp' : '/mcp-live');
   function render() {
     const codex = choice.value === 'codex', windows = os.value === 'Windows';
+    const assistant = choice.value === 'qwen' ? '千问（含 Qwen Go）' : choice.selectedOptions[0].textContent;
+    const vault = windows ? 'Windows 凭据管理器' : 'macOS 钥匙串';
+    document.getElementById('agent-how').textContent = '复制指令，粘贴到 ' + assistant + ' 的对话里发送。指令不含令牌。';
+    task.textContent = [
+      '请帮我配置并验证幼儿园知识库的远程 MCP 连接。请直接开始，遇到需要我操作的步骤再暂停。',
+      '客户端为 ' + assistant + '，系统为 ' + os.value + '。目标为' + (demo ? ' DEMO 演示库' : '正式库') + '，仅连接以下地址，使用 Streamable HTTP 和 Bearer 认证。',
+      endpoint.textContent,
+      '1. ' + hints[choice.value] + ' 检查已有连接和操作权限。能安全配置时，复用同地址的连接或新增 ' + name + '，不覆盖其他配置。证书异常请停止。',
+      '2. 这条消息不含令牌。需要凭据时，请先准备好安全输入入口，再引导我回到「连接 AI 助手」创建只读令牌，由我本人填入客户端密钥栏或客户端支持的 ' + vault + '。不要在聊天中索取或展示令牌，也不要写入明文配置或日志。没有安全入口请停止。',
+      '3. 连接后列出工具，实际调用只读工具 search_nodes，参数为 {"query":"午睡","label":"Case","limit":1}。报告工具调用结果和首条案例名称、节点 ID。空结果请如实说明，不投稿、不改数据。',
+      '4. 如果不能自动配置、不能安全输入令牌或验证失败，请说清卡在哪一步，给出当前版本可行的下一步。不确定入口时请问我版本，不要猜菜单。未经实际调用验证，请勿声称已连通。'
+    ].join('\n');
     const api = document.getElementById('agent-api');
     api.hidden = !demo || !['deepseek','custom'].includes(choice.value);
     document.getElementById('agent-request').textContent = api.hidden ? '' :
       'POST ' + location.origin + '/api/v1/knowledge/search\nAuthorization: Bearer <从安全存储读取>\n'
       + 'Content-Type: application/json\n\n{"query":"午睡","label":"Case"}';
-    feedback.textContent = '';
+    clearFeedback();
     const input = document.querySelector('#client-panel input[name="client"]');
     if (input) input.placeholder = clientExample();
     document.getElementById('agent-note').textContent = (codex ? '' : '待实测 · ') + notes[choice.value];
     const steps = document.getElementById('agent-steps');
     if (codex) {
       steps.textContent = '在' + (windows ? ' PowerShell' : '终端 zsh') + ' 逐行运行。首行仅首次执行，第二行提示时粘贴令牌。请从同一终端启动 codex。';
-      const variable = demo ? 'KG_MCP_TOKEN' : 'KG_LIVE_MCP_TOKEN';
-      const name = demo ? 'kindergarten' : 'kindergarten-live';
       config.textContent = "codex mcp add " + name + " --url '" + endpoint.textContent + "' --bearer-token-env-var " + variable + '\n'
         + (windows ? "$env:" + variable + " = [System.Net.NetworkCredential]::new('', (Read-Host '粘贴令牌' -AsSecureString)).Password"
           : "read -rs '" + variable + "?粘贴令牌后按回车' && export " + variable);
     } else {
-      steps.textContent = '按对应字段填写，模板仅供对照。令牌单独存入密钥栏或' + (windows ? ' Windows 凭据管理器' : ' macOS 钥匙串') + '。没有安全存储方式时请停止。';
+      steps.textContent = '下方是手动填写的字段，发到对话请用上方「复制给 AI」。令牌单独存入密钥栏或 ' + vault + '。没有安全存储方式时请停止。';
       config.textContent = 'MCP · Streamable HTTP\n' + endpoint.textContent + '\nAuthorization: Bearer <从安全存储读取>';
     }
   }
   function copy(button, source) {
     document.getElementById(button).onclick = async () => {
+      clearFeedback();
+      const id = copyId;
       try {
         await navigator.clipboard.writeText(source.textContent);
-        feedback.textContent = '已复制，不含令牌。';
-      } catch { feedback.textContent = '请选中文字手动复制。'; }
+        if (id !== copyId) return;
+        feedback.textContent = source === task ? '已复制指令。粘贴后请核对开头为“请帮我配置”，再发送。' : '已复制，不含令牌。';
+      } catch {
+        if (id !== copyId) return;
+        if (source === task) task.closest('details').open = true;
+        feedback.textContent = '复制失败，请不要直接粘贴剪贴板里的内容。请选中文字手动复制。';
+      }
     };
   }
+  copy('agent-task-copy', task);
   copy('agent-url-copy', endpoint);
   copy('agent-config-copy', config);
   copy('agent-request-copy', document.getElementById('agent-request'));
@@ -1615,7 +1659,7 @@ function setupAgentGuide() {
   choice.onchange = os.onchange = render;
   render();
   return () => {
-    feedback.textContent = '';
+    clearFeedback();
     for (const details of guide.querySelectorAll('details')) details.open = false;
   };
 }
@@ -1638,6 +1682,7 @@ function setupMcpToken() {
     actions.append(b);
   }
   function show(message, text = '') {
+    document.getElementById('agent-grant').hidden = true;
     status.textContent = message;
     value.textContent = text;
     value.hidden = !text;
@@ -1649,7 +1694,7 @@ function setupMcpToken() {
   if (named) {
     open.textContent = document.getElementById('mcp-title').textContent = '连接 AI 助手';
     document.getElementById('mcp-scope').textContent = (demo ? 'DEMO 共用账号 · 所有人都能管理本账号的授权。' : account + ' · 正式图谱。')
-      + '每台设备单独授权，优先只读。先复制配置，再单独复制令牌。';
+      + '先把配置指令发给 AI。';
     if (location.protocol === 'https:' && /^[a-z0-9.\-:\[\]]+$/i.test(location.host)) resetGuide = setupAgentGuide();
   }
   const panel = document.getElementById('client-panel');
@@ -1673,6 +1718,7 @@ function setupMcpToken() {
       if (id !== sequence) return;
       if (body.token) return reveal(id, body.token);
       show(body.clients.length ? '客户端授权 · 连接情况请在助手中试问验证' : '还没有独立授权');
+      document.getElementById('agent-grant').hidden = false;
       for (const grant of body.clients) {
         const row = document.createElement('div');
         const details = document.createElement('div');
@@ -1713,11 +1759,13 @@ function setupMcpToken() {
     }
   }
   function reveal(id, token) {
+    resetGuide?.();
     show('完整令牌仅显示一次。请复制到 AI 客户端的安全设置中，关闭后无法再次查看。', token);
     button('复制令牌', 'primary', async () => {
+      resetGuide?.();
       try {
         await navigator.clipboard.writeText(value.textContent);
-        if (id === sequence) status.textContent = '已复制。请妥善保管，关闭后无法再次查看。';
+        if (id === sequence) status.textContent = '已复制令牌。只粘贴到安全输入框，不要发到聊天里。关闭后无法再次查看。';
       } catch {
         if (id === sequence) status.textContent = '请选中上方令牌手动复制，关闭后无法再次查看。';
       }
