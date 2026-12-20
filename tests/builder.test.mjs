@@ -1194,3 +1194,174 @@ test('named client defaults to read only and revokes one grant on mobile', async
     assert.deepEqual(clients,[]);
   } finally { await browser.close(); }
 });
+
+async function openGuide(browser, account = 'DEMO', origin = 'https://kg.test:8443') {
+  const page = await browser.newPage({viewport:{width:360,height:760}});
+  page.setDefaultTimeout(2500);
+  const html = await readFile(join(ROOT,'builder/index.html'),'utf8');
+  const flags = '<body data-cloud="true" data-account="' + account + '" data-mcp="true" data-clients="true" data-reviews="true">';
+  await page.route(origin+'/', route => route.fulfill({contentType:'text/html',body:html.replace('<body>', flags)}));
+  await page.route(origin+'/api/graph', route => route.fulfill({json:{version:'1',graph:{nodes:[],edges:[]}}}));
+  const requests = [];
+  await page.route(origin+'/api/agent-clients', route => {
+    requests.push(route.request().method());
+    return route.fulfill({json:{clients:[]}});
+  });
+  await page.goto(origin+'/');
+  await page.click('#mcp-open');
+  if (origin.startsWith('https:')) await page.getByLabel('客户端名称').waitFor();
+  return {page, requests};
+}
+
+test('AI guide uses the current HTTPS origin and account and never issues a token on selection', async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const account of ['DEMO','T01']) {
+      const {page,requests} = await openGuide(browser,account);
+      assert.equal(await page.textContent('#mcp-open'),'连接 AI 助手');
+      const agent = page.getByLabel('选择助手');
+      assert.deepEqual(await agent.locator('option').allTextContents(),
+        ['Codex','Qwen（千问）','DeepSeek Harness','腾讯 WorkBuddy','教育局自研 Agent']);
+      await page.getByLabel('客户端名称').fill('教研室电脑');
+      for (const name of ['codex','qwen','deepseek','workbuddy','custom']) {
+        await agent.selectOption(name);
+        assert.equal(await page.textContent('#agent-endpoint'),'https://kg.test:8443/mcp'+(account==='DEMO'?'':'-live'));
+        assert.equal(await page.getByLabel('客户端名称').inputValue(),'教研室电脑');
+        assert.equal(await page.getByLabel('授权范围').inputValue(),'read');
+        assert.ok(await page.locator('#mcp-dialog').evaluate(el => el.scrollWidth <= el.clientWidth));
+      }
+      assert.deepEqual(requests,['GET']);
+    }
+    const {page} = await openGuide(browser,'DEMO','http://kg.test');
+    assert.match(await page.innerText('#mcp-dialog'),/HTTPS/);
+    assert.ok(!await page.isVisible('#agent-endpoint'));
+  } finally { await browser.close(); }
+});
+
+test('AI guide copies credential-free settings for each host and platform', async () => {
+  const browser = await chromium.launch();
+  try {
+    const {page} = await openGuide(browser);
+    await page.evaluate(() => {
+      window.copies = [];
+      navigator.clipboard.writeText = async text => window.copies.push(text);
+    });
+    const select = name => page.getByLabel('选择助手').selectOption(name);
+    const template = async () => {
+      await page.getByRole('button',{name:'复制配置模板'}).click();
+      return page.evaluate(() => window.copies.at(-1));
+    };
+    await page.getByRole('button',{name:'复制地址'}).click();
+    assert.equal(await page.evaluate(() => window.copies[0]),'https://kg.test:8443/mcp');
+    await page.getByText('查看配置步骤').click();
+    for (const os of ['Windows','macOS']) {
+      await page.getByLabel('操作系统').selectOption({label:os});
+      const config = await template();
+      assert.match(config,/codex mcp add .*--url 'https:\/\/kg.test:8443\/mcp' --bearer-token-env-var KG_MCP_TOKEN/);
+      assert.match(config,os==='Windows'?/Read-Host .* -AsSecureString/:/read -rs .*&& export KG_MCP_TOKEN/);
+      assert.ok(!config.includes('kg_'));
+    }
+    for (const [agent,check] of [['qwen',/普通客户端.*百炼/],['workbuddy',/WorkBuddy.*版本/],
+      ['deepseek',/运行框架/],['custom',/服务端/]]) {
+      await select(agent);
+      assert.match(await page.innerText('#agent-guide'),check);
+      assert.match(await page.innerText('#agent-guide'),/待实测/);
+      const config = await template();
+      assert.match(config,/Streamable HTTP/);
+      assert.match(config,/Bearer/);
+      assert.doesNotMatch(config,/codex|kg_/);
+      assert.ok(await page.locator('#mcp-dialog').evaluate(el => el.scrollWidth <= el.clientWidth));
+    }
+    await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw Error(); }; });
+    await page.getByRole('button',{name:'复制地址'}).click();
+    assert.match(await page.innerText('#agent-guide'),/手动复制/);
+  } finally { await browser.close(); }
+});
+
+test('AI guide provides a conditional read-only API handoff only for DEMO developers', async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const account of ['DEMO','T01']) {
+      const {page} = await openGuide(browser,account);
+      await page.getByText('查看配置步骤').click();
+      for (const agent of ['deepseek','custom','qwen','workbuddy','codex']) {
+        await page.getByLabel('选择助手').selectOption(agent);
+        const api = account==='DEMO' && ['deepseek','custom'].includes(agent);
+        assert.equal(await page.isVisible('#agent-api'),api);
+        if (api) {
+          assert.match(await page.innerText('#agent-api'),/管理员.*开通.*只读/);
+          await page.evaluate(() => { navigator.clipboard.writeText = async text => { window.copy = text; }; });
+          await page.getByRole('button',{name:'复制 API 示例'}).click();
+          const copy = await page.evaluate(() => window.copy);
+          assert.match(copy,/POST https:\/\/kg.test:8443\/api\/v1\/knowledge\/search/);
+          assert.match(copy,/Authorization: Bearer </);
+          assert.deepEqual(JSON.parse(copy.split('\n').at(-1)),{query:'午睡',label:'Case'});
+        } else {
+          assert.doesNotMatch(await page.textContent('#agent-guide'),/api\/v1/);
+        }
+      }
+    }
+  } finally { await browser.close(); }
+});
+
+test('AI guide separates authorization from verification and keeps the one-time secret out of copies', async () => {
+  const browser = await chromium.launch();
+  try {
+    const {page} = await openGuide(browser);
+    const secret = 'kg_' + 'w'.repeat(43);
+    await page.route('**/api/agent-clients', route => {
+      if (route.request().method()==='POST') {
+        assert.deepEqual(route.request().postDataJSON(),{name:'教研',access:'write',days:30});
+        return route.fulfill({status:201,json:{token:secret}});
+      }
+      return route.fulfill({json:{clients:[
+        {name:'教研',id:'abc',suffix:'wwww',access:'write',expires_at:'2030-01-01T00:00:00Z'},
+        {name:'旧电脑',id:'xyz',suffix:'yyyy',access:'read',expired:true}
+      ]}});
+    });
+    await page.evaluate(() => {
+      window.copies = [];
+      navigator.clipboard.writeText = async text => window.copies.push(text);
+    });
+    await page.getByLabel('客户端名称').fill('教研');
+    await page.getByLabel('授权范围').selectOption('write');
+    assert.match(await page.innerText('#client-panel'),/本人确认.*人工审核/);
+    await page.getByText('创建令牌').click();
+    await page.getByText(secret,{exact:true}).waitFor();
+    await page.getByText('查看配置步骤').click();
+    await page.getByText('复制配置模板').click();
+    await page.getByText('验证与排查').click();
+    const guide = await page.innerText('#agent-guide');
+    for (const word of ['401','证书','撤销','共享','浏览器']) assert.ok(guide.includes(word));
+    await page.getByText('复制试问').click();
+    const copies = await page.evaluate(() => window.copies);
+    assert.equal(copies.length,2);
+    assert.match(copies[1],/实际调用.*午睡.*节点 ID.*未查到/);
+    assert.ok(!copies.join('').includes(secret));
+    await page.keyboard.press('Escape');
+    assert.ok(!(await page.content()).includes(secret));
+    await page.click('#mcp-open');
+    await page.getByText(/••••wwww/).waitFor();
+    const panel = await page.innerText('#client-panel');
+    assert.match(panel,/教研.*已授权/);
+    assert.match(panel,/旧电脑.*已到期/);
+    assert.doesNotMatch(panel,/已连接/);
+  } finally { await browser.close(); }
+});
+
+test('AI guide resets stale copy feedback and keeps the active client clear on reopen', async () => {
+  const browser = await chromium.launch();
+  try {
+    const {page} = await openGuide(browser);
+    await page.getByLabel('选择助手').selectOption('deepseek');
+    await page.getByText('查看配置步骤').click();
+    await page.getByText('复制地址').click();
+    await page.locator('#agent-feedback').waitFor();
+    await page.click('#mcp-close');
+    await page.click('#mcp-open');
+    assert.equal(await page.textContent('#agent-feedback'),'');
+    assert.ok(!await page.isVisible('#agent-config'));
+    assert.equal(await page.getByLabel('选择助手').inputValue(),'deepseek');
+    assert.match(await page.getByLabel('客户端名称').getAttribute('placeholder'),/DeepSeek Harness/);
+  } finally { await browser.close(); }
+});
