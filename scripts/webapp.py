@@ -4,6 +4,7 @@ import json
 import os
 import re
 import secrets
+from collections import Counter, defaultdict
 from contextlib import contextmanager
 from datetime import timedelta
 from threading import Lock
@@ -18,6 +19,26 @@ import kg
 import search_service
 from service_guard import Busy, Gate
 from reviews import EDITABLE_SQL, revision_diff, revision_ids, validate_additions
+
+
+def sharing_health(rows):
+    counts = Counter(row["status"] for row in rows)
+    shared = {row["id"] for row in rows if row["status"] in ("keyword", "ready")}
+    missing = {row["id"] for row in rows if row["label"] == "Activity" and not row["has_content"]}
+    neighbors = defaultdict(set)
+    for row in rows:
+        for _, target in row["links"]:
+            neighbors[row["id"]].add(target)
+            neighbors[target].add(row["id"])
+    cases = []
+    for row in rows:
+        if row["label"] == "Case":
+            activities = {dst for rel, dst in row["links"] if rel == "HAS_ACTIVITY"}
+            cases.append(dict(id=row["id"], status=row["status"], activities=len(activities),
+                              missing=len(activities & missing), unshared=len(neighbors[row["id"]] - shared)))
+    return {"counts": dict(published=len(rows), restricted=counts["restricted"] + counts["withheld"],
+                           internal=counts["internal"], shared=len(shared),
+                           pending=counts["keyword"], ready=counts["ready"]), "cases": cases}
 
 
 def version(graph):
@@ -290,6 +311,24 @@ def create_app():
     def token_info(row):
         return {"generation": str(row[0]), "suffix": row[1], "created_at": row[2].isoformat()}
 
+    def sharing_rows(health=False):
+        with database() as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            cur.execute("SELECT scope FROM public.kg_ai_binding")
+            if cur.fetchall() != [{"scope": sharing_scope}]:
+                abort(503)
+            if health:
+                cur.execute("""SELECT s.id, s.label, s.status, s.links,
+                                      jsonb_typeof(n.props->'content')='string'
+                                      AND n.props->>'content' ~ '[^[:space:]]' AS has_content
+                               FROM public.kg_ai_status s JOIN public.kg_node n USING (id)
+                               WHERE s.scope=%s ORDER BY s.id""",
+                            (sharing_scope,))
+            else:
+                cur.execute("SELECT * FROM public.kg_ai_status WHERE scope=%s ORDER BY label, name, id",
+                            (sharing_scope,))
+            return cur.fetchall()
+
     @app.route("/api/ai-sharing", methods=["GET", "POST"])
     def ai_sharing():
         if not sharing_enabled():
@@ -302,13 +341,23 @@ def create_app():
             if not manage:
                 abort(403)
             data = request.get_json()
-            if not isinstance(data, dict) or data.get("audience") not in ("agent", "internal"):
+            if not isinstance(data, dict):
                 abort(400)
             if account == "DEMO":
                 key = data.get("key")
                 if (not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", key) or
                         not secrets.compare_digest(hashlib.sha256(key.encode()).hexdigest(), demo_digest)):
                     abort(403)
+            if "check" in data:
+                if data["check"] != "health" or data.keys() - {"check", "key"}:
+                    abort(400)
+                report = sharing_health(sharing_rows(health=True))
+                report["web_search"] = "off"
+                if sharing_scope in search_service.databases():
+                    report["web_search"] = "ok" if lookup(sharing_scope, "活动") is not None else "unavailable"
+                return report
+            if data.get("audience") not in ("agent", "internal"):
+                abort(400)
             nodes = data.get("nodes")
             if (not isinstance(nodes, list) or not nodes or
                     any(not isinstance(n, dict) or n.keys() != {"id", "revision"} or
@@ -324,13 +373,7 @@ def create_app():
                         abort(409)
                     raise
                 return {"changed": changed}
-        with database() as conn, conn.cursor(row_factory=dict_row) as cur:
-            cur.execute("SELECT scope FROM public.kg_ai_binding")
-            if cur.fetchall() != [{"scope": sharing_scope}]:
-                abort(503)
-            cur.execute("SELECT * FROM public.kg_ai_status WHERE scope=%s ORDER BY label, name, id",
-                        (sharing_scope,))
-            return {"nodes": cur.fetchall(), "manage": manage}
+        return {"nodes": sharing_rows(), "manage": manage}
 
     def review_diff(conn, graph):
         if revision_scope != search_scope():
@@ -437,6 +480,16 @@ def create_app():
     # Reserve the other Gunicorn thread in each worker for ordinary web requests.
     search_slot = Lock()
 
+    def lookup(scope, query):
+        if search_slot.acquire(blocking=False):
+            try:
+                return search_service.lookup(scope, query)
+            except (OSError, ValueError):
+                pass  # missing socket, timeout or incomplete reply
+            finally:
+                search_slot.release()
+        return None
+
     @app.post("/api/search")
     def search():
         scope = search_scope()
@@ -445,13 +498,9 @@ def create_app():
             query = data.get("q") if isinstance(data, dict) else None
             if not isinstance(query, str) or not query.strip() or len(query) > 256:
                 abort(400)
-            if search_slot.acquire(blocking=False):
-                try:
-                    return {"ids": search_service.lookup(scope, query.strip()), "available": True}
-                except (OSError, ValueError):
-                    pass  # missing socket, timeout or incomplete reply
-                finally:
-                    search_slot.release()
+            ids = lookup(scope, query.strip())
+            if ids is not None:
+                return {"ids": ids, "available": True}
         return {"ids": [], "available": False}
 
     @app.route("/api/graph", methods=["GET", "PUT"])

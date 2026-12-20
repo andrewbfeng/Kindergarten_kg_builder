@@ -145,6 +145,14 @@
   #sharing-list input[type=checkbox] { flex:0 0 17px; height:17px; margin:0; accent-color:var(--accent) }
   #sharing-list article:has(:checked) { background:#f0f5fc }
   #sharing-status { margin-right:auto; color:#205ebd; font-size:13px }
+  #health-dialog { width:min(540px,94vw); max-height:90dvh; padding:20px; border:0; border-radius:14px; color:var(--text); line-height:1.65 }
+  #health-dialog::backdrop { background:#14263b66 }
+  #health-dialog h2 { margin:0 0 10px; font-size:19px }
+  #health-dialog button { float:right }
+  #health-counts { display:grid; grid-template-columns:repeat(auto-fit,minmax(128px,1fr)); gap:6px }
+  #health-counts span { padding:8px; background:#eff5ff; color:#214f96; border-radius:6px; font-weight:600 }
+  #health-cases { width:100% }
+  #health-result { white-space:pre-line; padding:12px; border-left:3px solid #2f6fde; background:var(--bg) }
   #review-dialog { width:min(640px,94vw); padding:18px; color:var(--text); border:0; border-radius:14px; overflow-wrap:anywhere }
   #review-dialog::backdrop { background:#14263b66 }
   #review-dialog h2 { margin:0 auto 0 0; font-size:19px }
@@ -287,11 +295,21 @@
   <div id="sharing-actions" hidden>
     <p>本库所有有效令牌都能查询共享资料。关联两端共享后可查，操作也会影响引用该资料的其他案例。</p>
     <footer>
+      <button id="sharing-health">知识库健康检查</button>
       <select id="sharing-mode" aria-label="操作"><option value="agent">授权 AI</option><option value="internal">撤回共享</option></select>
       <input id="sharing-key" type="password" aria-label="DEMO 独立管理码" placeholder="独立管理码" autocomplete="off">
       <button class="primary" id="sharing-apply" disabled>确认</button>
     </footer>
   </div>
+</dialog>
+<dialog id="health-dialog" aria-labelledby="health-title">
+  <form method="dialog"><button autofocus>关闭</button></form>
+  <h2 id="health-title">知识库健康检查</h2>
+  <div id="health-counts"></div>
+  <p id="health-search"></p>
+  <label>按案例检查<select id="health-cases"></select></label>
+  <p id="health-result" role="status"></p>
+  <small>本次只读检查覆盖全库已发布知识。数据变化后请关闭并重新检查。</small>
 </dialog>
 <dialog id="review-dialog" aria-labelledby="review-title">
   <footer><h2 id="review-title">待审核稿件</h2><button id="review-refresh">刷新</button><button id="review-close" autofocus>关闭</button></footer>
@@ -1339,6 +1357,7 @@ function setupSharing() {
                   withheld:'人工排除', restricted:'未通过共享检查'};
   const actions = ui('actions'), mode = ui('mode'), key = ui('key'), apply = ui('apply'), all = ui('all');
   const selectionBar = ui('selection'), clear = ui('clear');
+  const health = ui('health'), report = document.getElementById('health-dialog');
   key.hidden = !demo;
   let nodes = new Map(), busy = false, manage = false;
   const checked = () => [...list.querySelectorAll('input:checked')].map(box => nodes.get(box.value));
@@ -1346,6 +1365,7 @@ function setupSharing() {
     const size = checked().length;
     apply.textContent = '确认 ' + size + ' 条';
     apply.disabled = !size || (demo && !key.value);
+    health.disabled = busy || (demo && !key.value);
     const total = list.querySelectorAll('input').length;
     all.disabled = size === total;
     all.textContent = `全选 ${total} 条`;
@@ -1358,6 +1378,68 @@ function setupSharing() {
   all.onclick = () => selectAll(true);
   clear.onclick = () => selectAll(false);
   list.onchange = key.oninput = count;
+  health.onclick = async () => {
+    if (busy || !manage) return;
+    busy = true;
+    const body = JSON.stringify({check:'health', ...(demo ? {key:key.value} : {})});
+    key.value = '';
+    count();
+    status.textContent = '正在检查全库…';
+    try {
+      const res = await fetch('/api/ai-sharing', {method:'POST', headers:{...accountHeaders,'Content-Type':'application/json'},
+        body, signal:AbortSignal.timeout(10000)});
+      if (res.status === 403) {
+        status.textContent = '未获授权，请核对管理码或账号。';
+        return;
+      }
+      if (!res.ok) throw Error();
+      const data = await res.json();
+      if (!dialog.open) return;
+      showHealth(data);
+      status.textContent = '只读检查完成，未更改共享。';
+    } catch {
+      status.textContent = '无法完成检查，请刷新或重新登录。';
+    } finally {
+      busy = false;
+      count();
+    }
+  };
+  function showHealth({counts,web_search,cases}) {
+    const metrics = {published:'已发布',restricted:'受限',internal:'仅园内',shared:'已授权',pending:'向量待处理',ready:'向量就绪'};
+    const tiles = document.getElementById('health-counts'), select = document.getElementById('health-cases');
+    const result = document.getElementById('health-result');
+    tiles.replaceChildren();
+    for (const [metric,label] of Object.entries(metrics)) {
+      const tile = document.createElement('span');
+      tile.textContent = label + ' ' + counts[metric];
+      tiles.append(tile);
+    }
+    const probe = {off:'园内语义搜索未启用', unavailable:'园内语义搜索暂不可用或繁忙，请稍后重试', ok:'园内语义搜索响应正常'};
+    document.getElementById('health-search').textContent = probe[web_search]
+      + '。AI 检索另用共享索引，向量未就绪或模型不可用时可用关键词查询。受限含人工排除。';
+    select.replaceChildren(...cases.map(c => new Option((nodes.get(c.id)?.name || '案例') + ' · ' + c.id,c.id)));
+    select.disabled = !cases.length;
+    if (cases.some(c => c.id === filter.value)) select.value = filter.value;
+    select.onchange = () => {
+      const c = cases[select.selectedIndex];
+      if (!c) { result.textContent = '暂无已发布案例。'; return; }
+      const advice = {internal:'仅园内 · 核对脱敏和共享字段，修改后需重新授权。',
+        keyword:'已授权 · 向量待处理，可先按关键词查询，稍后刷新。',
+        ready:'已授权 · 向量就绪。若查不到，请核对助手连接的库和权限。'};
+      result.textContent = [advice[c.status] || '受限 · 请管理员核对共享规则和排除清单。',
+        c.activities ? '活动 ' + c.activities + ' 个 · 活动内容缺失 ' + c.missing + ' 个。' + (c.missing ? '请在活动中补充内容。' : '')
+          : '尚未关联活动，可按需补充。',
+        '直接关联未共享 ' + c.unshared + ' 条。' + (c.unshared ? '请逐项核对，关联两端均已共享才可查询。' : '')].join('\n');
+    };
+    select.onchange();
+    report.onclose = () => {
+      select.onchange = null;
+      select.replaceChildren();
+      tiles.replaceChildren();
+      result.textContent = document.getElementById('health-search').textContent = '';
+    };
+    report.showModal();
+  }
   apply.onclick = () => {
     const selection = checked().map(({id,revision}) => ({id,revision}));
     if (!selection.length || busy) return;
@@ -1439,6 +1521,7 @@ function setupSharing() {
       status.textContent = message + '无法确认共享状态，请刷新核对或重新登录。';
     } finally {
       busy = ui('refresh').disabled = false;
+      count();
     }
   }
   mode.onchange = filter.onchange = query.oninput = render;

@@ -145,7 +145,10 @@ def test_shared_demo_login_needs_independent_management_key(school, monkeypatch)
     assert client.get(API).json["manage"] is True
     assert digest not in client.get(API).text
     for wrong in (None, "DEMO-test", digest, key + "x"):
+        assert client.post(API, json={"check": "health", "key": wrong}).status_code == 403
         assert client.post(API, json=batch([node], key=wrong)).status_code == 403
+    report = client.post(API, json={"check": "health", "key": key})
+    assert report.json["counts"]["published"] == 1 and key not in report.text
     assert client.post(API, json=batch([node], key=key)).json == {"changed": 1}
     revoke = batch([rows(client)["cloth"]], "internal")
     assert client.post(API, json=revoke).status_code == 403
@@ -174,3 +177,81 @@ def test_web_role_can_only_use_scoped_view_and_function(app):
             FROM kg_ai_status WHERE id='dye'
         """).fetchone() == (1,)
         assert conn.execute("SELECT status FROM kg_ai_status WHERE id='dye'").fetchone() == ('keyword',)
+
+
+def test_health_is_scoped_read_only_and_empty(app, monkeypatch):
+    monkeypatch.delenv("KG_SEARCH", raising=False)
+    owner = login(app, "OWNER")
+    check = {"check": "health"}
+    for user in ("T01", "T03"):
+        assert login(app, user).post(API, json=check).status_code == 403
+    assert owner.post(API, json=check, headers={"X-KG-Account": "DEMO"}).status_code == 401
+    assert owner.post(API, json=check, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
+    with psycopg.connect(kg.DSN) as conn:
+        conn.execute("TRUNCATE kg_node CASCADE")
+    response = owner.post(API, json=check)
+    assert response.status_code == 200
+    assert response.json["counts"] == dict(published=0, restricted=0, internal=0, shared=0, pending=0, ready=0)
+    assert response.json["cases"] == []
+    assert owner.post(API, json=dict(check, audience="agent", nodes=[])).status_code == 400
+    with psycopg.connect(kg.DSN) as conn:
+        conn.execute("UPDATE kg_ai_scope SET scope='demo'")
+    assert owner.post(API, json=check).status_code == 503
+
+
+def test_health_counts_current_versions_and_missing_activity_details(app):
+    import search_service
+    from test_embed import StubModel
+
+    owner = login(app, "OWNER")
+    with psycopg.connect(kg.DSN) as conn:
+        conn.execute("TRUNCATE kg_node CASCADE")
+        conn.execute("""INSERT INTO kg_node(id,label,name,props) VALUES
+                     ('c','Case','扎染','{}'), ('a','Activity','捆扎','{"content":"  "}'),
+                     ('b','Activity','浸染','{"content":"教学正文"}'),
+                     ('r','Resource','棉布','{}'), ('x','Resource','联系电话','{}'),
+                     ('w','Resource','排除','{}'), ('other','Case','其他','{}')""")
+        conn.execute("INSERT INTO kg_ai_withheld VALUES ('w')")
+        conn.execute("""INSERT INTO kg_edge(id,src,dst,type) VALUES ('1','c','a','HAS_ACTIVITY'),
+                     ('2','c','b','HAS_ACTIVITY'), ('3','c','r','USES_RESOURCE'),
+                     ('4','other','c','RELATED_TO'), ('5','c','x','USES_RESOURCE')""")
+    assert owner.post(API, json=batch([rows(owner)["c"]])).status_code == 200
+    with psycopg.connect(kg.DSN) as conn:
+        search_service.index_agent_documents(conn, "live", StubModel())
+    assert owner.post(API, json=batch([rows(owner)["b"]])).status_code == 200
+    before = rows(owner)
+    result = owner.post(API, json={"check": "health"})
+    assert result.json["counts"] == dict(published=7, restricted=2, internal=3, shared=2, pending=1, ready=1)
+    cases = {c["id"]: c for c in result.json["cases"]}
+    assert cases["c"] == dict(id="c", status="ready", activities=2, missing=1, unshared=4)
+    assert cases["other"]["activities"] == cases["other"]["unshared"] == 0
+    assert not any(s in str(result.json) for s in ("联系电话", "教学正文", "扎染", "revision"))
+    assert rows(owner) == before
+    with psycopg.connect(kg.DSN) as conn:
+        conn.execute("UPDATE kg_node SET name='新版本' WHERE id='c'")
+    counts = owner.post(API, json={"check": "health"}).json["counts"]
+    assert counts["internal"] == 4 and counts["ready"] == 0 and counts["shared"] == 1
+
+
+def test_health_probes_only_local_search_with_fixed_text(app, monkeypatch):
+    import search_service
+
+    owner = login(app, "OWNER")
+    calls = []
+
+    def probe(scope, query):
+        calls.append((scope, query))
+        if len(calls) == 1:
+            raise OSError("private socket path")
+        return ["private result"]
+
+    monkeypatch.setattr(search_service, "lookup", probe)
+    monkeypatch.setenv("KG_SEARCH", "demo")
+    check = {"check": "health"}
+    assert owner.post(API, json=check).json["web_search"] == "off"
+    monkeypatch.setenv("KG_SEARCH", "all")
+    degraded = owner.post(API, json=check)
+    assert degraded.json["web_search"] == "unavailable" and "private" not in degraded.text
+    ok = owner.post(API, json=check)
+    assert ok.json["web_search"] == "ok" and "private" not in ok.text
+    assert calls == [("live", "活动")] * 2
