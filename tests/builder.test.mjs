@@ -1472,3 +1472,62 @@ test('AI guide tailors the task to each client and OS without carrying over a pr
     assert.deepEqual(requests,['GET']);
   } finally { await browser.close(); }
 });
+
+test('knowledge health is a separate read-only admin action with per-case guidance on mobile', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({viewport:{width:375,height:760}});
+    page.setDefaultTimeout(2500);
+    const html = await readFile(join(ROOT,'builder/index.html'),'utf8');
+    let account = 'T01';
+    const calls = [];
+    const nodes = ['a','b'].map(id => ({id,label:'Case',name:'示例 '+id,status:'internal',links:[]}));
+    await page.route('https://kg.test/', r => r.fulfill({contentType:'text/html',
+      body:html.replace('<body>', '<body data-cloud="true" data-account="'+account+'" data-sharing="true">')}));
+    await page.route('https://kg.test/api/graph', r => r.fulfill({json:{version:'1',graph:{nodes:[],edges:[]}}}));
+    await page.route('https://kg.test/api/ai-sharing', r => {
+      const req = r.request();
+      if (req.method()==='GET') return r.fulfill({json:{manage:account!=='T01',nodes}});
+      calls.push(req.postDataJSON());
+      if (calls.length===1) return r.fulfill({status:403});
+      return r.fulfill({json:{
+        counts:{published:9,restricted:1,internal:3,shared:5,pending:2,ready:3},web_search:'unavailable',
+        cases:[{id:'a',status:'internal',activities:2,missing:1,unshared:3},
+               {id:'b',status:'ready',activities:0,missing:0,unshared:0}]
+      }});
+    });
+    const check = page.getByRole('button',{name:'知识库健康检查'});
+    for (account of ['T01','DEMO','OWNER']) {
+      await page.goto('https://kg.test/');
+      await page.click('#sharing-open');
+      await page.locator('#sharing-list article').first().waitFor();
+      if (account==='T01') {
+        assert.ok(!await check.isVisible());
+        continue;
+      }
+      assert.ok(await check.isVisible());
+      await page.selectOption('#sharing-case','a');
+      if (account==='DEMO') {
+        assert.ok(await check.isDisabled());
+        await page.fill('#sharing-key','invalid');
+        await check.click();
+        await page.getByText(/未获授权/).waitFor();
+        assert.equal(await page.inputValue('#sharing-key'),'');
+        await page.fill('#sharing-key','demo-test-key');
+      }
+      await check.click();
+      const report = page.locator('#health-dialog');
+      await report.getByText(/活动内容缺失/).waitFor();
+      for (const s of ['已发布 9','受限 1','仅园内 3','已授权 5','向量待处理 2','向量就绪 3',
+        '关键词','活动内容缺失 1','关联未共享 3','重新授权']) assert.ok((await report.innerText()).includes(s),s);
+      await report.getByRole('combobox').selectOption('b');
+      assert.match(await report.innerText(),/尚未关联活动/);
+      assert.ok(await report.evaluate(el => el.scrollWidth <= el.clientWidth));
+      await page.keyboard.press('Escape');
+      assert.equal(await page.inputValue('#sharing-key'),'');
+      assert.ok(await page.isVisible('#sharing-dialog'));
+      assert.ok(!(await page.content()).includes('demo-test-key'));
+    }
+    assert.deepEqual(calls,[{check:'health',key:'invalid'},{check:'health',key:'demo-test-key'},{check:'health'}]);
+  } finally { await browser.close(); }
+});
