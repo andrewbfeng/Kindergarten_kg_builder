@@ -1,0 +1,27 @@
+{
+  "version":"v1",
+  "nodes":[
+    {"id":"cs-focus","label":"Case","name":"过渡","fields":{}},
+    {"id":"cs-nap","label":"Case","name":"午睡前的渐暗过渡","fields":{"age_group":["中班"],"purpose":"放松身心"}},
+    {"id":"cs-older","label":"Case","name":"放学过渡","fields":{"age_group":["大班"]}},
+    {"id":"cs-review","label":"Case","name":"复盘资料","fields":{}},
+    {"id":"book","label":"Resource","name":"绘本","fields":{"age_suitability":["全园"]}},
+    {"id":"older","label":"Resource","name":"跳绳","fields":{"age_suitability":["大班"]}},
+    {"id":"park","label":"Resource","name":"公园","fields":{"is_community":true,"age_suitability":["中班"]}}
+  ],
+  "questions":[
+    {"scenario":"pending","kind":"search","args":{"query":"午睡"},"expect":["cs-nap"],"fallback":"index_pending"},
+    {"scenario":"title","kind":"search","args":{"query":"午睡前的渐暗过渡","label":"Case"},"expect":["cs-nap"]},
+    {"scenario":"ranking","kind":"search","args":{"query":"过渡","label":"Case"},"expect":["cs-focus"]},
+    {"scenario":"empty_hybrid","kind":"context","args":{"topic":"午睡","age_group":"托班"},"expect":[],"resources":[]},
+    {"scenario":"synonym","kind":"search","args":{"query":"孩子睡不着","label":"Case"},"expect":["cs-nap"]},
+    {"scenario":"citation","kind":"context","args":{"age_group":"中班","prefer_community_resources":true},"resources":["park","book"],"links":[["cs-nap","USES_RESOURCE","book"],["cs-nap","USES_RESOURCE","park"]]},
+    {"scenario":"age","kind":"context","args":{"topic":"过渡","age_group":"大班"},"expect":["cs-older"],"resources":[]},
+    {"scenario":"related","kind":"related","args":{"node_id":"cs-nap","relation":"USES_RESOURCE"},"expect":["book","older","park"],"links":[["cs-nap","USES_RESOURCE","book"],["cs-nap","USES_RESOURCE","older"],["cs-nap","USES_RESOURCE","park"]]},
+    {"scenario":"untrusted","kind":"context","args":{"topic":"复盘资料","limit":1},"expect":["cs-review"],"resources":[]},
+    {"scenario":"empty","kind":"context","args":{},"resources":[],"fallback":"encoder_unavailable"},
+    {"scenario":"private","kind":"search","args":{"query":"PRIVATE_MARKER"},"expect":[],"fallback":"encoder_unavailable"},
+    {"scenario":"offline","kind":"search","args":{"query":"午睡"},"expect":["cs-nap"],"fallback":"encoder_unavailable"},
+    {"scenario":"withdrawn","kind":"search","args":{"query":"午睡前的渐暗过渡","label":"Case"},"expect":[]}
+  ]
+}
