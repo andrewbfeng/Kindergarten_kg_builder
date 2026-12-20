@@ -159,6 +159,26 @@
   #mcp-dialog { width:min(420px,92vw); padding:22px; color:var(--text); border:0; border-radius:14px; box-shadow:0 16px 60px #14263b30 }
   #mcp-dialog::backdrop { background:#14263b66 }
   #mcp-dialog h2 { margin:0; font-size:19px }
+  [data-clients="true"] #mcp-dialog { width:min(624px,94vw); padding:20px; max-height:92dvh }
+  #agent-guide { background:#f0f5fc; color:#23466b; border-radius:10px; padding:14px; line-height:1.6; overflow-wrap:anywhere }
+  #agent-guide select { width:100%; font:inherit; background:white; color:var(--text); border:1px solid #becde0; border-radius:6px; padding:7px }
+  #agent-endpoint { font-size:14px; user-select:all }
+  .agent-line { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:10px }
+  .agent-line > :first-child { flex:1 1 auto }
+  .agent-select { display:grid; grid-template-columns:2fr 1fr; gap:10px }
+  .agent-select label { min-width:0; font-weight:600 }
+  #agent-guide p { margin:8px 0 }
+  #agent-guide summary { cursor:pointer; font-weight:600; color:#205ebd; padding-top:6px }
+  #agent-guide pre { padding:10px; background:white; border-radius:6px; white-space:pre-wrap; font:13px/1.5 monospace; user-select:all }
+  #agent-feedback { color:#126b56 }
+  #agent-guide ul { padding-left:18px; margin-bottom:0 }
+  #client-panel small { color:#526579; font-size:13px }
+  @media(min-width:560px) {
+    #client-panel form { grid-template-columns:1fr 130px }
+    #client-panel form > :is(label:first-child,small,button) { grid-column:1/-1 }
+    #client-panel form > small { grid-row:3 }
+  }
+  @media(max-width:500px) { .agent-select { grid-template-columns:1fr } }
   #mcp-scope { margin:6px 0 20px; color:#526579 }
   #mcp-value { display:block; background:#f0f5fc; padding:12px; border-radius:8px; font:15px/1.6 monospace; overflow-wrap:anywhere; user-select:all }
   #mcp-value[hidden] { display:none }
@@ -280,6 +300,44 @@
 <dialog id="mcp-dialog" aria-labelledby="mcp-title">
   <h2 id="mcp-title">MCP 访问令牌</h2>
   <p id="mcp-scope"></p>
+  <section id="agent-guide" hidden>
+    <div class="agent-select">
+      <label>选择助手
+        <select id="agent-choice">
+          <option value="codex">Codex</option>
+          <option value="qwen">Qwen（千问）</option>
+          <option value="deepseek">DeepSeek Harness</option>
+          <option value="workbuddy">腾讯 WorkBuddy</option>
+          <option value="custom">教育局自研 Agent</option>
+        </select>
+      </label>
+      <label>操作系统<select id="agent-os"><option>Windows</option><option>macOS</option></select></label>
+    </div>
+    <p id="agent-note"></p>
+    <div class="agent-line"><div>MCP · <code id="agent-endpoint"></code></div><button id="agent-url-copy">复制地址</button></div>
+    <details>
+      <summary>查看配置步骤</summary>
+      <p id="agent-steps"></p>
+      <pre id="agent-config"></pre>
+      <button id="agent-config-copy">复制配置模板</button>
+      <div id="agent-api" hidden>
+        <p>使用 Function Calling 时，请先向管理员确认已开通 DEMO 只读 API。由服务端校验参数并发送请求，勿在浏览器调用。</p>
+        <pre id="agent-request"></pre>
+        <button id="agent-request-copy">复制 API 示例</button>
+      </div>
+    </details>
+    <details>
+      <summary>验证与排查</summary>
+      <p id="agent-question">请实际调用幼儿园知识库，搜索与“午睡”有关的案例，列出名称和节点 ID。未查到请直说，工具不可用时请说明，不要编造。</p>
+      <button id="agent-question-copy">复制试问</button>
+      <ul>
+        <li>在助手中试问，确认有工具调用，再回到图谱核对引用。空结果请核对资料是否已获 AI 共享授权。</li>
+        <li>浏览器直接打开 MCP 返回 401 属正常现象。助手报 401 时，核对地址、令牌是否过期或已撤销，以及是否重复填写 Bearer。</li>
+        <li>证书报错请停止连接并联系管理员。切勿把令牌发给 AI。</li>
+      </ul>
+    </details>
+    <div id="agent-feedback" role="status"></div>
+  </section>
   <code id="mcp-value" hidden></code>
   <p id="mcp-status" role="status"></p>
   <div id="client-panel"></div>
@@ -1499,6 +1557,69 @@ function setupReviews() {
   document.getElementById('review-close').onclick = () => dialog.close();
 }
 
+function clientExample() {
+  return '例如 ' + document.getElementById('agent-choice').selectedOptions[0].textContent + ' · 教研室电脑';
+}
+
+function setupAgentGuide() {
+  const guide = document.getElementById('agent-guide');
+  const choice = document.getElementById('agent-choice'), os = document.getElementById('agent-os');
+  const feedback = document.getElementById('agent-feedback');
+  const endpoint = document.getElementById('agent-endpoint'), config = document.getElementById('agent-config');
+  const notes = {
+    codex:'Codex CLI 支持远程 MCP。先用 codex mcp list 检查已有配置，已连接时无需重复添加。',
+    qwen:'千问普通客户端需核对自定义工具权限。百炼智能体需另查工作空间的 MCP 与密钥托管能力。',
+    workbuddy:'请核对 WorkBuddy 当前版本是否支持远程 MCP 和安全的 Bearer 配置。仅支持 stdio 时请联系管理员转接。',
+    deepseek:'由运行框架负责连接。请核对它是否支持远程 MCP，模型的 Function Calling 能力本身无法访问图谱。',
+    custom:'由学校应用在服务端连接 MCP、注入凭据并校验参数。禁止让模型指定地址或取得令牌。'
+  };
+  guide.hidden = false;
+  os.value = navigator.platform.startsWith('Mac') ? 'macOS' : 'Windows';
+  endpoint.textContent = location.origin + (demo ? '/mcp' : '/mcp-live');
+  function render() {
+    const codex = choice.value === 'codex', windows = os.value === 'Windows';
+    const api = document.getElementById('agent-api');
+    api.hidden = !demo || !['deepseek','custom'].includes(choice.value);
+    document.getElementById('agent-request').textContent = api.hidden ? '' :
+      'POST ' + location.origin + '/api/v1/knowledge/search\nAuthorization: Bearer <从安全存储读取>\n'
+      + 'Content-Type: application/json\n\n{"query":"午睡","label":"Case"}';
+    feedback.textContent = '';
+    const input = document.querySelector('#client-panel input[name="client"]');
+    if (input) input.placeholder = clientExample();
+    document.getElementById('agent-note').textContent = (codex ? '' : '待实测 · ') + notes[choice.value];
+    const steps = document.getElementById('agent-steps');
+    if (codex) {
+      steps.textContent = '在' + (windows ? ' PowerShell' : '终端 zsh') + ' 逐行运行。首行仅首次执行，第二行提示时粘贴令牌。请从同一终端启动 codex。';
+      const variable = demo ? 'KG_MCP_TOKEN' : 'KG_LIVE_MCP_TOKEN';
+      const name = demo ? 'kindergarten' : 'kindergarten-live';
+      config.textContent = "codex mcp add " + name + " --url '" + endpoint.textContent + "' --bearer-token-env-var " + variable + '\n'
+        + (windows ? "$env:" + variable + " = [System.Net.NetworkCredential]::new('', (Read-Host '粘贴令牌' -AsSecureString)).Password"
+          : "read -rs '" + variable + "?粘贴令牌后按回车' && export " + variable);
+    } else {
+      steps.textContent = '按对应字段填写，模板仅供对照。令牌单独存入密钥栏或' + (windows ? ' Windows 凭据管理器' : ' macOS 钥匙串') + '。没有安全存储方式时请停止。';
+      config.textContent = 'MCP · Streamable HTTP\n' + endpoint.textContent + '\nAuthorization: Bearer <从安全存储读取>';
+    }
+  }
+  function copy(button, source) {
+    document.getElementById(button).onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(source.textContent);
+        feedback.textContent = '已复制，不含令牌。';
+      } catch { feedback.textContent = '请选中文字手动复制。'; }
+    };
+  }
+  copy('agent-url-copy', endpoint);
+  copy('agent-config-copy', config);
+  copy('agent-request-copy', document.getElementById('agent-request'));
+  copy('agent-question-copy', document.getElementById('agent-question'));
+  choice.onchange = os.onchange = render;
+  render();
+  return () => {
+    feedback.textContent = '';
+    for (const details of guide.querySelectorAll('details')) details.open = false;
+  };
+}
+
 function setupMcpToken() {
   const open = document.getElementById('mcp-open'), dialog = document.getElementById('mcp-dialog');
   const status = document.getElementById('mcp-status'), value = document.getElementById('mcp-value');
@@ -1524,6 +1645,13 @@ function setupMcpToken() {
     actions.replaceChildren();
   }
   const named = document.body.dataset.clients === 'true';
+  let resetGuide;
+  if (named) {
+    open.textContent = document.getElementById('mcp-title').textContent = '连接 AI 助手';
+    document.getElementById('mcp-scope').textContent = (demo ? 'DEMO 共用账号 · 所有人都能管理本账号的授权。' : account + ' · 正式图谱。')
+      + '每台设备单独授权，优先只读。先复制配置，再单独复制令牌。';
+    if (location.protocol === 'https:' && /^[a-z0-9.\-:\[\]]+$/i.test(location.host)) resetGuide = setupAgentGuide();
+  }
   const panel = document.getElementById('client-panel');
   const accessNames = {read:'查询共享知识',drafts:'查询知识和本人稿件',write:'查询及提交本人稿件'};
   async function clients(method = 'GET', data) {
@@ -1544,13 +1672,13 @@ function setupMcpToken() {
       const body = await res.json();
       if (id !== sequence) return;
       if (body.token) return reveal(id, body.token);
-      show(body.clients.length ? '已授权客户端' : '还没有独立授权');
+      show(body.clients.length ? '客户端授权 · 连接情况请在助手中试问验证' : '还没有独立授权');
       for (const grant of body.clients) {
         const row = document.createElement('div');
         const details = document.createElement('div');
         const revoke = document.createElement('button');
         details.textContent = grant.name + ' · ••••' + grant.suffix + ' · ' + accessNames[grant.access]
-          + ' · ' + (grant.expired ? '已到期' : new Date(grant.expires_at).toLocaleString() + ' 到期');
+          + ' · ' + (grant.expired ? '已到期' : '已授权 · ' + new Date(grant.expires_at).toLocaleString() + ' 到期');
         revoke.textContent = '撤销 ' + grant.name;
         revoke.onclick = () => {
           show('仅撤销 ' + grant.name + ' 的授权，其他客户端不受影响。');
@@ -1561,13 +1689,18 @@ function setupMcpToken() {
         panel.append(row);
       }
       const form = document.createElement('form');
-      form.innerHTML = '<label>客户端名称<input required maxlength="40" placeholder="例如 WorkBuddy" name="client"></label>'
+      form.innerHTML = '<label>客户端名称<input required maxlength="40" name="client"></label>'
         + '<label>授权范围<select name="access"></select></label>'
+        + '<small hidden>投稿前须经本人确认，提交后仍需人工审核才能发布。</small>'
         + '<label>有效天数<input type="number" name="days" min="1" max="365" value="30" required></label>'
         + '<button class="primary" type="submit">创建令牌</button>';
+      form.elements.client.placeholder = clientExample();
       for (const [key,label] of Object.entries(accessNames)) {
         if (key === 'read' || document.body.dataset.reviews === 'true') form.elements.access.add(new Option(label,key));
       }
+      form.elements.access.onchange = () => {
+        form.querySelector('small').hidden = form.elements.access.value !== 'write';
+      };
       form.onsubmit = event => {
         event.preventDefault();
         clients('POST',{name:form.elements.client.value.trim(), access:form.elements.access.value,
@@ -1640,6 +1773,9 @@ function setupMcpToken() {
   document.getElementById('mcp-close').onclick = close;
   open.onclick = () => {
     dialog.showModal();
+    if (named && !resetGuide) return show('请通过管理员提供的 HTTPS 网址登录后再配置授权。');
+    resetGuide?.();
+    dialog.scrollTop = 0;
     if (named) clients();
     else request('GET');
   };
