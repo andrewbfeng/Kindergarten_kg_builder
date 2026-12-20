@@ -96,3 +96,5 @@ FROM public.kg_ai_current GROUP BY scope;
 | 股票行情分析 | 空 |
 
 这组小样本用于回归检查。上线前还需用获准的匿名教师问题另做独立评估。
+
+[检索质量评估与回归报告](retrieval-quality.md)说明如何用固定题集验证检索、引用与撤权。
