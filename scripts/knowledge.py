@@ -252,7 +252,7 @@ class KnowledgeService:
 
     @validate_call
     async def get_node(self, node_id: Text) -> dict[str, object]:
-        """按节点 ID 获取名称、类型和可分享的教学属性。"""
+        """按节点 ID 获取已共享的名称、类型和教学属性。查不到不能据此判断园内是否已发布。"""
         sql = ("SELECT id,name,label,subtype,props,base_version FROM public.kg_mcp_editable WHERE id=%s"
                if self._revisions else
                "SELECT id,name,label,subtype,fields AS props FROM public.kg_ai_current WHERE id=%s")
@@ -287,17 +287,33 @@ class KnowledgeService:
         author = self._author()
         graph = {"nodes": nodes, "edges": edges}
         check_draft_size(graph)
-        ids = [n.get("id") for n in nodes] + [e.get(k) for e in edges for k in ("from", "to")]
+        node_ids = [n.get("id") for n in nodes]
+        endpoints = [e.get(k) for e in edges for k in ("from", "to")]
+        ids = node_ids + endpoints
         edge_ids = [e.get("id") for e in edges]
         if not all(valid_id(key) for key in ids + edge_ids):
             raise ValueError("每个节点、关系和端点都需要有效 ID")
         async with self._transaction(write=True, error=DRAFT_ERROR) as conn:
             refs = await conn.execute("SELECT id,label FROM public.kg_ai_current WHERE id = ANY(%s)", (ids,))
+            labels = dict(await refs.fetchall())
+            missing = set(endpoints).difference(node_ids, labels)
+            if missing:
+                # A reference is not a graph read. Use only the author's original
+                # additions, never fields from private nodes or prior edge targets.
+                own = await conn.execute("""
+                    SELECT DISTINCT ON (n->>'id') n->>'id', n->>'label'
+                    FROM public.kg_mcp_draft d
+                    CROSS JOIN LATERAL jsonb_array_elements(d.graph->'nodes') n
+                    WHERE d.author=%s AND d.status='approved' AND NOT (d.graph ? 'updates')
+                      AND n->>'id' = ANY(%s)
+                    ORDER BY n->>'id', d.id DESC
+                """, (author, list(missing)))
+                labels.update(await own.fetchall())
             triples = await conn.execute("""
                 SELECT id,type,src,dst FROM public.kg_ai_link
                 WHERE id = ANY(%s) OR (src = ANY(%s) AND dst = ANY(%s))
             """, (edge_ids, ids, ids))
-            validate_additions(graph, dict(await refs.fetchall()), await triples.fetchall())
+            validate_additions(graph, labels, await triples.fetchall())
             return await self._store_draft(conn, author, draft_id, revision, graph)
 
     @validate_call

@@ -128,6 +128,10 @@ def test_owner_self_review_preserves_revision_checks_and_requires_resharing(enab
     assert owner.post(PATH, json=dict(decision(row), confirm_self_review=True)).status_code == 409
     assert owner.post(PATH, json=dict(body, confirm_self_review=True)).json == {"status": "approved"}
     assert mcp(token, "get_node", node_id="act0")["isError"]
+    # An approved patch is not evidence that the author created its target.
+    step = {"id": "new-step", "type": "HAS_ACTIVITY", "from": "cs-nap", "to": "act0"}
+    result = mcp(token, "save_draft", draft_id="link", nodes=[], edges=[step])
+    assert result["isError"] and "端点不可用" in result["content"][0]["text"]
     nodes = owner.get("/api/graph").json["graph"]["nodes"]
     assert next(n for n in nodes if n["id"] == "act0")["props"]["content"] == update["props"]["content"]
 

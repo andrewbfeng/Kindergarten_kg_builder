@@ -52,7 +52,9 @@ def draft_ontology(label, revisions):
         "labels": labels, "relationships": kg.ONTOLOGY["relationships"],
         "guidance": ("required 为发布必填，multi 使用数组，mindmap 使用 [{title, ideas: [文字]}]。"
                      "活动目标和过程写入 Activity.content，探究问题写入 question，勿只保留名称或猜测字段。"
-                     "资源从 Case 关联，按 from → to 方向提交。勿填写个人信息。"),
+                     "资源从 Case 关联，按 from → to 方向提交。HAS_ACTIVITY 的 sequence 用字符串。"
+                     "分批补关系可引用本稿节点、AI 可查节点或同账号 list_drafts(status='approved') "
+                     "中 graph.nodes 的 ID。勿填写个人信息。"),
         "activity_example": {"id": "ac-visit", "label": "Activity",
                              "props": {"name": "观察蝴蝶", "category": "参访", "organization": "小组",
                                        "question": "蝴蝶怎样取食？", "content": "目标是观察取食行为。分组观察并记录。"}},
@@ -88,7 +90,7 @@ def valid_props(props, spec):
 
 
 def validate_additions(graph, existing, triples, *, publish=False):
-    """existing maps relevant published node IDs to labels, triples contain (id,type,src,dst)."""
+    """Check reference labels at submission and the current graph at publication."""
     nodes, edges = graph["nodes"], graph["edges"]
     if not nodes and not edges:
         raise ValueError("稿件不能为空")
@@ -111,20 +113,42 @@ def validate_additions(graph, existing, triples, *, publish=False):
             raise ValueError("请先补齐必填属性")
     edge_ids = {row[0] for row in triples}
     links = {tuple(row[1:]) for row in triples}
+    labels = dict(existing)
+    labels.update((n["id"], n["label"]) for n in nodes)
+    missing = set()
     for e in edges:
         kind = e.get("type")
+        if not all(valid_id(e.get(k)) for k in ("id", "from", "to")):
+            raise ValueError("关系和端点需要有效 ID")
+        if not isinstance(kind, str) or kind not in kg.ONTOLOGY["relationships"]:
+            raise ValueError(f"{e['id']} 的关系类型无效，请用 get_ontology 核对")
+        if e["from"] == e["to"]:
+            raise ValueError(f"关系 {e['id']} 的起点和终点不能相同")
         if (e.keys() - {"id", "type", "from", "to", "props"}
-                or not all(valid_id(e.get(k)) for k in ("id", "from", "to"))
-                or e["from"] == e["to"] or not isinstance(kind, str)
-                or kind not in kg.ONTOLOGY["relationships"]
                 or not valid_props(e.get("props", {}), kg.ONTOLOGY["relationships"][kind])):
-            raise ValueError("关系字段无效")
-        if e["id"] in edge_ids or (kind, e["from"], e["to"]) in links:
-            raise ValueError("关系已存在")
+            raise ValueError(f"关系 {e['id']} 字段无效，请用 get_ontology 核对 {kind} 的属性及格式")
+        link = (kind, e["from"], e["to"])
+        if e["id"] in edge_ids:
+            raise ValueError(f"关系 ID {e['id']} 重复或已存在")
+        if link in links:
+            raise ValueError(f"关系 {e['id']} 重复或已存在，请核对关系类型、起点和终点")
         edge_ids.add(e["id"])
+        links.add(link)
+        missing.update(key for key in link[1:] if key not in labels)
+    if missing:
+        hint = ("请在园内图谱核对端点后修改稿件" if publish else
+                "请核对 ID、本稿节点、同账号 list_drafts(status='approved') 的新增节点或 AI 共享范围")
+        examples = "、".join(sorted(missing)[:5]) + ("…" if len(missing) > 5 else "")
+        raise ValueError(f"{len(missing)} 个关系端点不可用（{examples}）。{hint}")
     refs = [{"id": key, "label": label, "props": {"name": key}} for key, label in existing.items()]
     if kg.validate({"nodes": nodes + refs, "edges": edges}, draft=True):
-        raise ValueError("检查子类型、重复 ID、关系方向及端点")
+        for e in edges:
+            spec = kg.ONTOLOGY["relationships"][e["type"]]
+            src, dst = labels[e["from"]], labels[e["to"]]
+            if (src not in spec["from"] or dst not in spec["to"] or
+                    spec.get("sameLabel") and src != dst):
+                raise ValueError(f"关系 {e['id']} 的端点类型或方向错误，请用 get_ontology 核对 {e['type']}")
+        raise ValueError("请检查节点子类型、字段和重复 ID")
 
 
 # Both submission and approval resolve the versions from the filtered view.
