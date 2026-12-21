@@ -907,6 +907,66 @@ test('MCP review shows safe previews, checks revisions and refreshes only after 
   } finally { await browser.close(); }
 });
 
+test('MCP self-review asks the owner twice, blocks teacher reviewers and preserves DEMO', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport:{width:390,height:800} });
+    page.setDefaultTimeout(3000);
+    const html = await readFile(join(ROOT, 'builder/index.html'), 'utf8');
+    let account = 'T03', cancelAt = 0;
+    const messages = [], actions = [];
+    const graph = {nodes:[{id:'rain',label:'Case',props:{name:'看雨',purpose:'观察'}}],edges:[]};
+    await page.route('https://kg.test/', r => r.fulfill({contentType:'text/html',
+      body:html.replace('<body>', `<body data-cloud="true" data-account="${account}" data-reviews="true">`)}));
+    await page.route('https://kg.test/api/graph', r => r.fulfill({json:{version:'1',graph:{nodes:[],edges:[]}}}));
+    await page.route('https://kg.test/api/reviews**', r => {
+      if (r.request().method() === 'GET') return r.fulfill({json:{reviewer:true, more:false,
+        drafts:[{id:9,draft_id:'rain',revision:3,author:account,graph}]}});
+      actions.push(r.request().postDataJSON());
+      return r.fulfill({json:{status:actions.at(-1).action === 'reject' ? 'rejected' : 'approved'}});
+    });
+    page.on('dialog', d => {
+      messages.push(d.message());
+      return messages.length === cancelAt ? d.dismiss() : d.accept();
+    });
+    const item = page.locator('#review-list article');
+    async function openAs(name) {
+      account = name;
+      await page.goto('https://kg.test/');
+      await page.click('#review-open');
+      await item.waitFor();
+    }
+    await openAs('T03');
+    assert.match(await item.innerText(), /等待其他审核人/);
+    assert.equal(await item.locator('[data-decision]').count(), 0);
+    await openAs('OWNER');
+    assert.match(await item.innerText(), /本人投稿/);
+    for (const action of ['approve', 'reject']) {
+      const btn = item.locator(`[data-decision="${action}"]`);
+      for (const step of [1, 2, 0]) {
+        cancelAt = step;
+        messages.length = 0;
+        const count = actions.length;
+        await btn.click();
+        assert.match(messages[0], /rain.*第 3 版/);
+        assert.equal(messages.length, cancelAt || 2);
+        if (cancelAt !== 1) assert.match(messages[1], /本人.*准确性.*隐私/);
+        if (cancelAt) assert.equal(actions.length, count);
+        else {
+          await page.locator('#review-status').filter({hasText:action === 'reject' ? /已驳回/ : /已发布/}).waitFor();
+          assert.deepEqual(actions.at(-1), {id:9,revision:3,action,confirm_self_review:true});
+        }
+      }
+    }
+    await openAs('DEMO');
+    messages.length = 0;
+    await item.locator('[data-decision=approve]').click();
+    await page.getByText(/已发布到园内图谱/).waitFor();
+    assert.equal(messages.length, 1);
+    assert.deepEqual(actions.at(-1), {id:9,revision:3,action:'approve'});
+  } finally { await browser.close(); }
+});
+
 test('teaching citations resolve only in the signed-in graph without writing', async () => {
   const browser = await chromium.launch();
   try {
