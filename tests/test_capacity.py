@@ -60,8 +60,9 @@ def test_web_graph_outage_trips_per_scope_and_keeps_home_available(monkeypatch):
     assert len(attempted) == 4
 
 
-def test_mcp_rejects_burst_before_auth_db_and_recovers(monkeypatch):
+def test_mcp_rejects_burst_before_auth_db_and_recovers(monkeypatch, caplog):
     import kg_mcp
+    caplog.set_level("INFO", logger="kg_mcp")
     monkeypatch.setenv("KG_MCP_MAX_INFLIGHT", "2")
     monkeypatch.setenv("KG_MCP_DSN", "dbname=mock")
     monkeypatch.setenv("KG_MCP_SCOPE", "live")
@@ -85,11 +86,32 @@ def test_mcp_rejects_burst_before_auth_db_and_recovers(monkeypatch):
             held.set()
             replies = await asyncio.gather(*calls)
             assert len(attempts) == 2
+            assert caplog.text.count("operation=reject result=capacity") == 10
             assert sum(r.status_code == 503 and r.headers.get("Retry-After") == "1" for r in replies) == 10
             assert (await http.post("/mcp")).status_code == 401
             assert len(attempts) == 3
 
     asyncio.run(run())
+
+
+def test_dashboard_only_reports_aggregates_and_separates_proxy_statuses():
+    from mcp_report import dashboard
+    audit = ["time=123 account=T02 client=client-secret operation=save_draft result=error",
+             "time=124 account=- client=- operation=reject result=cooldown",
+             "time=125 account=T02 client=xx operation=tools/list result=ok",
+             "time=126 account=T02 client=xx operation=api.get_node result=404",
+             "time=127 account=T02 client=xx operation=validate_draft result=invalid",
+             "time=128 account=T02 client=xx operation=<secret> result=ok",
+             "ignored private-text"]
+    nginx = ['1.2.3.4 - - [timestamp] "POST /mcp-live HTTP/1.1" 503 1',
+             '1.2.3.4 - - [timestamp] "POST /mcp HTTP/1.1" 401 1',
+             '1.2.3.4 - - [timestamp] "POST /api-live/v1/knowledge/search HTTP/2.0" 200 1']
+    html = dashboard(audit, nginx, "live")
+    assert all(x in html for x in ["save_draft", "tools/list", "503", "404", "validate_draft", "冷却"])
+    assert "401" not in html
+    for secret in ["T02", "private-text", "secret", "1.2.3.4", "account=", "client="]:
+        assert secret not in html
+    assert "没有可用记录" in dashboard([], [], "demo")
 
 
 def test_proxy_bounds_requests_before_gunicorn():

@@ -21,10 +21,10 @@ READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 
 
 # Cumulative grants. The service still controls which tools are enabled.
-READ = {"search_nodes", "get_node", "related_nodes", "search_knowledge",
+READ = {"search_nodes", "get_node", "related_nodes", "search_knowledge", "check_connection",
         "get_teaching_context", "get_ontology"}
 GRANTS = {"read": READ, "drafts": READ | {"list_drafts"},
-          "write": READ | {"list_drafts", "save_draft", "propose_revision"}}
+          "write": READ | {"list_drafts", "validate_draft", "save_draft", "propose_revision"}}
 
 
 def audit(state, operation, result):
@@ -38,11 +38,14 @@ class SchoolMCP(FastMCP):
         request = self.get_context().request_context.request
         return request.scope.get("state", {}) if request is not None else {}
 
-    async def list_tools(self):
+    async def permitted_tools(self):
         state = self.identity()
         permitted = GRANTS[state.get("access", "write")]
-        tools = [tool for tool in await super().list_tools() if tool.name in permitted]
-        audit(state, "tools/list", "ok")
+        return [tool for tool in await super().list_tools() if tool.name in permitted]
+
+    async def list_tools(self):
+        tools = await self.permitted_tools()
+        audit(self.identity(), "tools/list", "ok")
         return tools
 
     async def call_tool(self, name, arguments):
@@ -55,7 +58,8 @@ class SchoolMCP(FastMCP):
         except Exception:
             audit(state, name, "error")
             raise
-        audit(state, name, "ok")
+        invalid = name == "validate_draft" and isinstance(result, tuple) and result[1].get("valid") is False
+        audit(state, name, "invalid" if invalid else "ok")
         return result
 
 
@@ -81,6 +85,13 @@ def create_server(dsn, pool=None, drafts=False, *, revisions=False, search_scope
 
 def register_drafts(server, source, scope, revisions):
     @server.tool(annotations=READ_ONLY)
+    async def check_connection() -> dict[str, object]:
+        """只读核对本次连接的环境、服务器时间和授权工具。不会返回账号、令牌或教学内容。"""
+        tools = sorted(tool.name for tool in await server.permitted_tools())
+        return {"scope": scope, "server_time": int(time.time()), "tools": tools,
+                "summary_only": "list_drafts" in tools}
+
+    @server.tool(annotations=READ_ONLY)
     def get_ontology(label: str | None = None) -> dict[str, object]:
         """投稿前查节点属性、必填项、枚举、关系方向及可修订字段 revision_fields。label 可选，如 Activity。"""
         return draft_ontology(label, revisions)
@@ -89,12 +100,19 @@ def register_drafts(server, source, scope, revisions):
         return KnowledgeService(source, search_scope=scope, revisions=revisions,
                                 draft_author=ctx.request_context.request.state.account)
 
+    @server.tool(annotations=READ_ONLY)
+    async def validate_draft(ctx: Context, draft_id: DraftId, nodes: list[dict], edges: list[dict],
+                             revision: Revision = 0) -> dict[str, object]:
+        """只读预检新增稿，参数同 save_draft。检查 valid 和 issues，关系 index 从 1 开始。
+        不会保存。预检通过后请老师确认，再单独投稿。"""
+        return await service(ctx).validate_draft(draft_id, nodes, edges, revision)
+
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))
     async def save_draft(ctx: Context, draft_id: DraftId,
                          nodes: list[dict], edges: list[dict],
                          revision: Revision = 0) -> dict[str, object]:
         """提交新增节点和关系供人工审核。只写自己的待审稿，不能改正式知识。
-        请先用 get_ontology 核对字段。活动目标与过程填入 Activity 的 props.content。
+        请先用 get_ontology 核对字段，再用 validate_draft 预检。活动目标与过程填入 Activity 的 props.content。
         自选唯一 draft_id。新稿 revision=0，修改传 list_drafts 中的当前版本并完整替换两组数据。
         nodes 例 [{"id":"rain","label":"Case","props":{"name":"观察雨","purpose":"认识自然"}}]。
         edges 例 [{"id":"link","type":"USES_RESOURCE","from":"rain","to":"rs-music"}]。
@@ -116,11 +134,12 @@ def register_drafts(server, source, scope, revisions):
     @server.tool(annotations=READ_ONLY)
     async def list_drafts(ctx: Context, status: DraftStatus = "pending",
                           after: After = 0,
-                          limit: Limit = 10) -> dict[str, object]:
+                          limit: Limit = 10, summary_only: bool = False) -> dict[str, object]:
         """仅查询本人稿件，默认待审核。下一页将上一页最后一条的 id 传入 after。
         approved 表示已通过并发布到园内。历史稿不代表当前内容或 AI 共享状态。
-        同账号可用已通过新增稿的 graph.nodes 中的 ID 补交关系，无需先用 get_node 查到节点。"""
-        return await service(ctx).list_drafts(status, after, limit)
+        续建优先传 summary_only=true，按 pending、approved、rejected 分页，next_after 为空时结束。
+        摘要仅列节点、关系结构及修订目标。同账号可用 approved 新增稿的 nodes 中的 ID 补交关系。"""
+        return await service(ctx).list_drafts(status, after, limit, summary_only)
 
 
 async def token_account(pool, digest):
@@ -170,8 +189,18 @@ class BearerAuth:
                 if state:
                     scope.setdefault("state", {}).update(state)
                     audit(state, "authenticate", "ok")
+                    # This stateless server never sends unsolicited notifications.
+                    # An idle SDK GET stream would otherwise hold a gate slot indefinitely.
+                    if scope["method"] == "GET" and scope["path"] == "/mcp":
+                        response = JSONResponse({"error": "method_not_allowed"}, status_code=405,
+                                                headers={"Allow": "POST", "Cache-Control": "no-store"})
+                        return await response(scope, receive, send)
                     return await self.app(scope, receive, send)
-        except (Busy, psycopg.Error):
+        except (Busy, psycopg.Error) as error:
+            reason = "database"
+            if isinstance(error, Busy):
+                reason = "cooldown" if error.args == ("cooldown",) else "capacity"
+            audit({"account": "-", "client": "-"}, "reject", reason)
             response = JSONResponse({"error": "unavailable"}, status_code=503,
                                     headers={"Retry-After": "1", "Cache-Control": "no-store"})
             return await response(scope, receive, send)

@@ -94,6 +94,41 @@ def test_api_disabled_or_wrong_database(api, monkeypatch):
     asyncio.run(run())
 
 
+def test_idle_authenticated_get_does_not_starve_mcp_and_rest(api, monkeypatch):
+    monkeypatch.setenv("KG_MCP_MAX_INFLIGHT", "1")
+
+    async def run():
+        app = kg_mcp.create_app()
+        started = asyncio.Event()
+        statuses = []
+
+        async def observed(scope, receive, send):
+            async def monitor(message):
+                if scope["method"] == "GET" and message["type"] == "http.response.start":
+                    statuses.append(message["status"])
+                    started.set()
+                await send(message)
+            await app(scope, receive, monitor)
+
+        async with app.router.lifespan_context(app), httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=observed), base_url="http://localhost:8000") as client:
+            assert (await client.get("/mcp")).status_code == 401
+            statuses.clear()
+            started.clear()
+            idle = asyncio.create_task(client.get("/mcp", headers={**api, "Accept": "text/event-stream"}))
+            try:
+                await asyncio.wait_for(started.wait(), 3)
+                reply = await client.post("/mcp", headers={**api, "Accept":"application/json, text/event-stream"},
+                                          json={"jsonrpc":"2.0", "id":1, "method":"tools/list"})
+                assert reply.status_code == 200 and reply.json()["result"]["tools"]
+                assert (await client.post(BASE+"node", headers=api, json={"node_id":"cs-nap"})).status_code == 200
+                assert statuses == [405] and (await idle).headers["allow"] == "POST"
+            finally:
+                idle.cancel()
+                await asyncio.gather(idle, return_exceptions=True)
+    asyncio.run(run())
+
+
 def test_rest_busy_and_auth_errors_are_safe(api, monkeypatch):
     async def run():
         app = kg_mcp.create_app()
