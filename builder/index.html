@@ -337,6 +337,16 @@
     </div>
     <p id="agent-how"></p>
     <button id="agent-task-copy" class="primary">复制给 AI</button>
+    <div id="agent-recovery" hidden>
+      <p>已配置过？把指令发到当前对话。先核对工具调用记录，再继续建图。</p>
+      <button id="agent-check-copy" class="small">复制连接诊断</button>
+      <button id="agent-resume-copy" class="small">复制续建指令</button>
+      <details>
+        <summary>查看诊断和续建指令</summary>
+        <pre id="agent-check"></pre>
+        <pre id="agent-resume"></pre>
+      </details>
+    </div>
     <div id="agent-feedback" role="status"></div>
     <details>
       <summary>预览指令</summary>
@@ -362,6 +372,7 @@
       <ul>
         <li>在助手中试问，确认有工具调用，再回到图谱核对引用。空结果请核对资料是否已获 AI 共享授权。</li>
         <li>浏览器直接打开 MCP 返回 401 属正常现象。助手报 401 时，核对地址、令牌是否过期或已撤销，以及是否重复填写 Bearer。</li>
+        <li>助手报 503 时请稍后再试。投稿超时先查稿件状态，避免重复提交。换对话后请确认工具仍已启用。</li>
         <li>证书报错请停止连接并联系管理员。切勿把令牌发给 AI。</li>
       </ul>
     </details>
@@ -1693,6 +1704,21 @@ function setupAgentGuide() {
   guide.hidden = false;
   os.value = navigator.platform.startsWith('Mac') ? 'macOS' : 'Windows';
   endpoint.textContent = location.origin + (demo ? '/mcp' : '/mcp-live');
+  const recovery = document.getElementById('agent-recovery');
+  recovery.hidden = document.body.dataset.reviews !== 'true';
+  const check = document.getElementById('agent-check'), resume = document.getElementById('agent-resume');
+  check.textContent = [
+    '请只读诊断当前对话的幼儿园 MCP 连接。目标为' + (demo ? ' DEMO 演示库（demo）' : '正式库（live）') + '，地址为 ' + endpoint.textContent + '。',
+    '列出当前工具，实际调用 check_connection，报告 scope、服务器时间和可用工具。核对能否查询、查看本人稿件、预检及投稿。环境不符立即停止。',
+    '未挂载工具请直说并提示检查当前客户端的工具开关。401 请核对安全存储的授权，503 请稍后重试。不可将没有工具解释为知识库无数据。',
+    '不要联网搜索代替调用，不要索取或展示凭据，不修改任何数据。'
+  ].join('\n');
+  resume.textContent = check.textContent + '\n' + [
+    '连接验证成功后，仅在返回 summary_only=true 且有 list_drafts 时继续。请先问我要续建的案例 ID。',
+    '只读调用 list_drafts，传 summary_only=true，分别查 approved、pending、rejected，按 next_after 传给 after 翻页至结束。',
+    '按 ID 匹配本人稿件，列出相关稿号、版本、状态、节点、关系和修订目标。分批提交但还没关联的节点请我确认归属。',
+    '历史稿件不代表当前图谱，未保存的关系需要从原对话或备份找回。请勿猜测、重复建节点、提交或发布。'
+  ].join('\n');
   function render() {
     const codex = choice.value === 'codex', windows = os.value === 'Windows';
     const assistant = choice.value === 'qwen' ? '千问（含 Qwen Go）' : choice.selectedOptions[0].textContent;
@@ -1738,11 +1764,14 @@ function setupAgentGuide() {
       } catch {
         if (id !== copyId) return;
         if (source === task) task.closest('details').open = true;
+        if (source === check || source === resume) source.closest('details').open = true;
         feedback.textContent = '复制失败，请不要直接粘贴剪贴板里的内容。请选中文字手动复制。';
       }
     };
   }
   copy('agent-task-copy', task);
+  copy('agent-check-copy', check);
+  copy('agent-resume-copy', resume);
   copy('agent-url-copy', endpoint);
   copy('agent-config-copy', config);
   copy('agent-request-copy', document.getElementById('agent-request'));

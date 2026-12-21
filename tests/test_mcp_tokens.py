@@ -289,7 +289,8 @@ def test_named_mcp_permissions_expiry_revocation_and_audit(named, live, monkeypa
             async def ask(i, tool=None):
                 body = dict(jsonrpc="2.0", id=1, method="tools/list")
                 if tool:
-                    body.update(method="tools/call", params=dict(name=tool, arguments={"query": "private-text"}))
+                    args = {} if tool == "check_connection" else {"query": "private-text"}
+                    body.update(method="tools/call", params=dict(name=tool, arguments=args))
                 return await client.post("/mcp", headers={
                     "Authorization": "Bearer "+credentials[i]["token"],
                     "Accept": "application/json, text/event-stream"}, json=body)
@@ -298,8 +299,17 @@ def test_named_mcp_permissions_expiry_revocation_and_audit(named, live, monkeypa
                 assert response.status_code == 200
                 tools = {t["name"] for t in response.json()["result"]["tools"]}
                 assert ("save_draft" in tools) == (i == 2)
+                assert ("validate_draft" in tools) == (i == 2)
                 assert ("list_drafts" in tools) == (i > 0)
+                assert "check_connection" in tools
+                status = (await ask(i, "check_connection")).json()["result"]["structuredContent"]
+                assert status["scope"] == "live" and set(status["tools"]) == tools
+                assert set(status) == {"scope", "tools", "server_time", "summary_only"}
+                assert status["summary_only"] == (i > 0)
             denied = (await ask(0, "save_draft")).json()["result"]
+            for index in (0, 1):
+                check = (await ask(index, "validate_draft")).json()["result"]
+                assert check["isError"] and "权限" in str(check)
             assert denied["isError"] and "权限" in str(denied)
             with psycopg.connect(live) as db:
                 db.execute("""UPDATE kg_agent_client SET created_at=now()-interval '2 days',

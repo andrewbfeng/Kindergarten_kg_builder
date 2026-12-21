@@ -8,7 +8,7 @@ import psycopg
 import demo_ops as ops
 
 TOOLS = {"search_nodes", "get_node", "related_nodes", "search_knowledge", "get_teaching_context",
-         "get_ontology", "save_draft", "list_drafts", "propose_revision"}
+         "get_ontology", "save_draft", "list_drafts", "propose_revision", "validate_draft", "check_connection"}
 
 
 def snapshot(c):
@@ -57,8 +57,8 @@ def probe(state, case, rpc, access="write"):
     request = dict(jsonrpc="2.0", id=1, method="tools/list")
     rpc("/mcp-live", request, 401)
     tools = rpc("/mcp", request, 200)["tools"]
-    excluded = {"read": {"save_draft", "propose_revision", "list_drafts"},
-                "drafts": {"save_draft", "propose_revision"}, "write": set()}[access]
+    excluded = {"read": {"save_draft", "propose_revision", "list_drafts", "validate_draft"},
+                "drafts": {"save_draft", "propose_revision", "validate_draft"}, "write": set()}[access]
     if label != "Case" or {t["name"] for t in tools} != TOOLS - excluded:
         raise RuntimeError("Wrong case or tool list")
 

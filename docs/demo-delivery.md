@@ -58,6 +58,12 @@ MCP 保留 `InaccessiblePaths=/srv/example-demo` 及所有原有私有目录限�
 5. 在 root 专用目录 /etc/kg-delivery（0700）以 0600 保存 github 和 mcp 两个文件。前者为仅此仓库的细粒度只读令牌（Contents、Actions、Attestations 读取及默认 Metadata），后者为已有的 DEMO MCP Bearer 值。用本机安全输入或安全存储传输，禁止粘贴到聊天、命令参数、仓库和日志。令牌轮换后同步更新。没有可用令牌则停止。不要使用正式令牌。
 6. 将 delivery.service 和 delivery.timer 转存为 /etc/systemd/system/kg-delivery@.service 与 kg-delivery.timer。替换所有 example 路径、虚拟环境和两个 MCP 单元名（无 .service 后缀），校验 ReadWritePaths 和 ReadOnlyPaths。需要指定一个已授权、可唯一检索的案例时在 %i 后加 --case 和本机 ID。首次保持 timer 禁用。
 
+## 从九工具版本升级
+
+本次更新包含新的验收程序和运维报告脚本，交付策略摘要会变化。旧轮询无法自动切换到新版本。请先暂停定时器，等当前交付结束并确认无 pending，备份并校验数据、当前链接、旧运维目录和配置。按上面的人工基线流程核对合并提交、CI 和构建证明，保留独立回退保护，同步新版 DEMO 程序与同提交的 demo_check.py 等运维文件，勿手改策略摘要。旧版程序和探针必须配对回退。
+
+无需数据库迁移或更换凭据。按已有授权核对实际工具集（read 7、drafts 8、write 11），只读验证 check_connection 的环境和权限、标准 POST、已认证 GET 返回 405、未认证返回 401。只在隔离库测试预检、续建和提交。check、plan 及正式进程、数据、授权指纹全部通过后才恢复原轮询设置。正式站另行人工发布，保持现有连接预算。
+
 ## 检查与演练
 
 ```sh
@@ -69,10 +75,10 @@ journalctl -u kg-delivery@check.service -u kg-delivery@plan.service -n 80 --no-p
 ```
 
 - 可在 check 单元命令追加 `--backup demo-实际备份名` 复核 backup_dir 下指定备份的两个文件摘要，另在隔离机做恢复测试。
-- check 只读检查当前版本、文件、进程、图谱、共享计数、混合检索、九项工具和五项查询，检查 DEMO 令牌访问 /mcp-live 为 401。没有仅园内记录时记录跳过负样本。正式令牌正向查询始终标为未测。plan 额外下载、验签并暂存到临时目录，与基线比较。两者都不切换、不 accept、不写图谱。退出码 0 表示成功，非零时查最后一个完成的阶段和单元状态，禁止打印响应正文。首次须两次检查均通过并核对正式 PID、指纹及备份后，才可撤销首次恢复保护。
+- check 只读检查当前版本、文件、进程、图谱、共享计数、混合检索、按授权范围核对的工具清单和五项查询，检查 DEMO 令牌访问 /mcp-live 为 401。没有仅园内记录时记录跳过负样本。正式令牌正向查询始终标为未测。plan 额外下载、验签并暂存到临时目录，与基线比较。两者都不切换、不 accept、不写图谱。退出码 0 表示成功，非零时查最后一个完成的阶段和单元状态，禁止打印响应正文。首次须两次检查均通过并核对正式 PID、指纹及备份后，才可撤销首次恢复保护。
 - 仅隔离机用两个不同且同策略的可信提交演练 apply。核对备份可恢复、切换成功、重复跳过。模拟 MCP 失败和进程中断，确认立即回退及计时器到期回退，Web 和 MCP 都回原版本、数据保留、正式 PID 未变。再验证错误摘要、旧版本、错误令牌、无授权或索引未就绪均阻断。禁止在真实腾讯云制造故障。
 - 全部通过、管理员明确决定启用后运行 `systemctl enable --now kg-delivery.timer`，约每 10 分钟检查一次。先观察首个新提交。关闭用 `systemctl disable --now kg-delivery.timer`，检查正在执行的 apply 和 pending.json，勿中断正在进行的恢复。
 - apply 与 demo_ops 共用锁。部署前备份并复核，切换前启动独立限时回退，前后比较正式 Web、MCP、检索、共享模型 PID、图谱指纹和共享授权，全部通过后 accept。服务执行上限 600 秒。失败已暂存的 SHA 不自动重试。备份目录保留 state.json 及校验和。检查旧版 check 结果和现场记录，人工处理后才重试。
 - 主机重启会丢失临时回退计时器。如存在 pending.json 或回退失败，停用轮询，核对状态和备份后用同一配置执行 `demo_ops.py CONFIG rollback` 并检查两项 DEMO 服务，禁止直接删除 pending 或自动覆盖数据库。已经 accept 后如需降版，按人工维护流程回切已验证的旧链接并重新验收。
 
-如已启用[独立客户端授权](agent-clients.md)，九工具检查适用于可写授权。只读令牌需显式设置 --access read，含稿件读取权限时设置 --access drafts。
+如已启用[独立客户端授权](agent-clients.md)，十一工具检查适用于可写授权。只读令牌需显式设置 --access read，含稿件读取权限时设置 --access drafts。

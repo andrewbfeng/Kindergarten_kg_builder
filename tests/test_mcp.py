@@ -381,11 +381,19 @@ def test_stdio_bridge_can_discover_and_submit_revisions_over_https(graph, monkey
             await client.initialize()
             schema = await client.call_tool("get_ontology", {"label": "Case"})
             assert "purpose" in schema.structuredContent["labels"]["Case"]["revision_fields"]
+            info = (await client.call_tool("check_connection", {})).structuredContent
+            assert info["scope"] == "live" and info["summary_only"]
+            preview = await client.call_tool("validate_draft", {
+                "draft_id": "dry", "nodes": [schema.structuredContent["activity_example"]], "edges": []})
+            assert preview.structuredContent["valid"]
+            assert (await client.call_tool("list_drafts", {"summary_only": True})).structuredContent["drafts"] == []
             node = await client.call_tool("get_node", {"node_id": "cs-nap"})
             result = await client.call_tool("propose_revision", {"draft_id": "nap-update", "updates": [
                 {"id": "cs-nap", "base_version": node.structuredContent["base_version"],
                  "props": {"purpose": "帮助幼儿建立午休习惯"}}]})
             assert result.structuredContent["status"] == "pending"
+            [summary] = (await client.call_tool("list_drafts", {"summary_only": True})).structuredContent["drafts"]
+            assert summary["revision_targets"] == ["cs-nap"] and "graph" not in summary
             assert (await client.call_tool("get_node", {"node_id": "cs-nap"})).structuredContent == node.structuredContent
 
     asyncio.run(asyncio.wait_for(run(), 20))

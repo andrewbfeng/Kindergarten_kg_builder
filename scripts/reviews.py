@@ -151,6 +151,35 @@ def validate_additions(graph, existing, triples, *, publish=False):
         raise ValueError("请检查节点子类型、字段和重复 ID")
 
 
+def addition_issues(graph, existing, triples):
+    """Use the save validator once on success. Localize failures without further DB reads."""
+    try:
+        validate_additions(graph, existing, triples)
+        return []
+    except ValueError as error:
+        if not graph["edges"]:
+            raise
+        if graph["nodes"]:
+            validate_additions({"nodes": graph["nodes"], "edges": []}, existing, triples)
+        summary = str(error)
+    labels = dict(existing)
+    labels.update((n["id"], n["label"]) for n in graph["nodes"])
+    seen = list(triples)
+    issues = []
+    for index, edge in enumerate(graph["edges"], 1):
+        if len(issues) == 50:
+            issues.append({"message": "仅列出前 50 个关系问题，请修正后重新预检"})
+            break
+        refs = {k: labels[k] for k in (edge.get("from"), edge.get("to")) if valid_id(k) and k in labels}
+        try:
+            validate_additions({"nodes": [], "edges": [edge]}, refs, seen)
+        except ValueError as error:
+            issues.append({"index": index, "message": str(error)})
+        else:
+            seen.append((edge["id"], edge["type"], edge["from"], edge["to"]))
+    return issues or [{"message": summary}]
+
+
 # Both submission and approval resolve the versions from the filtered view.
 EDITABLE_SQL = """
     SELECT id, label, name, props, base_version FROM public.kg_mcp_editable

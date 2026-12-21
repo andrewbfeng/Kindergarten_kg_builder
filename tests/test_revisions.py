@@ -255,7 +255,10 @@ def test_demo_self_review_isolated_from_live_and_requires_resharing(enabled, mon
     assert login(app, "OWNER").get(PATH).status_code == 404
     user = login(app, "DEMO")
     token = issue(user)
-    assert len(mcp(token)["tools"]) == 9
+    assert {t["name"] for t in mcp(token)["tools"]} == {
+        "get_ontology", "save_draft", "list_drafts", "propose_revision", "validate_draft", "check_connection",
+        "search_nodes", "related_nodes", "get_node", "search_knowledge", "get_teaching_context"}
+    assert mcp(token, "check_connection")["structuredContent"]["scope"] == "demo"
     assert not propose(token, [patch(token)])["isError"]
     [row] = user.get(PATH).json["drafts"]
     assert user.post(PATH, json=decision(row, "approve_revision")).status_code == 200

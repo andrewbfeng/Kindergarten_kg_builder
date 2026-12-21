@@ -1273,6 +1273,30 @@ async function openGuide(browser, account = 'DEMO', origin = 'https://kg.test:84
   return {page, requests};
 }
 
+test('AI guide copies read-only diagnostics and cross-session resume without issuing credentials', async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const account of ['T01','DEMO']) {
+      const {page, requests} = await openGuide(browser, account);
+      await page.evaluate(() => {
+        window.copies = [];
+        Object.defineProperty(navigator, 'clipboard', {value:{writeText:t=>window.copies.push(t)}});
+      });
+      for (const name of ['复制连接诊断','复制续建指令']) await page.getByText(name,{exact:true}).click();
+      const [check,resume] = await page.evaluate(()=>window.copies);
+      assert.match(check,/check_connection.*401.*503/s);
+      assert.match(resume,/summary_only.*approved.*pending.*rejected.*next_after/s);
+      for (const prompt of [check,resume]) {
+        assert.ok(prompt.includes(account==='DEMO' ? 'DEMO 演示库' : '正式库'));
+        assert.match(prompt,/只读/);
+        assert.doesNotMatch(prompt,/Bearer|kg_|T01|save_draft/);
+      }
+      assert.deepEqual(requests,['GET']);
+      assert.ok(await page.locator('#mcp-dialog').evaluate(el=>el.scrollWidth<=el.clientWidth));
+    }
+  } finally { await browser.close(); }
+});
+
 test('AI guide uses the current HTTPS origin and account and never issues a token on selection', async () => {
   const browser = await chromium.launch();
   try {

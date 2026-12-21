@@ -127,6 +127,7 @@ def test_link_22_private_nodes_across_approved_batches_without_sharing(school):
     links = dict(draft_id="links", nodes=[], edges=edges[:5])
     assert not mcp(token, "save_draft", **links)["isError"]
     links.update(edges=edges, revision=1)
+    assert mcp(token, "validate_draft", **links)["structuredContent"]["valid"]
     assert mcp(token, "save_draft", **links)["structuredContent"]["revision"] == 2
     assert not any(e["from"] == case["id"] for e in teacher.get("/api/graph").json["graph"]["edges"])
     [row] = reviewer.get(PATH).json["drafts"]
@@ -229,6 +230,65 @@ def test_approved_link_guidance_explains_why_get_node_may_miss_published_nodes(s
     assert "共享" in tools["get_node"]
     guidance = mcp(token, "get_ontology")["structuredContent"]["guidance"]
     assert "list_drafts" in guidance and "approved" in guidance
+
+
+def test_validate_draft_reports_each_bad_edge_without_writes_or_hidden_data(school, caplog):
+    caplog.set_level("INFO", logger="kg_mcp")
+    user = login(school, "T01")
+    token = issue(user)
+    before = user.get("/api/graph").json
+    tools = {t["name"]: t["annotations"]["readOnlyHint"] for t in mcp(token)["tools"]}
+    assert tools["validate_draft"]
+    def check(**kwargs):
+        reply = mcp(token, "validate_draft", **kwargs)
+        assert not reply["isError"], reply["content"]
+        return reply["structuredContent"]
+
+    assert check(**DRAFT)["valid"]
+    wrong = {**EDGE, "id": "back", "from": "rs-music", "to": "rain"}
+    bad = [EDGE, wrong, dict(EDGE, id="dup"), dict(EDGE, id="missing", to="private"),
+           dict(EDGE, id="bad", props={"usage": 3})]
+    report = check(**dict(DRAFT, edges=bad))
+    assert "operation=validate_draft result=invalid" in caplog.text
+    assert not report["valid"] and [e["index"] for e in report["issues"]] == [2, 3, 4, 5]
+    for item, hint in zip(report["issues"], ["方向", "重复", "端点", "字段"]):
+        assert hint in item["message"]
+    assert user.get("/api/graph").json == before
+    with kg.connect() as conn:
+        conn.execute("INSERT INTO kg_node(id,label,name) VALUES ('private','Resource','不可见')")
+    before = user.get("/api/graph").json
+    assert check(**dict(DRAFT, edges=bad)) == report
+    assert not check(**dict(DRAFT, nodes=[dict(CASE, label="Invalid")]))["valid"]
+    malformed = check(**dict(DRAFT, edges=[dict(EDGE, to=None), EDGE, wrong]))
+    assert not malformed["valid"] and [e["index"] for e in malformed["issues"]] == [1, 3]
+    assert mcp(token, "list_drafts")["structuredContent"]["drafts"] == []
+    assert not mcp(token, "save_draft", **DRAFT)["isError"]
+    assert not check(**DRAFT)["valid"]
+    assert check(**DRAFT, revision=1)["valid"]
+    assert not check(**DRAFT, revision=2)["valid"]
+    assert mcp(token, "list_drafts")["structuredContent"]["drafts"][0]["revision"] == 1
+    assert user.get("/api/graph").json == before
+
+
+def test_progress_resume_by_account_status_and_cursor_without_body(school):
+    user = login(school, "T01")
+    token = issue(user)
+    for key in ("a", "b"):
+        assert not mcp(token, "save_draft", **dict(DRAFT, draft_id=key))["isError"]
+    def page(key, **args):
+        return mcp(key, "list_drafts", summary_only=True, limit=1, **args)["structuredContent"]
+    first = page(token)
+    [row] = first["drafts"]
+    assert "graph" not in row and "观察" not in str(row)
+    assert row["nodes"] == [{"id": "rain", "label": "Case"}]
+    assert row["edges"] == [EDGE]
+    assert first["next_after"] == row["id"]
+    assert page(token, after=row["id"])["drafts"][0]["draft_id"] == "b"
+    assert page(issue(login(school, "T02")))["drafts"] == []
+    assert login(school, "T03").post(PATH, json=decision(row)).status_code == 200
+    assert page(token, status="approved")["drafts"][0]["status"] == "approved"
+    assert page(token)["drafts"][0]["draft_id"] == "b"
+    assert page(token)["next_after"] is None
 
 
 def test_bad_drafts_and_overwrites_never_enter_queue(school):

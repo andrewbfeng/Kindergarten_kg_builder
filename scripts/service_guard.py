@@ -22,8 +22,10 @@ class Gate:
     @contextmanager
     def slot(self):
         with self.lock:
-            if self.active >= self.limit or monotonic() < self.retry_at:
-                raise Busy
+            if self.active >= self.limit:
+                raise Busy("capacity")
+            if monotonic() < self.retry_at:
+                raise Busy("cooldown")
             probe = bool(self.retry_at)
             if probe:
                 self.retry_at = float("inf")

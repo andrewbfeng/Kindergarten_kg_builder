@@ -14,7 +14,7 @@ from psycopg_pool import AsyncConnectionPool
 from pydantic import Field, StringConstraints, validate_call
 
 import kg
-from reviews import EDITABLE_SQL, revision_diff, revision_ids, valid_id, validate_additions
+from reviews import EDITABLE_SQL, addition_issues, revision_diff, revision_ids, valid_id, validate_additions
 
 DRAFT_ERROR = "稿件服务暂不可用，请先查询稿件状态"
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
@@ -287,34 +287,64 @@ class KnowledgeService:
         author = self._author()
         graph = {"nodes": nodes, "edges": edges}
         check_draft_size(graph)
-        node_ids = [n.get("id") for n in nodes]
-        endpoints = [e.get(k) for e in edges for k in ("from", "to")]
-        ids = node_ids + endpoints
-        edge_ids = [e.get("id") for e in edges]
-        if not all(valid_id(key) for key in ids + edge_ids):
-            raise ValueError("每个节点、关系和端点都需要有效 ID")
         async with self._transaction(write=True, error=DRAFT_ERROR) as conn:
-            refs = await conn.execute("SELECT id,label FROM public.kg_ai_current WHERE id = ANY(%s)", (ids,))
-            labels = dict(await refs.fetchall())
-            missing = set(endpoints).difference(node_ids, labels)
-            if missing:
-                # A reference is not a graph read. Use only the author's original
-                # additions, never fields from private nodes or prior edge targets.
-                own = await conn.execute("""
-                    SELECT DISTINCT ON (n->>'id') n->>'id', n->>'label'
-                    FROM public.kg_mcp_draft d
-                    CROSS JOIN LATERAL jsonb_array_elements(d.graph->'nodes') n
-                    WHERE d.author=%s AND d.status='approved' AND NOT (d.graph ? 'updates')
-                      AND n->>'id' = ANY(%s)
-                    ORDER BY n->>'id', d.id DESC
-                """, (author, list(missing)))
-                labels.update(await own.fetchall())
-            triples = await conn.execute("""
-                SELECT id,type,src,dst FROM public.kg_ai_link
-                WHERE id = ANY(%s) OR (src = ANY(%s) AND dst = ANY(%s))
-            """, (edge_ids, ids, ids))
-            validate_additions(graph, labels, await triples.fetchall())
+            labels, triples = await self._references(conn, author, nodes, edges)
+            validate_additions(graph, labels, triples)
             return await self._store_draft(conn, author, draft_id, revision, graph)
+
+    @staticmethod
+    async def _references(conn, author, nodes, edges):
+        node_ids = [n.get("id") for n in nodes]
+        if not all(valid_id(key) for key in node_ids):
+            raise ValueError("每个节点都需要有效 ID")
+        # Only query well-formed IDs. Keep malformed edges in the graph so
+        # validation can flag each affected row at its original position.
+        endpoints = [e[k] for e in edges for k in ("from", "to") if valid_id(e.get(k))]
+        ids = node_ids + endpoints
+        edge_ids = [e["id"] for e in edges if valid_id(e.get("id"))]
+        refs = await conn.execute("SELECT id,label FROM public.kg_ai_current WHERE id = ANY(%s)", (ids,))
+        labels = dict(await refs.fetchall())
+        missing = set(endpoints).difference(node_ids, labels)
+        if missing:
+            # A reference is not a graph read. Use only the author's original
+            # additions, never fields from private nodes or prior edge targets.
+            own = await conn.execute("""
+                SELECT DISTINCT ON (n->>'id') n->>'id', n->>'label'
+                FROM public.kg_mcp_draft d
+                CROSS JOIN LATERAL jsonb_array_elements(d.graph->'nodes') n
+                WHERE d.author=%s AND d.status='approved' AND NOT (d.graph ? 'updates')
+                  AND n->>'id' = ANY(%s)
+                ORDER BY n->>'id', d.id DESC
+            """, (author, list(missing)))
+            labels.update(await own.fetchall())
+        triples = await conn.execute("""
+            SELECT id,type,src,dst FROM public.kg_ai_link
+            WHERE id = ANY(%s) OR (src = ANY(%s) AND dst = ANY(%s))
+        """, (edge_ids, ids, ids))
+        return labels, await triples.fetchall()
+
+    @validate_call
+    async def validate_draft(self, draft_id: DraftId, nodes: list[dict], edges: list[dict],
+                             revision: Revision = 0) -> dict[str, object]:
+        author = self._author()
+        graph = {"nodes": nodes, "edges": edges}
+        issues = []
+        try:
+            check_draft_size(graph)
+            async with self._transaction(error=DRAFT_ERROR) as conn:
+                cursor = await conn.execute("""
+                    SELECT revision, status, graph ? 'updates' FROM public.kg_mcp_draft
+                    WHERE author=%s AND draft_id=%s
+                """, (author, draft_id))
+                current = await cursor.fetchone()
+                if current != ((revision, "pending", False) if revision else None):
+                    issues.append({"message": "稿号或版本冲突，请用 list_drafts 核对"})
+                labels, triples = await self._references(conn, author, nodes, edges)
+                issues.extend(addition_issues(graph, labels, triples))
+        except ValueError as error:
+            issues.append({"message": str(error)})
+        return {"valid": not issues, "issues": issues,
+                "notice": "预检不保存稿件。仅核对可引用的资料，正式发布时仍需人工核对最新图谱和必填字段。"}
 
     @validate_call
     async def propose_revision(self, draft_id: DraftId, updates: list[dict],
@@ -352,11 +382,21 @@ class KnowledgeService:
     @validate_call
     async def list_drafts(self, status: DraftStatus = "pending",
                           after: After = 0,
-                          limit: Limit = 10) -> dict[str, object]:
+                          limit: Limit = 10, summary_only: bool = False) -> dict[str, object]:
         author = self._author()
         async with self._transaction(error=DRAFT_ERROR) as conn, conn.cursor(row_factory=dict_row) as cur:
             await cur.execute("""
                 SELECT id,draft_id,revision,status,graph FROM public.kg_mcp_draft
                 WHERE author=%s AND status=%s AND id>%s ORDER BY id LIMIT %s
-            """, (author, status, after, limit))
-            return {"drafts": await cur.fetchall()}
+            """, (author, status, after, limit + int(summary_only)))
+            drafts = await cur.fetchall()
+            if not summary_only:
+                return {"drafts": drafts}
+            rows = drafts[:limit]
+            for row in rows:
+                graph = row.pop("graph")
+                row["nodes"] = [{"id": n["id"], "label": n["label"]} for n in graph["nodes"]]
+                row["edges"] = [{k: e[k] for k in ("id", "type", "from", "to")} for e in graph["edges"]]
+                row["revision_targets"] = [u["id"] for u in graph.get("updates", [])]
+            return {"drafts": rows, "next_after": rows[-1]["id"] if len(drafts) > limit else None,
+                    "notice": "仅含本人已保存的历史稿件，不代表当前图谱。未保存的关系请从原对话或备份找回。"}
