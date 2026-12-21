@@ -29,10 +29,16 @@ GROUPS = {"Case": "cases", "Activity": "activities", "Resource": "resources",
           "GuidingPrinciple": "guidelines", "TheorySupport": "theories", "Philosophy": "philosophies"}
 
 
+class DraftTooLarge(ValueError):
+    pass
+
+
 def check_draft_size(graph):
     encoded = json.dumps(graph, ensure_ascii=False)
-    if len(encoded.encode()) > 16384 or "\\u0000" in encoded:
-        raise ValueError("稿件过大或包含无效字符")
+    if "\\u0000" in encoded:
+        raise ValueError("稿件包含无效字符")
+    if len(encoded.encode()) > 16384:
+        raise DraftTooLarge("稿件过大，请缩小本批，单项超限请老师确认如何调整")
 
 
 def age_options(age_group):
@@ -338,12 +344,13 @@ class KnowledgeService:
                 """, (author, draft_id))
                 current = await cursor.fetchone()
                 if current != ((revision, "pending", False) if revision else None):
-                    issues.append({"message": "稿号或版本冲突，请用 list_drafts 核对"})
+                    issues.append({"code": "conflict", "message": "稿号或版本冲突，请用 list_drafts 核对"})
                 labels, triples = await self._references(conn, author, nodes, edges)
-                issues.extend(addition_issues(graph, labels, triples))
+                issues.extend(dict(issue, code="invalid") for issue in addition_issues(graph, labels, triples))
         except ValueError as error:
-            issues.append({"message": str(error)})
-        return {"valid": not issues, "issues": issues,
+            issues.append({"code": "oversize" if isinstance(error, DraftTooLarge) else "invalid",
+                           "message": str(error)})
+        return {"draft_id": draft_id, "valid": not issues, "issues": issues,
                 "notice": "预检不保存稿件。仅核对可引用的资料，正式发布时仍需人工核对最新图谱和必填字段。"}
 
     @validate_call
