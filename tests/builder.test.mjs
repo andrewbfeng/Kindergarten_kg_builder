@@ -1297,6 +1297,37 @@ test('AI guide copies read-only diagnostics and cross-session resume without iss
   } finally { await browser.close(); }
 });
 
+test('AI guide copies a safe size-aware submission workflow and failure recovery on mobile', async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const account of ['T01','DEMO']) {
+      const {page,requests} = await openGuide(browser,account);
+      await page.setViewportSize({width:360,height:780});
+      await page.evaluate(() => {
+        window.copies = [];
+        Object.defineProperty(navigator, 'clipboard', {value:{writeText:t=>window.copies.push(t)}});
+      });
+      await page.getByText('复制分批投稿指令',{exact:true}).click();
+      await page.click('#agent-resume-copy');
+      const [plan,resume] = await page.evaluate(()=>window.copies);
+      assert.match(plan,/check_connection.*get_ontology.*UTF-8.*16384.*12288/s);
+      assert.match(plan,/draft_id.*审核.*validate_draft.*明确确认.*save_draft/s);
+      assert.match(plan,/单项超限/);
+      for (const prompt of [plan,resume]) {
+        assert.ok(prompt.includes(account==='DEMO' ? 'DEMO 演示库' : '正式库'));
+        for (const term of ['413','429','503','原账号','未确认','summary_only','版本冲突','不要自动重投'])
+          assert.ok(prompt.includes(term),term);
+        assert.doesNotMatch(prompt,/Bearer|kg_|T01/);
+      }
+      await page.evaluate(()=>{navigator.clipboard.writeText=()=>Promise.reject()});
+      await page.click('#agent-batch-copy');
+      assert.ok(await page.isVisible('#agent-batch'));
+      assert.ok(await page.locator('#mcp-dialog').evaluate(el=>el.scrollWidth<=el.clientWidth));
+      assert.deepEqual(requests,['GET']);
+    }
+  } finally { await browser.close(); }
+});
+
 test('AI guide uses the current HTTPS origin and account and never issues a token on selection', async () => {
   const browser = await chromium.launch();
   try {

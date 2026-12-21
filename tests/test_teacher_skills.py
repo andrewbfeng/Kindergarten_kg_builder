@@ -22,6 +22,9 @@ def test_skill_can_be_used_without_a_skill_loader(name, operation):
     if name == "knowledge-submission":
         for phrase in ("明确确认", "无写权限", "list_drafts", "冲突", "人工审核", "个人信息"):
             assert phrase in body
+        for phrase in ("check_connection", "summary_only", "validate_draft", "16384", "413",
+                       "跨批", "稿号", "未确认", "不自动重投"):
+            assert phrase in body
 
 
 def test_fixed_teacher_evaluation_cases():

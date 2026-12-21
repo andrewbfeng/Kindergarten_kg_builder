@@ -54,7 +54,9 @@ def draft_ontology(label, revisions):
                      "活动目标和过程写入 Activity.content，探究问题写入 question，勿只保留名称或猜测字段。"
                      "资源从 Case 关联，按 from → to 方向提交。HAS_ACTIVITY 的 sequence 用字符串。"
                      "分批补关系可引用本稿节点、AI 可查节点或同账号 list_drafts(status='approved') "
-                     "中 graph.nodes 的 ID。勿填写个人信息。"),
+                     "中 graph.nodes 的 ID。勿填写个人信息。"
+                     "完整 MCP 请求体上限 16384 字节，发送前按 UTF-8 分批，无法精确计量时预留封装空间。"
+                     "跨批引用等端点通过审核，413 缩小失败批次，写入超时先查稿号，勿自动重投。"),
         "activity_example": {"id": "ac-visit", "label": "Activity",
                              "props": {"name": "观察蝴蝶", "category": "参访", "organization": "小组",
                                        "question": "蝴蝶怎样取食？", "content": "目标是观察取食行为。分组观察并记录。"}},
@@ -89,12 +91,22 @@ def valid_props(props, spec):
     return True
 
 
+def field_hint(props, spec):
+    """Only echo ontology keys, never untrusted field names or values."""
+    if isinstance(props, dict):
+        for field in spec["properties"]:
+            key = field["key"]
+            if key in props and not valid_props({key: props[key]}, spec):
+                return f"请核对 props.{key}。"
+    return ""
+
+
 def validate_additions(graph, existing, triples, *, publish=False):
     """Check reference labels at submission and the current graph at publication."""
     nodes, edges = graph["nodes"], graph["edges"]
     if not nodes and not edges:
         raise ValueError("稿件不能为空")
-    for n in nodes:
+    for index, n in enumerate(nodes, 1):
         label = n.get("label")
         props = n.get("props")
         if (n.keys() - {"id", "label", "subtype", "props"} or not valid_id(n.get("id"))
@@ -102,10 +114,13 @@ def validate_additions(graph, existing, triples, *, publish=False):
                 or n.get("subtype") is not None and not isinstance(n["subtype"], str)
                 or not valid_props(props, kg.ONTOLOGY["labels"][label])
                 or props.keys() - {"name", *FIELDS[label]} or not props.get("name", "").strip()):
+            hint = f"节点 {index}。"
+            if isinstance(label, str) and label in FIELDS:
+                hint += field_hint(props, kg.ONTOLOGY["labels"][label])
             if label == "Activity":
-                raise ValueError("活动字段无效，请查 get_ontology。目标与过程写入 props.content，"
+                raise ValueError(hint + "活动字段无效，请查 get_ontology。目标与过程写入 props.content，"
                                  "不要使用 purpose 或 process，也不要删减为仅有名称")
-            raise ValueError("节点字段无效，请用 get_ontology 检查 ID、名称、类型和可共享属性")
+            raise ValueError(hint + "节点字段无效，请用 get_ontology 检查 ID、名称、类型和可共享属性")
         if n["id"] in existing:
             raise ValueError("节点 ID 已发布")
         if publish and any(f.get("required") and not props.get(f["key"], "").strip()
@@ -126,7 +141,8 @@ def validate_additions(graph, existing, triples, *, publish=False):
             raise ValueError(f"关系 {e['id']} 的起点和终点不能相同")
         if (e.keys() - {"id", "type", "from", "to", "props"}
                 or not valid_props(e.get("props", {}), kg.ONTOLOGY["relationships"][kind])):
-            raise ValueError(f"关系 {e['id']} 字段无效，请用 get_ontology 核对 {kind} 的属性及格式")
+            hint = field_hint(e.get("props"), kg.ONTOLOGY["relationships"][kind])
+            raise ValueError(f"关系 {e['id']} 字段无效。{hint}请用 get_ontology 核对 {kind} 的属性及格式")
         link = (kind, e["from"], e["to"])
         if e["id"] in edge_ids:
             raise ValueError(f"关系 ID {e['id']} 重复或已存在")

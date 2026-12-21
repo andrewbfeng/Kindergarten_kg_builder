@@ -607,3 +607,28 @@ def test_ai_rules_apply_to_draft_references_and_when_search_is_off(school, monke
     assert mcp(token, "get_node", node_id="rs-music")["isError"]
     assert mcp(token, "save_draft", **DRAFT)["isError"]
     assert mcp(token, "list_drafts")["structuredContent"]["drafts"] == []
+
+
+def test_batch_diagnostics_identify_safe_fields_and_version_conflict(school):
+    token = issue(login(school, "T01"))
+
+    def preview(**args):
+        return mcp(token, "validate_draft", **dict(DRAFT, **args))["structuredContent"]
+
+    activity = {"id": "ac", "label": "Activity", "props": {"name": "观察", "content": ["不应回显"]}}
+    result = preview(nodes=[CASE, activity])
+    assert result["draft_id"] == DRAFT["draft_id"] and not result["valid"]
+    problem = result["issues"][0]
+    assert problem["code"] == "invalid" and "节点 2" in problem["message"]
+    assert "props.content" in problem["message"] and "不应回显" not in str(result)
+    bad = dict(EDGE, props={"usage": 3})
+    [problem] = preview(edges=[bad])["issues"]
+    assert problem["index"] == 1 and "props.usage" in problem["message"]
+    assert problem["code"] == "invalid"
+    # Compact HTTP fits, but the application's spaced graph serialization exceeds the limit.
+    tags = dict(CASE, label="Resource", props={"name": "材料", "tags": ["a"] * 3400})
+    assert preview(nodes=[tags])["issues"][0]["code"] == "oversize"
+    assert preview(nodes=[dict(CASE, props={"name": "a\0b"})])["issues"][0]["code"] == "invalid"
+    assert not mcp(token, "save_draft", **DRAFT)["isError"]
+    assert preview()["issues"][0]["code"] == "conflict"
+    assert "16384" in mcp(token, "get_ontology")["structuredContent"]["guidance"]
