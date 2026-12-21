@@ -162,7 +162,51 @@ def test_review_permissions_stale_and_atomic_publication(school, monkeypatch):
         assert conn.execute("SELECT reviewer FROM kg_mcp_draft").fetchone() == ("T03",)
 
 
-def test_duplicate_race_rejection_and_no_formal_self_review(school):
+def test_owner_can_confirm_existing_drafts_without_other_reviewers(school, monkeypatch):
+    token = issue(login(school, "OWNER"))
+    for key in ("first", "second"):
+        assert not mcp(token, "save_draft", **dict(DRAFT, draft_id=key))["isError"]
+    monkeypatch.delenv("KG_REVIEWERS")
+    owner = login(webapp.create_app(), "OWNER")
+    first, second = owner.get(PATH).json["drafts"]
+    before = owner.get("/api/graph").json
+    for row, action in [(first, "approve"), (second, "reject")]:
+        body = decision(row, action)
+        assert owner.post(PATH, json=body).status_code == 403
+        for invalid in (False, 1, "true"):
+            assert owner.post(PATH, json=dict(body, confirm_self_review=invalid)).status_code == 403
+    reject = dict(decision(second, "reject"), confirm_self_review=True)
+    assert owner.post(PATH, json=reject).json == {"status": "rejected"}
+    assert owner.get("/api/graph").json == before
+    approve = dict(decision(first), confirm_self_review=True)
+    assert not mcp(token, "save_draft", **dict(DRAFT, draft_id="first"), revision=1)["isError"]
+    assert owner.post(PATH, json=approve).status_code == 409
+    [current] = owner.get(PATH).json["drafts"]
+    assert owner.post(PATH, json=decision(current)).status_code == 403
+    approve = dict(decision(current), confirm_self_review=True)
+    assert owner.post(PATH, json=approve).json == {"status": "approved"}
+    assert owner.post(PATH, json=approve).status_code == 409
+    graph = owner.get("/api/graph").json["graph"]
+    assert dict(CASE, subtype=None) in graph["nodes"]
+    assert dict(EDGE, props={}) in graph["edges"]
+    assert mcp(token, "get_node", node_id="rain")["isError"]
+    with kg.connect() as conn:
+        assert conn.execute("""
+            SELECT author, reviewer, status, decided_at IS NOT NULL FROM kg_mcp_draft ORDER BY id
+        """).fetchall() == [("OWNER", "OWNER", "approved", True), ("OWNER", "OWNER", "rejected", True)]
+
+
+def test_self_review_confirmation_cannot_elevate_teacher_or_reviewer(school):
+    for account in ("T01", "T03"):
+        user = login(school, account)
+        assert not mcp(issue(user), "save_draft", **DRAFT)["isError"]
+        row = next(d for d in user.get(PATH).json["drafts"] if d["author"] == account)
+        for action in ("approve", "reject"):
+            body = dict(decision(row, action), confirm_self_review=True, author="OWNER")
+            assert user.post(PATH, json=body).status_code == 403
+
+
+def test_duplicate_race_rejection_and_no_unconfirmed_owner_self_review(school):
     owner, reviewer = login(school, "OWNER"), login(school, "T03")
     token = issue(owner)
     for key in ("first", "second"):

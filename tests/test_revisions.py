@@ -117,6 +117,21 @@ def test_revision_rejects_deletion_hidden_or_unchanged_and_private_fields(enable
     assert propose(token, [update], revision=1)["isError"]
 
 
+def test_owner_self_review_preserves_revision_checks_and_requires_resharing(enabled):
+    owner = login(enabled, "OWNER")
+    token = issue(owner)
+    update = patch(token)
+    assert not propose(token, [update])["isError"]
+    [row] = owner.get(PATH).json["drafts"]
+    body = decision(row, "approve_revision")
+    assert owner.post(PATH, json=body).status_code == 403
+    assert owner.post(PATH, json=dict(decision(row), confirm_self_review=True)).status_code == 409
+    assert owner.post(PATH, json=dict(body, confirm_self_review=True)).json == {"status": "approved"}
+    assert mcp(token, "get_node", node_id="act0")["isError"]
+    nodes = owner.get("/api/graph").json["graph"]["nodes"]
+    assert next(n for n in nodes if n["id"] == "act0")["props"]["content"] == update["props"]["content"]
+
+
 def test_reviewer_sees_only_changed_fields_and_can_reject(enabled):
     user, reviewer = login(enabled, "T03"), login(enabled, "OWNER")
     token = issue(user)

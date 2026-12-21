@@ -1583,14 +1583,22 @@ function setupReviews() {
       }).join('')}
       ${edges.map(e => `<section>${esc(endpoint(e.from))} → <b>${esc(RELS[e.type].zh)}</b> →
         ${esc(endpoint(e.to))} (${esc(e.id)})${fields(e,RELS[e.type])}</section>`).join('')}`;
-    if (reviewer && (demo || row.author !== account)) {
+    const ownerSelfReview = account === 'OWNER' && row.author === account;
+    if (reviewer && (demo || ownerSelfReview || row.author !== account)) {
+      if (ownerSelfReview) item.append('本人投稿 · 通过或驳回前需再次确认。');
       const actions = document.createElement('footer');
       actions.innerHTML = '<button data-decision="reject" class="danger">驳回</button><button data-decision="approve" class="primary">通过并发布</button>';
       if (row.graph.updates && !row.diff) actions.querySelector('[data-decision=approve]').remove();
       for (const btn of actions.children) btn.onclick = () => {
-        if (busy || !confirm('确认' + btn.textContent + '「' + row.draft_id + '」第 ' + row.revision + ' 版？')) return;
+        const question = btn.textContent + '「' + row.draft_id + '」第 ' + row.revision + ' 版？';
+        if (busy || !confirm('确认' + question)) return;
         const action = row.diff && btn.dataset.decision === 'approve' ? 'approve_revision' : btn.dataset.decision;
-        update(0, {id:row.id, revision:row.revision, action}, (row.diff || nodes).find(n => n.label === 'Case')?.id);
+        const decision = {id:row.id, revision:row.revision, action};
+        if (ownerSelfReview) {
+          if (!confirm('该稿件由您本人通过 AI 助手提交。请核对内容的准确性和隐私合规性。\n再次确认' + question)) return;
+          decision.confirm_self_review = true;
+        }
+        update(0, decision, (row.diff || nodes).find(n => n.label === 'Case')?.id);
       };
       item.append(actions);
     } else item.append('等待其他审核人处理');

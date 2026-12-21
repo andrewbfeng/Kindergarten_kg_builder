@@ -433,7 +433,8 @@ def create_app():
                 abort(409)
             author, draft_graph = row
             if author == account and account != "DEMO":
-                abort(403)
+                if account != "OWNER" or data.get("confirm_self_review") is not True:
+                    abort(403)
             status = "rejected"
             if data["action"] != "reject":
                 if revise != ("updates" in draft_graph):
