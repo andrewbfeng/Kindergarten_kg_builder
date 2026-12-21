@@ -104,6 +104,133 @@ def test_durable_private_draft_with_revision_and_no_public_visibility(school):
     assert all(n["id"] != "rain" for n in teacher.get("/api/graph").json["graph"]["nodes"])
 
 
+def test_link_22_private_nodes_across_approved_batches_without_sharing(school):
+    teacher, reviewer = login(school, "T01"), login(school, "T03")
+    token = issue(teacher)
+    activities = [{"id": f"ac-bf-{i}", "label": "Activity", "props": {"name": f"观察{i}"}}
+                  for i in range(1, 6)]
+    resources = [{"id": f"rs-bf-{i}", "label": "Resource", "props": {"name": f"材料{i}"}}
+                 for i in range(17)]
+    case = dict(CASE, id="cs-butterfly-valley", props={"name": "蝴蝶谷", "purpose": "观察"})
+    for key, batch in (("case", [case]), ("activities", activities), ("resources", resources)):
+        assert not mcp(token, "save_draft", draft_id=key, nodes=batch, edges=[])["isError"]
+        [row] = reviewer.get(PATH).json["drafts"]
+        assert reviewer.post(PATH, json=decision(row)).status_code == 200
+    assert len(mcp(token, "list_drafts", status="approved")["structuredContent"]["drafts"]) == 3
+    edges = [{"id": f"link-{i}", "from": case["id"], "to": n["id"],
+              "type": "HAS_ACTIVITY" if i <= 5 else "USES_RESOURCE",
+              "props": {"sequence": str(i)} if i <= 5 else {}}
+             for i, n in enumerate(activities + resources, 1)]
+    assert mcp(token, "get_node", node_id=case["id"])["isError"]
+    assert mcp(token, "search_nodes", query="蝴蝶谷")["structuredContent"]["nodes"] == []
+    # Start with just the five activities, then replace the pending draft with all 22 links.
+    links = dict(draft_id="links", nodes=[], edges=edges[:5])
+    assert not mcp(token, "save_draft", **links)["isError"]
+    links.update(edges=edges, revision=1)
+    assert mcp(token, "save_draft", **links)["structuredContent"]["revision"] == 2
+    assert not any(e["from"] == case["id"] for e in teacher.get("/api/graph").json["graph"]["edges"])
+    [row] = reviewer.get(PATH).json["drafts"]
+    assert row["graph"] == {"nodes": [], "edges": edges}
+    assert reviewer.post(PATH, json=decision(row)).status_code == 200
+    published = teacher.get("/api/graph").json["graph"]["edges"]
+    assert all(edge in published for edge in edges)
+    assert mcp(token, "get_node", node_id=activities[0]["id"])["isError"]
+    assert mcp(token, "related_nodes", node_id=case["id"])["structuredContent"]["edges"] == []
+    with kg.connect() as conn:
+        share(conn, case["id"], activities[0]["id"])
+    [visible] = mcp(token, "related_nodes", node_id=case["id"])["structuredContent"]["edges"]
+    assert visible["dst"] == activities[0]["id"]
+    # Publishing a new outgoing edge revokes sharing, but later batches can still use the ID.
+    extra = dict(EDGE, **{"from": case["id"]})
+    assert not mcp(token, "save_draft", draft_id="extra", nodes=[], edges=[extra])["isError"]
+    [row] = reviewer.get(PATH).json["drafts"]
+    assert reviewer.post(PATH, json=decision(row)).status_code == 200
+    assert mcp(token, "get_node", node_id=case["id"])["isError"]
+    next_step = dict(edges=[dict(extra, id="next", to="rs-blocks")], nodes=[], draft_id="next")
+    assert not mcp(token, "save_draft", **next_step)["isError"]
+
+
+def test_only_approved_additions_by_same_account_supply_private_endpoints(school):
+    token, other = [issue(login(school, name)) for name in ("T01", "T02")]
+    reviewer = login(school, "T03")
+    link = dict(draft_id="link", nodes=[], edges=[EDGE])
+    assert not mcp(token, "save_draft", **dict(DRAFT, edges=[]))["isError"]
+    [row] = reviewer.get(PATH).json["drafts"]
+    assert mcp(token, "save_draft", **link)["isError"]
+    assert reviewer.post(PATH, json=decision(row, "reject")).status_code == 200
+    assert mcp(token, "save_draft", **link)["isError"]
+    assert not mcp(token, "save_draft", **dict(DRAFT, draft_id="new", edges=[]))["isError"]
+    [row] = reviewer.get(PATH).json["drafts"]
+    assert reviewer.post(PATH, json=decision(row)).status_code == 200
+    assert mcp(other, "save_draft", **link)["isError"]
+    assert not mcp(token, "save_draft", **link)["isError"]
+    [row] = reviewer.get(PATH).json["drafts"]
+    assert reviewer.post(PATH, json=decision(row)).status_code == 200
+    # A past edge to a shared resource does not grant a private reference to that resource.
+    with kg.connect() as conn:
+        conn.execute("UPDATE kg_ai_access SET audience='internal', scope=NULL WHERE id='rs-music'")
+    assert mcp(token, "save_draft", **dict(link, draft_id="retry"))["isError"]
+    assert mcp(other, "list_drafts")["structuredContent"]["drafts"] == []
+
+
+def test_link_diagnostics_distinguish_missing_endpoints_direction_and_duplicates(school):
+    token = issue(login(school, "T01"))
+
+    def error(nodes, edges):
+        response = mcp(token, "save_draft", draft_id="invalid", nodes=nodes, edges=edges)
+        assert response["isError"]
+        return response["content"][0]["text"]
+
+    # Unknown and unshared IDs must produce the same diagnostic for the same input.
+    missing = error([], [EDGE, dict(EDGE, id="more", to="unknown")])
+    assert "2 个" in missing and "端点" in missing and "list_drafts" in missing
+    assert "rain" in missing and "unknown" in missing
+    with kg.connect() as conn:
+        conn.execute("INSERT INTO kg_node(id,label,name) VALUES ('rain','Case','内部内容')")
+    assert error([], [EDGE, dict(EDGE, id="more", to="unknown")]) == missing
+    activity = {"id": "act", "label": "Activity", "props": {"name": "观察"}}
+    theory = {"id": "th", "label": "TheorySupport", "props": {"name": "理论"}}
+    invalid = {"id": "bad-link", "type": "SUPPORTED_BY", "from": "act", "to": "th"}
+    direction = error([activity, theory], [invalid])
+    assert "bad-link" in direction and "方向" in direction and "get_ontology" in direction
+    bad_type = error([CASE], [dict(EDGE, type="UNKNOWN")])
+    assert "关系类型" in bad_type and "get_ontology" in bad_type
+    invalid_step = dict(invalid, type="HAS_ACTIVITY", **{"from": "rain", "to": "act"}, props={"sequence": 1})
+    field_error = error([CASE, activity], [invalid_step])
+    assert "bad-link" in field_error and "字段" in field_error and "get_ontology" in field_error
+    assert "重复" in error([CASE], [EDGE, dict(EDGE, id="another")])
+    assert "ID" in error([CASE], [EDGE, EDGE])
+    assert mcp(token, "list_drafts")["structuredContent"]["drafts"] == []
+
+
+def test_mixed_endpoints_and_deleted_endpoint_rechecked_on_approval(school):
+    token = issue(login(school, "T01"))
+    reviewer = login(school, "T03")
+    assert not mcp(token, "save_draft", **dict(DRAFT, edges=[]))["isError"]
+    [row] = reviewer.get(PATH).json["drafts"]
+    assert reviewer.post(PATH, json=decision(row)).status_code == 200
+    activity = {"id": "act", "label": "Activity", "props": {"name": "观察"}}
+    step = {"id": "first", "type": "HAS_ACTIVITY", "from": "rain", "to": "act"}
+    assert not mcp(token, "save_draft", draft_id="mixed", nodes=[activity], edges=[step, EDGE])["isError"]
+    [row] = reviewer.get(PATH).json["drafts"]
+    with kg.connect() as conn:
+        conn.execute("DELETE FROM kg_node WHERE id='rain'")
+    result = reviewer.post(PATH, json=decision(row))
+    assert result.status_code == 409 and "端点" in result.json["error"]
+    assert reviewer.get(PATH).json["drafts"] == [row]
+    assert not any(n["id"] == "act" for n in reviewer.get("/api/graph").json["graph"]["nodes"])
+
+
+def test_approved_link_guidance_explains_why_get_node_may_miss_published_nodes(school):
+    token = issue(login(school, "T01"))
+    tools = {t["name"]: t["description"] for t in mcp(token)["tools"]}
+    assert "nodes=[]" in tools["save_draft"] and "同账号" in tools["save_draft"]
+    assert "approved" in tools["list_drafts"] and "共享" in tools["list_drafts"]
+    assert "共享" in tools["get_node"]
+    guidance = mcp(token, "get_ontology")["structuredContent"]["guidance"]
+    assert "list_drafts" in guidance and "approved" in guidance
+
+
 def test_bad_drafts_and_overwrites_never_enter_queue(school):
     token = issue(login(school, "T01"))
     for invalid in [

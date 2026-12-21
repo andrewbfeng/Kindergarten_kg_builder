@@ -98,7 +98,8 @@ def register_drafts(server, source, scope, revisions):
         自选唯一 draft_id。新稿 revision=0，修改传 list_drafts 中的当前版本并完整替换两组数据。
         nodes 例 [{"id":"rain","label":"Case","props":{"name":"观察雨","purpose":"认识自然"}}]。
         edges 例 [{"id":"link","type":"USES_RESOURCE","from":"rain","to":"rs-music"}]。
-        仅引用已发布或本稿节点。勿提交个人信息。"""
+        仅补关系用 nodes=[]。端点可用本稿新节点、AI 可查节点或同账号已通过新增稿中的节点 ID。
+        用 list_drafts(status="approved") 核对 graph.nodes，勿重复建节点或提交个人信息。"""
         return await service(ctx).save_draft(draft_id, nodes, edges, revision)
 
     if revisions:
@@ -116,7 +117,9 @@ def register_drafts(server, source, scope, revisions):
     async def list_drafts(ctx: Context, status: DraftStatus = "pending",
                           after: After = 0,
                           limit: Limit = 10) -> dict[str, object]:
-        """仅查询本人稿件，默认待审核。下一页将上一页最后一条的 id 传入 after。"""
+        """仅查询本人稿件，默认待审核。下一页将上一页最后一条的 id 传入 after。
+        approved 表示已通过并发布到园内。历史稿不代表当前内容或 AI 共享状态。
+        同账号可用已通过新增稿的 graph.nodes 中的 ID 补交关系，无需先用 get_node 查到节点。"""
         return await service(ctx).list_drafts(status, after, limit)
 
 
