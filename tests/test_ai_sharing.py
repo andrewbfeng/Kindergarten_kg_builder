@@ -170,6 +170,14 @@ def test_shared_demo_login_needs_independent_management_key(school, monkeypatch)
         selection = {"audience":"role", "nodes":[{"id":node["id"], "revision":node["revision"], "role":"讲解员"}]}
         assert client.post(API, json=selection).status_code == 403
         assert client.post(API, json=dict(selection, key=key)).json == {"changed": 1}
+        with psycopg.connect(demo) as db:
+            db.execute("INSERT INTO kg_node(id,label,name) VALUES ('demo-review','Activity','请小朋友观察')")
+        node = rows(client)["demo-review"]
+        preview = {"check":"preview", "id":node["id"], "revision":node["revision"]}
+        for request in (preview, dict(preview, check="privacy"), batch([node], "reviewed")):
+            assert client.post(API, json=request).status_code == 403
+        assert client.post(API, json=dict(preview, key=key)).status_code == 200
+        assert client.post(API, json=batch([node], "reviewed", key=key)).status_code == 200
     finally:
         with psycopg.connect(demo) as db:
             db.execute("DROP TABLE kg_ai_edge_access CASCADE")

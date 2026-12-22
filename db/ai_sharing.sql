@@ -14,7 +14,9 @@ SELECT b.scope, n.id, n.label, n.name, c.subtype, c.fields, a.audience,
        CASE WHEN d.checks='[{"code":"human","field":"node"}]' AND a.audience='internal'
                  AND to_regclass('public.kg_ai_edge_access') IS NOT NULL
             THEN d.roles ELSE ARRAY[]::text[] END AS role_options,
-       CASE WHEN c.subtype='Human' THEN c.name END AS shared_role
+       CASE WHEN c.subtype='Human' THEN c.name END AS shared_role,
+       coalesce(a.audience='internal' AND public.kg_ai_reviewable(d.checks)
+                AND to_regclass('public.kg_ai_edge_access') IS NOT NULL, false) AS manual_review
 FROM public.kg_node n CROSS JOIN public.kg_ai_binding b
 JOIN public.kg_ai_access a ON a.id=n.id
 LEFT JOIN public.kg_ai_screen d ON d.id=n.id
@@ -23,21 +25,48 @@ LEFT JOIN public.kg_ai_withheld w ON w.id=n.id
 LEFT JOIN public.kg_ai_vector v ON v.id=n.id AND v.fingerprint=c.fingerprint;
 REVOKE ALL ON public.kg_ai_status FROM PUBLIC;
 
+-- Keep pending text out of status lists, even on older Web servers.
+CREATE OR REPLACE VIEW public.kg_ai_preview WITH (security_barrier=true) AS
+SELECT s.scope,s.id,s.revision,d.name,d.label,d.subtype,d.fields,a.privacy_hint AS hint
+FROM public.kg_ai_status s JOIN public.kg_ai_screen d USING (id)
+JOIN public.kg_ai_access a USING (id)
+WHERE s.manual_review OR (s.status='internal' AND to_regclass('public.kg_ai_edge_access') IS NOT NULL);
+REVOKE ALL ON public.kg_ai_preview FROM PUBLIC;
+
+-- Reserve a version before network I/O. A crash leaves a manual review,
+-- never a batch-eligible node. A stale answer cannot follow an edit or grant.
+CREATE OR REPLACE FUNCTION public.kg_ai_note(target_scope text, node_id text, expected text, hint text)
+RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE next_revision text;
+BEGIN
+    UPDATE public.kg_ai_access a SET privacy_hint=kg_ai_note.hint, revision=gen_random_uuid()
+    FROM public.kg_ai_preview p
+    WHERE p.scope=target_scope AND p.id=node_id AND a.id=p.id AND a.audience='internal'
+      AND p.revision=expected AND a.revision::text=expected
+      AND (kg_ai_note.hint='pending' OR (kg_ai_note.hint IS NOT NULL AND a.privacy_hint='pending'))
+    RETURNING a.revision::text INTO next_revision;
+    RETURN next_revision;
+END $$;
+REVOKE ALL ON FUNCTION public.kg_ai_note(text,text,text,text) FROM PUBLIC;
+
 -- The web role can change only reviewed versions. No direct writes, no public grants.
 CREATE OR REPLACE FUNCTION public.kg_ai_share(target_scope text, target text, selection jsonb)
 RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
-DECLARE changed integer;
+DECLARE changed integer; approval uuid := gen_random_uuid();
 BEGIN
     UPDATE public.kg_ai_access a
-       SET audience=CASE WHEN target='role' THEN 'agent' ELSE target END,
-           scope=CASE WHEN target IN ('agent','role') THEN target_scope END,
-           revision=gen_random_uuid(), teaching_reviewed=(target='agent'),
+       SET audience=CASE WHEN target IN ('role','reviewed') THEN 'agent' ELSE target END,
+           scope=CASE WHEN target IN ('agent','role','reviewed') THEN target_scope END,
+           revision=CASE WHEN target='reviewed' THEN approval ELSE gen_random_uuid() END,
+           privacy_hint=NULL, reviewed_revision=CASE WHEN target='reviewed' THEN approval END,
+           teaching_reviewed=(target IN ('agent','reviewed')),
            role_name=CASE WHEN target='role' THEN r.role END
       FROM jsonb_to_recordset(selection) r(id text, revision text, role text)
       JOIN public.kg_ai_status s ON s.id=r.id AND s.scope=target_scope
      WHERE a.id=r.id AND a.revision::text=r.revision
        AND (a.scope IS NULL OR a.scope=target_scope)
        AND ((target='agent' AND s.status='internal')
+            OR (target='reviewed' AND jsonb_array_length(selection)=1 AND s.manual_review)
             OR (target='role' AND jsonb_array_length(selection)=1 AND r.role=ANY(s.role_options))
             OR (target='internal' AND a.audience<>'internal'));
     GET DIAGNOSTICS changed = ROW_COUNT;

@@ -28,12 +28,33 @@
 
 | 提示 | 处理方式 |
 | --- | --- |
-| 疑似带姓名的称呼、联系方式、网址或邮箱 | 核对标出的字段，改用不指向个人的描述，移除不必要的联系方式和链接。合并文本也会检查跨字段拼接的号码。 |
+| 疑似带姓名的称呼 | 由管理员逐条复核。未启用独立关系授权或同时有其他限制时，请先处理其他限制。 |
+| 联系方式、网址或邮箱 | 核对标出的字段，改用不指向个人的描述，移除不必要的联系方式和链接。合并文本也会检查跨字段拼接的号码。 |
 | 合并文本太长 | 名称和共享字段合计最多 4096 个字符，含分隔符。请精简或按实际活动分次记录。 |
 | 名称为空或格式异常 | 填写名称，核对是否为文本或文本列表。导入格式错误请联系管理员。 |
 | 人工排除、环境不一致或旧授权需复核 | 联系管理员检查排除记录、绑定和旧授权。环境不一致时停止操作。旧授权需复核时先撤回，再审查。 |
 
 可直接修正的条目点「前往修改」，在原节点编辑后点「保存并复查」。这会修改园内图谱，保存成功后自动重新读取共享状态。也可使用「重新检查」只读刷新。检查通过后仍需管理员按版本授权，相关关系另行核对。检查不替代人工脱敏。普通教学短语如“引导小朋友观察”“请老师准备”可通过，含具体人物称呼或联系方式的内容仍会受限。
+
+### 逐条复核与可选模型
+
+“每个小朋友”之类的泛称也可能触发人物提示。已启用独立关系授权的库中，只有人物提示、没有其他拦截项的园内资料显示「待人工复核」。管理员点「逐条复核」，核对 ID、名称、待共享字段和关联。若已脱敏，点「已核实脱敏，授权此条」。无需改写原话。存疑时关闭窗口，保持园内可见。发现可识别信息请先修改再复查。DEMO 需要先填独立管理码，关闭复核窗口后清空。关系另行授权。
+
+模型辅助默认关闭。配置后，管理员还可对普通「仅园内」资料点「隐私审核」。预览仅在园内进行。只有点击「请 AI 辅助审核」并确认后，Web 才会向指定服务发送单条资料的名称、类型、子类型和预览中的共享字段。不会附带节点 ID、关系、园内对话、媒体字段或整份图谱。**这些字段本身仍可能含个人信息**。只有园方批准接收待审核数据的服务才可配置，优先使用受控的校内服务。不要把未获批准的数据发给第三方。
+
+仅在目标 Web 进程的受限环境文件中配置。不要把密钥放进共享环境、模型进程、浏览器、日志或 Git。示例保持关闭。
+
+```ini
+KG_AI_REVIEW_ENABLED=false
+KG_AI_REVIEW_BASE_URL=https://review.example.org/v1
+KG_AI_REVIEW_MODEL=
+KG_AI_REVIEW_API_KEY=
+KG_AI_REVIEW_TIMEOUT=10
+```
+
+使用受信任的 HTTPS OpenAI 兼容地址，服务端追加 `/chat/completions`，不跟随跳转。填写模型和独立密钥，设置 `KG_AI_REVIEW_ENABLED=true` 后重启 Web。网络操作超时可设 1 至 30 秒，建议低于反代和 Web 超时。配置缺失或不合法时仅人工复核。关闭时移除配置并重启，已有待复核条目仍可人工处理。
+
+模型仅给出未发现明显风险、疑似姓名、上下文可识别或存疑等分类，页面按类别显示建议。服务只存当前版本的分类或处理状态。请求开始即将此条转入逐条复核，结果不会授权，超时、异常回答或中断也可人工处理。页面超时请刷新核对。其他未送审且无人物提示的资料仍可人工核对后批量授权。全选、普通授权和命令行不能代替逐条复核。资料变更、撤回后旧复核失效。核对时不要依赖模型或规则保证识别所有隐私。
 
 ### 仅共享匿名岗位
 
@@ -45,7 +66,7 @@
 
 ### 从 #101 升级共享检查
 
-先在隔离库演练。逐库暂停交付和写入，确认没有 pending，核对角色、图谱、授权、向量与可恢复备份。使用同一合并提交的文件，停目标库 Web、MCP 及 AI 索引写入，在仓库根目录用库所有者执行。示例仅限已启用 #101 的 DEMO，正式库另行批准并将绑定检查改为 `live`。禁止执行 init 或改写绑定。
+该流程也适用于从 #104 升级。把下方 kg_web 替换为该库独立 Web 角色。只读网站省略新增授权。先在隔离库演练。逐库暂停交付和写入，确认没有 pending，核对角色、图谱、授权、向量与可恢复备份。使用同一合并提交的文件，停目标库 Web、MCP 及 AI 索引写入，在仓库根目录用库所有者执行。示例仅限已启用 #101 的 DEMO，正式库另行批准并将绑定检查改为 `live`。禁止执行 init 或改写绑定。
 
 ```sql
 \set ON_ERROR_STOP on
@@ -61,6 +82,8 @@ CREATE TEMP TABLE before_nodes ON COMMIT DROP AS TABLE public.kg_ai_source;
 CREATE TEMP TABLE before_links ON COMMIT DROP AS TABLE public.kg_ai_link;
 \i db/ai_search.sql
 \i db/ai_sharing.sql
+GRANT SELECT ON public.kg_ai_preview TO kg_web;
+GRANT EXECUTE ON FUNCTION public.kg_ai_note(text,text,text,text) TO kg_web;
 DO $$ BEGIN
     IF EXISTS (TABLE before_nodes EXCEPT TABLE public.kg_ai_source)
        OR EXISTS (TABLE public.kg_ai_source EXCEPT TABLE before_nodes)
@@ -71,9 +94,9 @@ END $$;
 COMMIT;
 ```
 
-两份 SQL 须按顺序在同一事务执行。保留已有角色授权，不授予服务账号 `kg_ai_screen` 和审批表的读取或写入权限。若数据库收紧了默认函数执行权限，核对使用这些视图的角色对纯文本检查函数 `kg_ai_risk(text,boolean)` 和 `kg_ai_checks(text,text,text,jsonb,boolean)` 的 EXECUTE 权限。原有审批不因教学短语规则调整而扩大。核对管理员命令行工具、Web、MCP 及 Builder 均同步更新。
+两份 SQL 须按顺序在同一事务执行。保留已有角色授权，不授予服务账号 `kg_ai_screen` 和审批表的读取或写入权限。若数据库收紧了默认函数执行权限，核对使用这些视图的角色对纯文本检查函数 `kg_ai_risk(text,boolean)`、`kg_ai_reviewable(jsonb)` 和 `kg_ai_checks(text,text,text,jsonb,boolean)` 的 EXECUTE 权限。原有审批不因教学短语规则调整而扩大。核对管理员命令行工具、Web、MCP 及 Builder 均同步更新。
 
-线上只读比对原有查询、授权和向量。使用隔离库合成数据演练修改复查、岗位审批、普通用户拒绝、独立关系、撤回与旧版本冲突。失败时事务内回滚。提交后如需退回旧程序，保留新表结构、过滤规则及独立关系授权，关闭共享管理和 MCP 修订入口，复查权限后再开放，避免旧程序误改岗位原文。
+新预览视图与审核函数仅授予管理共享的 Web 角色。若不启用模型，可暂不授予 kg_ai_note 的执行权限。线上只读比对原有查询、授权和向量。使用隔离库合成数据演练修改复查、岗位审批、普通用户拒绝、独立关系、撤回与旧版本冲突。失败时事务内回滚。提交后如需退回旧程序，保留新表结构、过滤规则及独立关系授权，关闭共享管理和 MCP 修订入口，复查权限后再开放，避免旧程序误改岗位原文。
 
 ### 启用与关闭
 
@@ -87,6 +110,8 @@ BEGIN;
 \i db/ai_relationships.sql
 GRANT SELECT ON public.kg_ai_binding, public.kg_ai_status TO kg_web;
 GRANT EXECUTE ON FUNCTION public.kg_ai_share(text,text,jsonb) TO kg_web;
+GRANT SELECT ON public.kg_ai_preview TO kg_web;
+GRANT EXECUTE ON FUNCTION public.kg_ai_note(text,text,text,text) TO kg_web;
 GRANT SELECT ON public.kg_ai_edge_status TO kg_web;
 GRANT EXECUTE ON FUNCTION public.kg_ai_share_edges(text,text,jsonb) TO kg_web;
 COMMIT;
@@ -128,6 +153,8 @@ CREATE TEMP TABLE before_links ON COMMIT DROP AS SELECT * FROM public.kg_ai_link
 \i db/ai_search.sql
 \i db/ai_sharing.sql
 \i db/ai_relationships.sql
+GRANT SELECT ON public.kg_ai_preview TO kg_web;
+GRANT EXECUTE ON FUNCTION public.kg_ai_note(text,text,text,text) TO kg_web;
 GRANT SELECT ON public.kg_ai_edge_status TO kg_web;
 GRANT EXECUTE ON FUNCTION public.kg_ai_share_edges(text,text,jsonb) TO kg_web;
 DO $$ BEGIN
@@ -194,7 +221,7 @@ python scripts/ai_access.py demo agent "$review_dir/approved.json"
 
 打开「AI 共享」，点击「知识库健康检查」。正式库仅管理员可查，DEMO 每次检查前须在底部填写独立管理码。无需勾选资料。检查只读，不会授权、撤销、发布或补建索引。已有勾选不会被提交。报告反映检查时的已发布数据，不含待审稿，关闭后重新检查可获取新状态。
 
-- **全库**按当前版本统计，已发布总数等于受限、仅园内和已授权之和。受限包括人工排除及过滤未通过。仅园内可能是尚未批准，也可能是内容改动后授权已失效。核对脱敏字段后再决定是否重新授权。
+- **全库**按当前版本统计，已发布总数等于受限、仅园内和已授权之和。受限包括待人工复核、人工排除及过滤未通过。仅园内可能是尚未批准，也可能是内容改动后授权已失效。核对脱敏字段后再决定是否重新授权。
 - **已授权**再分向量待处理和就绪。待处理期间仍能查关键词。园内语义搜索用固定词「活动」探测本库已有服务，忙碌或超时可稍后重试。探测不检查外部客户端的认证、网络或实际 MCP 调用。模型不可用时 AI 可退回关键词查询。
 - **按案例**查看是否有关联活动、活动内容空白的数量、直接关联中未共享的节点数（双向去重，含受限）及不可查询的直接关系数。两端资料都已共享时，仍可能有待授权关系。按需核对，禁止为了清零而扩大授权。
 

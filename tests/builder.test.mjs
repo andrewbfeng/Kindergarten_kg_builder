@@ -1818,3 +1818,57 @@ test('anonymous role sharing requires separate review and DEMO management key', 
     assert.ok(await page.locator('#sharing-dialog').evaluate(el=>el.scrollWidth<=el.clientWidth));
   } finally { await browser.close(); }
 });
+
+test('privacy preview separates manual approval from optional advice on a phone', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({viewport:{width:360,height:760}});
+    page.setDefaultTimeout(2500);
+    const html = await readFile(join(ROOT,'builder/index.html'),'utf8');
+    const flags = '<body data-cloud="true" data-account="DEMO" data-sharing="true">';
+    await page.route('https://kg.test/',r=>r.fulfill({contentType:'text/html',body:html.replace('<body>',flags)}));
+    await page.route('**/api/graph',r=>r.fulfill({json:{version:'1',graph:{nodes:[],edges:[]}}}));
+    const posts = [];
+    let enabled=false;
+    page.on('dialog',d=>d.accept());
+    await page.route('**/api/ai-sharing',r=>{
+      const n = {id:'show',revision:'v1',name:'小小画展',label:'Activity',links:[],audience:'internal',
+        status:'restricted',manual_review:true,fields:null,checks:[{code:'person',field:'content'}]};
+      if (r.request().method()==='GET') return r.fulfill({json:{manage:true,model_enabled:enabled,edges:[],nodes:[n]}});
+      const data=r.request().postDataJSON();
+      posts.push(data);
+      if (!data.check) return r.fulfill({json:{changed:1}});
+      const assessed=data.check==='privacy';
+      return r.fulfill({json:{...n,fields:{content:'每个小朋友 <b>画画</b>'},model_enabled:enabled,
+        revision:assessed?'v3':'v1',hint:assessed?'context':null}});
+    });
+    await page.goto('https://kg.test/');
+    await page.click('#sharing-open');
+    const list=page.locator('#sharing-list'), modal=page.locator('#privacy-dialog');
+    const review=list.getByText('逐条复核',{exact:true});
+    await review.waitFor();
+    assert.ok(await review.isDisabled());
+    assert.equal(await list.locator('input').count(),0);
+    assert.match(await list.innerText(),/待人工复核/);
+    await page.fill('#sharing-key','test');
+    await review.click();
+    await modal.locator("#privacy-grant:enabled").waitFor();
+    assert.match(await modal.innerText(),/每个小朋友 <b>画画<\/b>/);
+    assert.ok(await modal.locator('#privacy-assess').isHidden());
+    await modal.getByText('关闭',{exact:true}).click();
+    assert.equal(await page.inputValue('#sharing-key'),'');
+    enabled=true;
+    await page.click('#sharing-refresh');
+    await review.waitFor();
+    await page.fill('#sharing-key','test');
+    await review.click();
+    await modal.locator('#privacy-assess').click();
+    await modal.getByText(/上下文/).first().waitFor();
+    assert.ok(await modal.evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await modal.getByText('已核实脱敏，授权此条',{exact:true}).click();
+    await page.waitForSelector('#sharing-status:has-text("已授权")');
+    assert.deepEqual(posts.map(p=>p.check || p.audience),['preview','preview','privacy','reviewed']);
+    assert.deepEqual(posts.at(-1),{audience:'reviewed',key:'test',nodes:[{id:'show',revision:'v3'}]});
+    assert.equal(await page.inputValue('#sharing-key'),'');
+  } finally { await browser.close(); }
+});

@@ -12,7 +12,8 @@ def snapshot(conn, scope):
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute("""
             SELECT a.id, a.revision::text, a.audience, %s::text AS scope,
-                   c.id IS NOT NULL AND c.subtype IS DISTINCT FROM 'Human' AS eligible,
+                   a.reviewed_revision IS DISTINCT FROM a.revision AND c.id IS NOT NULL
+                   AND c.subtype IS DISTINCT FROM 'Human' AS eligible,
                    c.label, c.subtype, c.name, c.fields,
                    coalesce((SELECT jsonb_agg(jsonb_build_array(e.type, e.dst)
                                               ORDER BY e.type, e.dst)
