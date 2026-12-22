@@ -18,7 +18,7 @@ from psycopg.rows import dict_row
 import kg
 import search_service
 from service_guard import Busy, Gate
-from reviews import EDITABLE_SQL, revision_diff, revision_ids, validate_additions
+from reviews import EDITABLE_SQL, ensure_distinct_cases, revision_diff, revision_ids, validate_additions
 
 
 def sharing_health(rows):
@@ -311,6 +311,9 @@ def create_app():
     def token_info(row):
         return {"generation": str(row[0]), "suffix": row[1], "created_at": row[2].isoformat()}
 
+    def independent_links(conn):
+        return conn.execute("SELECT to_regclass('public.kg_ai_edge_status') IS NOT NULL").fetchone()[0]
+
     def sharing_rows(health=False):
         with database() as conn, conn.cursor(row_factory=dict_row) as cur:
             cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -327,7 +330,13 @@ def create_app():
             else:
                 cur.execute("SELECT * FROM public.kg_ai_status WHERE scope=%s ORDER BY label, name, id",
                             (sharing_scope,))
-            return cur.fetchall()
+            nodes = cur.fetchall()
+            edges = None
+            if independent_links(conn):
+                cur.execute("""SELECT id,src,type,dst,revision,status FROM public.kg_ai_edge_status
+                               WHERE scope=%s ORDER BY src,type,dst""", (sharing_scope,))
+                edges = cur.fetchall()
+            return nodes, edges
 
     @app.route("/api/ai-sharing", methods=["GET", "POST"])
     def ai_sharing():
@@ -351,29 +360,43 @@ def create_app():
             if "check" in data:
                 if data["check"] != "health" or data.keys() - {"check", "key"}:
                     abort(400)
-                report = sharing_health(sharing_rows(health=True))
+                nodes, edges = sharing_rows(health=True)
+                report = sharing_health(nodes)
+                if edges is not None:
+                    pending = Counter(endpoint for e in edges if e["status"] != "shared"
+                                      for endpoint in (e["src"], e["dst"]))
+                    for case in report["cases"]:
+                        case["hidden_links"] = pending[case["id"]]
                 report["web_search"] = "off"
                 if sharing_scope in search_service.databases():
                     report["web_search"] = "ok" if lookup(sharing_scope, "活动") is not None else "unavailable"
                 return report
             if data.get("audience") not in ("agent", "internal"):
                 abort(400)
-            nodes = data.get("nodes")
-            if (not isinstance(nodes, list) or not nodes or
+            if ("nodes" in data) == ("edges" in data):
+                abort(400)
+            links = "edges" in data
+            selection = data["edges" if links else "nodes"]
+            if (not isinstance(selection, list) or not selection or
                     any(not isinstance(n, dict) or n.keys() != {"id", "revision"} or
                         not all(isinstance(v, str) and v and "\x00" not in v for v in n.values())
-                        for n in nodes)):
+                        for n in selection)):
                 abort(400)
             with database() as conn:
+                if links and not independent_links(conn):
+                    abort(409)
                 try:
-                    changed = conn.execute("SELECT public.kg_ai_share(%s, %s, %s::jsonb)",
-                                           (sharing_scope, data["audience"], json.dumps(nodes))).fetchone()[0]
+                    conn.execute("SET LOCAL lock_timeout = '4s'")
+                    sql = ("SELECT public.kg_ai_share_edges(%s,%s,%s::jsonb)" if links else
+                           "SELECT public.kg_ai_share(%s,%s,%s::jsonb)")
+                    changed = conn.execute(sql, (sharing_scope, data["audience"], json.dumps(selection))).fetchone()[0]
                 except psycopg.Error as error:
                     if error.sqlstate == "P0058":
                         abort(409)
                     raise
                 return {"changed": changed}
-        return {"nodes": sharing_rows(), "manage": manage}
+        nodes, edges = sharing_rows()
+        return {"nodes": nodes, "edges": edges, "manage": manage}
 
     def review_diff(conn, graph):
         if revision_scope != search_scope():
@@ -409,7 +432,8 @@ def create_app():
                             row["diff"] = review_diff(conn, row["graph"])
                         except ValueError as error:
                             row["conflict"] = str(error)
-                return {"drafts": rows[:10], "more": len(rows) > 10, "reviewer": reviewer}
+                return {"drafts": rows[:10], "more": len(rows) > 10, "reviewer": reviewer,
+                        "independent_links": sharing_enabled() and independent_links(conn)}
         if not reviewer:
             abort(403)
         data = request.get_json()
@@ -449,6 +473,9 @@ def create_app():
                         for change in diff:
                             nodes[change["id"]]["props"].update(change["after"])
                     else:
+                        if any(n["label"] == "Case" for n in draft_graph["nodes"]):
+                            cur.execute("SELECT id,name FROM public.kg_node WHERE label='Case'")
+                            ensure_distinct_cases(draft_graph["nodes"], cur.fetchall())
                         validate_additions(draft_graph, {n["id"]: n["label"] for n in current["nodes"]},
                                            [(e["id"], e["type"], e["from"], e["to"]) for e in current["edges"]],
                                            publish=True)

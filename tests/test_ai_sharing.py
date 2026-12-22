@@ -153,6 +153,21 @@ def test_shared_demo_login_needs_independent_management_key(school, monkeypatch)
     revoke = batch([rows(client)["cloth"]], "internal")
     assert client.post(API, json=revoke).status_code == 403
     assert client.post(API, json=dict(revoke, key=key)).status_code == 200
+    with psycopg.connect(demo) as db:
+        db.execute((ROOT / "db/ai_relationships.sql").read_text())
+    try:
+        with psycopg.connect(demo) as db:
+            db.execute("INSERT INTO kg_node(id,label,name) VALUES ('art','Case','创作')")
+            db.execute("INSERT INTO kg_edge(id,type,src,dst) VALUES ('use','USES_RESOURCE','art','cloth')")
+        assert client.post(API, json=batch(list(rows(client).values()), key=key)).json == {"changed": 2}
+        [edge] = client.get(API).json["edges"]
+        grant = {"audience": "agent", "edges": [{"id": "use", "revision": edge["revision"]}]}
+        assert client.post(API, json=grant).status_code == 403
+        assert client.post(API, json=dict(grant, key=key)).json == {"changed": 1}
+    finally:
+        with psycopg.connect(demo) as db:
+            db.execute("DROP TABLE kg_ai_edge_access CASCADE")
+            db.execute((ROOT / "db/ai_search.sql").read_text())
 
 
 def test_web_role_can_only_use_scoped_view_and_function(app):

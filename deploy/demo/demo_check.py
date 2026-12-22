@@ -23,13 +23,16 @@ def snapshot(c):
                    db.execute("SELECT id,label,name,fields FROM kg_ai_current")}
         ready, = db.execute("SELECT count(embedding) FROM kg_ai_current").fetchone()
         links = set(db.execute("SELECT src,type,dst FROM kg_ai_link"))
+        edge_access = None
+        if db.execute("SELECT to_regclass('public.kg_ai_edge_access') IS NOT NULL").fetchone()[0]:
+            edge_access = set(db.execute("SELECT id,revision,scope,src_revision,dst_revision FROM kg_ai_edge_access"))
     print(f"Published={len(published)} eligible={len(candidates)} shared={len(visible)} ready={ready}")
     approved = {i for i, _, audience, scope in access if audience in ("agent", "public") and scope == "demo"}
     if visible.keys() != candidates & approved or not candidates <= published:
         raise RuntimeError("Access mismatch")
     if not ready or ready != len(visible):
         raise RuntimeError("AI index not ready")
-    return dict(visible=visible, hidden=published-visible.keys(), links=links, access=access)
+    return dict(visible=visible, hidden=published-visible.keys(), links=links, access=access, edge_access=edge_access)
 
 
 def post(c, token, path, request, expected):

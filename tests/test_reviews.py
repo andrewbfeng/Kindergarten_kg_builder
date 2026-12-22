@@ -632,3 +632,56 @@ def test_batch_diagnostics_identify_safe_fields_and_version_conflict(school):
     assert not mcp(token, "save_draft", **DRAFT)["isError"]
     assert preview()["issues"][0]["code"] == "conflict"
     assert "16384" in mcp(token, "get_ontology")["structuredContent"]["guidance"]
+
+
+def test_find_shared_case_by_id_and_prevent_duplicate_case_in_resource_draft(school, monkeypatch):
+    monkeypatch.setenv("KG_AI_SEARCH", "live")
+    user = issue(login(school, "T02"))
+    with kg.connect() as db:
+        db.execute("INSERT INTO kg_node(id,label,name) VALUES ('case-dye','Case','大班主题活动《有趣的扎染》')")
+        share(db, "case-dye")
+    for search in ("search_nodes", "search_knowledge"):
+        rows = mcp(user, search, query="case-dye", label="Case")["structuredContent"]["nodes"]
+        assert rows[0]["id"] == "case-dye"
+        assert not mcp(user, search, query="case-dye", label="Activity")["structuredContent"]["nodes"]
+    duplicate = dict(CASE, id="new", props={"name":" 有趣的 扎染 ", "purpose":"观察"})
+    args = dict(draft_id="supplement", nodes=[duplicate], edges=[])
+    result = mcp(user, "validate_draft", **args)["structuredContent"]
+    assert not result["valid"] and result["issues"][0]["code"] == "duplicate_case"
+    assert "case-dye" in result["issues"][0]["message"]
+    assert mcp(user, "save_draft", **args)["isError"]
+    assert not mcp(user, "list_drafts")["structuredContent"]["drafts"]
+    same = [dict(CASE, id="one"), dict(CASE, id="two")]
+    assert mcp(user, "save_draft", **dict(args, nodes=same))["isError"]
+
+
+def test_unshared_case_not_disclosed_and_approval_rechecks_duplicate(school):
+    owner = login(school, "OWNER")
+    token = issue(login(school, "T01"))
+    before = mcp(token, "validate_draft", **DRAFT)["structuredContent"]
+    assert before["valid"]
+    with kg.connect() as db:
+        db.execute("INSERT INTO kg_node(id,label,name) VALUES ('hidden-id','Case','雨滴观察')")
+    assert mcp(token, "validate_draft", **DRAFT)["structuredContent"] == before
+    assert not mcp(token, "save_draft", **DRAFT)["isError"]
+    [row] = owner.get(PATH).json["drafts"]
+    blocked = owner.post(PATH, json=decision(row))
+    assert blocked.status_code == 409 and "同名" in blocked.json["error"]
+    assert len(owner.get(PATH).json["drafts"]) == 1
+    assert not any(n["id"] == "rain" for n in owner.get("/api/graph").json["graph"]["nodes"])
+
+
+def test_two_approvers_cannot_publish_duplicate_cases(school):
+    from concurrent.futures import ThreadPoolExecutor
+
+    for name in ("T01", "T02"):
+        token = issue(login(school, name))
+        assert not mcp(token, "save_draft", draft_id=name,
+                       nodes=[dict(CASE, id="rain-" + name)], edges=[])["isError"]
+    clients = [login(school, name) for name in ("OWNER", "T03")]
+    drafts = clients[0].get(PATH).json["drafts"]
+    assert len(drafts) == 2
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = [pool.submit(client.post, PATH, json=decision(draft)) for client, draft in zip(clients, drafts)]
+        assert sorted(job.result().status_code for job in results) == [200, 409]
+    assert len(clients[0].get(PATH).json["drafts"]) == 1
