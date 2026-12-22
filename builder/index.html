@@ -130,6 +130,9 @@
   #sharing-list { overflow-y:auto; min-height:110px; background:var(--bg); border:1px solid var(--line); border-radius:9px }
   #sharing-list article { background:white; padding:12px }
   #sharing-list article+article { border-top:1px solid var(--line) }
+  #sharing-list .checks-note { margin:8px 0; padding:10px; border-left:3px solid #c67417; background:#fff8ec; font-size:14px }
+  #sharing-list .checks-note p { flex-basis:100%; color:#744116 }
+  #sharing-list .checks-note select { flex:1 1 125px }
   #sharing-list summary { cursor:pointer; color:#34537a; font-size:13px; margin-top:5px }
   #sharing-list section { background:#f4f7fb; border-radius:6px; margin-top:6px; padding:8px; white-space:pre-wrap }
   #sharing-list span { margin-left:auto; border-radius:6px; padding:2px 7px; font-size:12px; color:#8b4e00; background:#fff0ce }
@@ -446,7 +449,7 @@ function save() {
   if (schemaMode) return;
   if (!cloud) return localStorage.setItem(STORE_KEY, JSON.stringify(graph));
   dirty = true;
-  saveCloud();
+  return saveCloud();
 }
 
 const syncStatus = document.getElementById('sync'), retry = document.getElementById('retry');
@@ -910,7 +913,7 @@ function refresh() {
   document.getElementById('empty-cloud').hidden = !cloud || !revision || schemaMode || graph.nodes.length > 0;
   renderLegend(); renderDetail(); refreshSearch();
 }
-function changed() { save(); ensurePositions(); reheat(0.6); refresh(); }
+function changed() { const saved = save(); ensurePositions(); reheat(0.6); refresh(); return saved; }
 
 /* ------------------------------------------------------------ forms */
 const modalBg = document.getElementById('modal-bg'), modal = document.getElementById('modal');
@@ -1023,7 +1026,7 @@ function invalidReferences(spec, props) {
 }
 
 /** When linking a new node, let the edge form save both changes together. */
-function openNodeForm(node, presetLabel, linkNewNode) {
+function openNodeForm(node, presetLabel, linkNewNode, recheck) {
   const editing = !!node;
   let label = node?.label || presetLabel || 'Case';
   const render = () => {
@@ -1040,7 +1043,7 @@ function openNodeForm(node, presetLabel, linkNewNode) {
         ${spec.properties.map(p => fieldHtml(p, node?.props?.[p.key])).join('')}
         <div class="err" id="form-err"></div>
       </div>
-      <div class="m-foot"><button id="m-cancel">取消</button><button class="primary" id="m-save">保存</button></div>`);
+      <div class="m-foot"><button id="m-cancel">取消</button><button class="primary" id="m-save">${recheck ? '保存并复查' : '保存'}</button></div>`);
     const map = document.getElementById('f_theme_network');
     if (map) setupMap(map);
     if (label === 'Case' && node?.props.maturity === '最佳实践') {
@@ -1058,7 +1061,7 @@ function openNodeForm(node, presetLabel, linkNewNode) {
     st.onchange = showHint; showHint();
     document.getElementById('f__label').onchange = e => { label = e.target.value; render(); };
     document.getElementById('m-cancel').onclick = closeModal;
-    document.getElementById('m-save').onclick = () => {
+    document.getElementById('m-save').onclick = async () => {
       const props = readFields(spec.properties);
       if (props.theme_network?.some(branch => !branch.title)) {
         document.getElementById('form-err').textContent = '请为有想法的分支填写分支名称。';
@@ -1089,7 +1092,12 @@ function openNodeForm(node, presetLabel, linkNewNode) {
       else { n = { id: uid(PREFIX[label]), label, subtype: st.value || null, props }; graph.nodes.push(n); }
       closeModal();
       if (linkNewNode) return linkNewNode(n.id);
-      changed(); select(n.id);
+      const saved = changed();
+      select(n.id);
+      if (recheck) {
+        await saved;
+        if (!dirty && !saving && modalBg.style.display !== 'flex') recheck();
+      }
     };
     modal.querySelector('input[type=text], textarea')?.focus();
   };
@@ -1392,6 +1400,8 @@ function setupSharing() {
     apply.textContent = '确认 ' + size + ' 条';
     apply.disabled = !size || (demo && !key.value);
     health.disabled = busy || (demo && !key.value);
+    for (const button of list.querySelectorAll('[data-role]'))
+      button.disabled = busy || (demo && !key.value) || !button.previousElementSibling.value;
     const total = list.querySelectorAll('input').length;
     all.disabled = size === total;
     all.textContent = `全选 ${total} 条`;
@@ -1487,7 +1497,7 @@ function setupSharing() {
     status.textContent = `共 ${visible.length} 条关系 · 可授权 ${pending} 条`;
     const endpoint = id => {
       const n = nodes.get(id);
-      return `${esc(n?.name)}（${esc(id)}）· ${states[n?.status] || '受限'}`;
+      return `${esc(n?.shared_role || n?.name)}（${esc(id)}）· ${states[n?.status] || '受限'}`;
     };
     list.innerHTML = visible.map(e => {
       const eligible = mode.value === 'agent' ? e.status === 'internal' : ['shared','suspended'].includes(e.status);
@@ -1498,6 +1508,64 @@ function setupSharing() {
     list.scrollTop = 0;
     count();
   }
+  const advice = {
+    contact:'疑似个人信息或联系方式，请删除可识别信息。',
+    link:'检测到网址或邮箱标记，请核对外发字段。',
+    person:'疑似带姓名的称呼，请改成不指向个人的表述。',
+    length:'名称与共享正文合计超过 4096 个字符，请精简或分次记录。',
+    format:'字段格式异常，请核对文本或列表，必要时联系管理员。',
+    empty:'请填写名称。',
+    scope:'授权环境不一致，请联系管理员核对数据库绑定。',
+    review:'旧授权需要复核，请管理员先撤回，再核对当前版本。',
+    withheld:'管理员已排除此项，修改内容不会解除排除。',
+    human:'人力资源原文仅园内可见。可请管理员单独审核匿名岗位。',
+    human_id:'人力资源标识不符合匿名共享要求，请联系管理员核对。'
+  };
+  const editable = check => ['contact','link','person','length','empty','format'].includes(check.code)
+    && !['id','node'].includes(check.field);
+  function diagnostics(n, spec) {
+    if (n.shared_role) return `<p>AI 可见岗位 · ${esc(n.shared_role)}（原名和属性仅园内可见）</p>`;
+    if (!n.checks?.length) return '';
+    const fieldName = field => spec.properties.find(p => p.key === field)?.zh ||
+      ({id:'节点 ID',body:'合并文本',node:'资料'}[field] || '资料');
+    const messages = n.checks.map(c =>
+      `<p>${esc(fieldName(c.field))} · ${esc(advice[c.code] || '请联系管理员核对。')}</p>`);
+    if (n.checks.some(editable))
+      messages.push(`<button data-fix="${esc(n.id)}">前往修改</button><button data-recheck>重新检查</button>`);
+    if (manage && mode.value === 'agent' && n.role_options?.length) {
+      messages.push(`<p>核对 ID 和关联不会识别个人。仅共享 ID、类型与所选岗位，关系另行授权。</p>
+        <b>${esc(n.id)}</b>
+        <select aria-label="匿名岗位"><option value="">选择匿名岗位</option>
+        ${n.role_options.map(title => `<option>${esc(title)}</option>`).join('')}</select>
+        <button data-role="${esc(n.id)}" disabled>确认共享岗位</button>`);
+    }
+    return `<div class="checks-note">${messages.join('')}</div>`;
+  }
+  list.onclick = event => {
+    const button = event.target.closest('button');
+    if (!button || busy) return;
+    if (button.hasAttribute('data-recheck')) return load(filter.value);
+    const {fix,role} = button.dataset;
+    if (fix) {
+      const node = nodeById(fix);
+      if (!node || schemaMode || dirty || saving || reading) return alert('请回到图谱，确认已同步后再修改。');
+      const field = nodes.get(fix).checks.find(editable).field;
+      const id = filter.value;
+      dialog.close();
+      openNodeForm(node, null, null, () => {
+        if (dialog.open || busy) return;
+        query.value = fix;
+        dialog.showModal();
+        load(id);
+      });
+      document.getElementById('f_' + field)?.focus();
+    } else if (role && manage) {
+      const n = nodes.get(role), title = button.previousElementSibling.value;
+      if (!n.role_options.includes(title) || (demo && !key.value)) return;
+      if (!confirm(`确认 ID ${role} 和关联均不会识别个人？将向本库所有有效令牌共享该 ID、类型及岗位「${title}」，原名和属性保留在园内。`)) return;
+      load(filter.value, {audience:'role',nodes:[{id:role,revision:n.revision,role:title}],...(demo ? {key:key.value} : {})});
+    }
+  };
   function render() {
     const root = nodes.get(filter.value);
     const group = filter.value ? new Set(root ? [root] : []) : new Set(nodes.values());
@@ -1533,6 +1601,7 @@ function setupSharing() {
       const box = manage && eligible ? `<input type="checkbox" value="${esc(n.id)}" aria-label="选择${esc(n.name)}">` : '';
       return `<article><div>${box}<small>${esc(spec.zh)}</small><b>${esc(n.name)}</b>
         <span data-state="${esc(n.status)}">${states[n.status]}${n.audience === 'public' ? ' · 可公开' : ''}</span></div>
+        ${diagnostics(n,spec)}
         <details><summary>${n.fields ? '共享字段' : '禁止共享'} · ${links.length} 条关联</summary>
         <section>${esc(n.id)} · ${esc(n.label)} ${esc(n.subtype)}${fields.join('')}${links.join('')}</section></details></article>`;
     }).join('') || '<article>没有符合条件的已发布知识。</article>';
@@ -1555,7 +1624,7 @@ function setupSharing() {
         if (result.status === 409) message = '版本或权限已变化，整批未变更，请重新核对。';
         else if (result.status === 403) message = '未获授权，请核对管理码或账号。';
         else if (!result.ok) throw Error();
-        else message = (change.audience === 'agent' ? '已授权 ' : '已撤回 ') + (change.edges || change.nodes).length + ' 条。';
+        else message = (change.audience === 'internal' ? '已撤回 ' : '已授权 ') + (change.edges || change.nodes).length + ' 条。';
       }
       const res = await fetch('/api/ai-sharing', {headers:accountHeaders, signal:AbortSignal.timeout(10000)});
       if (!res.ok) throw Error();

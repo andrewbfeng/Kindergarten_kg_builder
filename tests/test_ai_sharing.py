@@ -164,6 +164,12 @@ def test_shared_demo_login_needs_independent_management_key(school, monkeypatch)
         grant = {"audience": "agent", "edges": [{"id": "use", "revision": edge["revision"]}]}
         assert client.post(API, json=grant).status_code == 403
         assert client.post(API, json=dict(grant, key=key)).json == {"changed": 1}
+        with psycopg.connect(demo) as db:
+            db.execute("INSERT INTO kg_node(id,label,subtype,name) VALUES ('rs-guide','Resource','Human','讲解')")
+        node = rows(client)["rs-guide"]
+        selection = {"audience":"role", "nodes":[{"id":node["id"], "revision":node["revision"], "role":"讲解员"}]}
+        assert client.post(API, json=selection).status_code == 403
+        assert client.post(API, json=dict(selection, key=key)).json == {"changed": 1}
     finally:
         with psycopg.connect(demo) as db:
             db.execute("DROP TABLE kg_ai_edge_access CASCADE")
@@ -185,8 +191,9 @@ def test_web_role_can_only_use_scoped_view_and_function(app):
         conn.execute("GRANT EXECUTE ON FUNCTION kg_ai_share(text,text,jsonb) TO kg_sharing_test")
         conn.execute("SET LOCAL ROLE kg_sharing_test")
         assert conn.execute("""SELECT has_table_privilege(current_user,'kg_ai_access','UPDATE'),
-                                has_table_privilege(current_user,'kg_ai_candidate','SELECT')
-                            """).fetchone() == (False, False)
+                                has_table_privilege(current_user,'kg_ai_candidate','SELECT'),
+                                has_table_privilege(current_user,'kg_ai_screen','SELECT')
+                            """).fetchone() == (False, False, False)
         assert conn.execute("""
             SELECT kg_ai_share('live','agent',jsonb_agg(jsonb_build_object('id',id,'revision',revision)))
             FROM kg_ai_status WHERE id='dye'

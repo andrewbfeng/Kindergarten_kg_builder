@@ -1732,3 +1732,89 @@ test('resource supplement prompt checks identity and asks before submitting', as
     }
   } finally { await browser.close(); }
 });
+
+test('sharing diagnostics guide a teacher to the field and recheck after a successful save', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({viewport:{width:360,height:760}});
+    page.setDefaultTimeout(3000);
+    const html = await readFile(join(ROOT,'builder/index.html'),'utf8');
+    const flags = '<body data-cloud="true" data-account="T01" data-sharing="true">';
+    const graph = {nodes:[{id:'act',label:'Activity',props:{name:'观察',content:'李老师'}}],edges:[]};
+    let saved = false;
+    const requests = [];
+    await page.route('https://kg.test/',r=>r.fulfill({contentType:'text/html',body:html.replace('<body>',flags)}));
+    await page.route('**/api/graph',r=>{
+      if (r.request().method()==='PUT') {
+        assert.equal(r.request().postDataJSON().graph.nodes[0].props.content,'分组观察');
+        saved=true;
+      }
+      return r.fulfill({json:{version:saved?'v2':'v1',graph}});
+    });
+    await page.route('**/api/ai-sharing',r=>{
+      requests.push(r.request().method());
+      return r.fulfill({json:{manage:false,edges:[],nodes:[
+        {id:'act',name:'观察',label:'Activity',links:[],audience:'internal',status:saved?'internal':'restricted',
+          checks:saved?[]:[{code:'person',field:'content'}],fields:saved?{content:'分组观察'}:null},
+        {id:'blocked',name:'排除项',label:'Activity',links:[],status:'withheld',checks:[{code:'withheld',field:'node'}]}]}});
+    });
+    await page.goto('https://kg.test/');
+    await page.waitForFunction(()=>graph.nodes[0]?.id==='act');
+    await page.click('#sharing-open');
+    const list=page.locator('#sharing-list');
+    await list.locator('article').first().waitFor();
+    assert.match(await list.innerText(),/活动内容.*疑似.*称呼/);
+    assert.doesNotMatch(await list.innerText(),/李老师/);
+    assert.equal(await list.getByText('前往修改').count(),1);
+    await list.getByText('重新检查').click();
+    await list.getByText('前往修改').click();
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'f_content');
+    await page.fill('#f_content','分组观察');
+    await page.getByText('保存并复查',{exact:true}).click();
+    await list.getByText('仅园内',{exact:true}).waitFor();
+    assert.deepEqual(requests,['GET','GET','GET']);
+    assert.ok(await page.isHidden('#sharing-actions'));
+    assert.ok(await page.locator('#sharing-dialog').evaluate(el=>el.scrollWidth<=el.clientWidth));
+  } finally { await browser.close(); }
+});
+
+test('anonymous role sharing requires separate review and DEMO management key', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({viewport:{width:360,height:760}});
+    page.setDefaultTimeout(3000);
+    const html = await readFile(join(ROOT,'builder/index.html'),'utf8');
+    const flags = '<body data-cloud="true" data-account="DEMO" data-sharing="true">';
+    await page.route('https://kg.test/',r=>r.fulfill({contentType:'text/html',body:html.replace('<body>',flags)}));
+    await page.route('**/api/graph',r=>r.fulfill({json:{version:'1',graph:{nodes:[],edges:[]}}}));
+    const posts = [], prompts = [];
+    page.on('dialog',async d=>{prompts.push(d.message());await d.accept();});
+    await page.route('**/api/ai-sharing',r=>{
+      if (r.request().method()==='POST') {
+        posts.push(r.request().postDataJSON());
+        return r.fulfill({json:{changed:1}});
+      }
+      return r.fulfill({json:{manage:true,edges:[],nodes:[
+        {id:'rs-guide',label:'Resource',name:'李老师',links:[],revision:'v1',status:posts.length?'keyword':'restricted',
+          audience:posts.length?'agent':'internal',checks:posts.length?[]:[{code:'human',field:'node'}],
+          role_options:posts.length?[]:['讲解员','领域专家'],shared_role:posts.length?'讲解员':null}]}});
+    });
+    await page.goto('https://kg.test/');
+    await page.click('#sharing-open');
+    const list = page.locator('#sharing-list');
+    await list.locator('article').waitFor();
+    assert.equal(await list.locator('input').count(),0);
+    assert.match(await list.innerText(),/匿名岗位/);
+    const button = list.getByText('确认共享岗位',{exact:true});
+    await list.getByLabel('匿名岗位').selectOption('讲解员');
+    assert.ok(await button.isDisabled());
+    await page.fill('#sharing-key','demo-test');
+    await button.click();
+    await list.getByText(/AI 可见岗位.*讲解员/).waitFor();
+    assert.match(prompts[0],/rs-guide.*讲解员/s);
+    assert.doesNotMatch(prompts[0],/李老师|demo-test/);
+    assert.deepEqual(posts,[{audience:'role',nodes:[{id:'rs-guide',revision:'v1',role:'讲解员'}],key:'demo-test'}]);
+    assert.equal(await page.inputValue('#sharing-key'),'');
+    assert.ok(await page.locator('#sharing-dialog').evaluate(el=>el.scrollWidth<=el.clientWidth));
+  } finally { await browser.close(); }
+});
