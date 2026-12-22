@@ -1805,6 +1805,7 @@ test('anonymous role sharing requires separate review and DEMO management key', 
     await list.locator('article').waitFor();
     assert.equal(await list.locator('input').count(),0);
     assert.match(await list.innerText(),/匿名岗位/);
+    assert.match(await list.innerText(),/独立管理码/);
     const button = list.getByText('确认共享岗位',{exact:true});
     await list.getByLabel('匿名岗位').selectOption('讲解员');
     assert.ok(await button.isDisabled());
@@ -1977,5 +1978,60 @@ test('owner sees settings without an approved service but cannot use a model', a
     assert.ok(await page.isDisabled('#models-enabled'));
     assert.ok(await page.isDisabled('#models-apply'));
     assert.ok(await page.isHidden('#models-unlock'));
+  } finally { await browser.close(); }
+});
+
+test('human resource review shows the exact editable title and keeps it out of bulk approval', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({viewport:{width:360,height:760}});
+    page.setDefaultTimeout(3000);
+    const html = await readFile(join(ROOT,'builder/index.html'),'utf8');
+    const flags = '<body data-cloud="true" data-account="OWNER" data-sharing="true">';
+    await page.route('https://kg.test/',r=>r.fulfill({contentType:'text/html',body:html.replace('<body>',flags)}));
+    await page.route('**/api/graph',r=>r.fulfill({json:{version:'1',graph:{nodes:[],edges:[]}}}));
+    const original = '园内水电工师傅（材料与结构咨询）', edited = '水电工（材料与结构咨询）';
+    const posts = [], prompts = [];
+    page.on('dialog',async d=>{prompts.push(d.message());await d.accept();});
+    await page.route('**/api/ai-sharing',r=>{
+      if (r.request().method()==='POST') {
+        posts.push(r.request().postDataJSON());
+        return r.fulfill(posts.length===1 ? {status:422} : {json:{changed:1}});
+      }
+      const shared = posts.length === 2;
+      return r.fulfill({json:{manage:true,edges:[],nodes:[
+        {id:'rs-worker',label:'Resource',name:original,links:[],revision:'v1',status:shared?'keyword':'restricted',
+          audience:shared?'agent':'internal',checks:shared?[]:[{code:'human',field:'node'}],
+          role_options:shared?[]:['工作人员'],shared_role:shared?edited:null}]}});
+    });
+    await page.goto('https://kg.test/');
+    await page.click('#sharing-open');
+    const list = page.locator('#sharing-list');
+    await list.locator('article').waitFor();
+    assert.match(await page.locator('#sharing-status').innerText(),/待审核岗位 1 条/);
+    assert.match(await list.innerText(),/待审核岗位/);
+    assert.doesNotMatch(await list.innerText(),/禁止共享|未通过共享检查/);
+    const title = list.getByLabel('AI 可见名称');
+    const button = list.getByText('确认共享岗位',{exact:true});
+    assert.equal(await title.inputValue(),original);
+    assert.equal(await list.locator('input[type=checkbox]').count(),0);
+    await list.getByLabel('匿名岗位').selectOption('工作人员');
+    assert.equal(await title.inputValue(),'工作人员');
+    await title.fill('工'.repeat(81));
+    assert.ok(await button.isDisabled());
+    assert.match(await list.innerText(),/请缩短/);
+    await title.fill('   ');
+    assert.ok(await button.isDisabled());
+    await title.fill('张老师');
+    await button.click();
+    await list.getByText(/请修改共享名称/).waitFor();
+    assert.equal(await title.inputValue(),'张老师');
+    await title.fill(edited);
+    await button.click();
+    await list.getByText(/AI 可见岗位.*材料与结构咨询/).waitFor();
+    assert.match(prompts[1],/rs-worker.*水电工（材料与结构咨询）/s);
+    assert.ok(!prompts[1].includes(original));
+    assert.deepEqual(posts[1],{audience:'role_text',nodes:[{id:'rs-worker',revision:'v1',role:edited}]});
+    assert.ok(await page.locator('#sharing-dialog').evaluate(el=>el.scrollWidth<=el.clientWidth));
   } finally { await browser.close(); }
 });

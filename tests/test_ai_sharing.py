@@ -172,6 +172,13 @@ def test_shared_demo_login_needs_independent_management_key(school, monkeypatch)
         assert client.post(API, json=dict(selection, key=key)).json == {"changed": 1}
         with psycopg.connect(demo) as db:
             db.execute("INSERT INTO kg_node(id,label,name) VALUES ('demo-review','Activity','请小朋友观察')")
+            db.execute("INSERT INTO kg_node(id,label,subtype,name) VALUES ('rs-parent','Resource','Human','家长义工')")
+        parent = rows(client)["rs-parent"]
+        title = batch([parent], "role_text")
+        title["nodes"][0]["role"] = "家长义工（参访带队）"
+        for wrong in (None, key + "x"):
+            assert client.post(API, json=dict(title, key=wrong)).status_code == 403
+        assert client.post(API, json=dict(title, key=key)).json == {"changed": 1}
         node = rows(client)["demo-review"]
         preview = {"check":"preview", "id":node["id"], "revision":node["revision"]}
         for request in (preview, dict(preview, check="privacy"), batch([node], "reviewed")):

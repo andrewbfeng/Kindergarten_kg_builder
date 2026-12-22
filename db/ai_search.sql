@@ -153,6 +153,18 @@ RETURNS boolean LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path = pg_catalo
     )
 $$;
 
+-- A single, administrator-reviewed display name, never a copy of the record.
+-- Check normalized text for contacts and invisible separators, but keep the reviewed spelling.
+CREATE OR REPLACE FUNCTION public.kg_ai_role_safe(title text)
+RETURNS boolean LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE SET search_path = pg_catalog AS $$
+    SELECT char_length(title) BETWEEN 1 AND 80
+       AND clean COLLATE "C" ~ '^[一-龥a-zA-Z0-9 ()、,·&/-]+$'
+       AND clean COLLATE "C" ~ '[一-龥a-zA-Z]'
+       AND clean COLLATE "C" !~ '([0-9][^0-9]*){5}'
+       AND public.kg_ai_risk(clean, false) IS NULL
+    FROM (SELECT normalize(title, NFKC) AS clean) t
+$$;
+
 CREATE OR REPLACE VIEW public.kg_ai_screen WITH (security_barrier=true) AS
 WITH allowed(label, keys) AS (VALUES
     ('Case', ARRAY['case_format','purpose','age_group','domain','summary_reflection','maturity']),
@@ -195,7 +207,8 @@ SELECT p.id,p.label,CASE WHEN p.human THEN p.role_name ELSE p.name END AS name,
        CASE WHEN w.id IS NOT NULL THEN '[{"code":"withheld","field":"node"}]'::jsonb
             WHEN NOT p.valid THEN '[{"code":"format","field":"node"}]'::jsonb
             WHEN p.human AND cardinality(p.roles)=0 THEN '[{"code":"human_id","field":"id"}]'::jsonb
-            WHEN p.human AND p.audience='agent' AND p.role_name=ANY(p.roles) THEN '[]'::jsonb
+            WHEN p.human AND p.audience='agent' AND (p.role_name=ANY(p.roles)
+                 OR (p.acknowledged AND public.kg_ai_role_safe(p.role_name))) THEN '[]'::jsonb
             WHEN p.human THEN '[{"code":"human","field":"node"}]'::jsonb
             ELSE public.kg_ai_checks(p.id,p.name,p.body,p.checked_fields,
                                      p.audience='internal' OR p.teaching_reviewed) END AS checks,

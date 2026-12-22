@@ -54,19 +54,25 @@ CREATE OR REPLACE FUNCTION public.kg_ai_share(target_scope text, target text, se
 RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE changed integer; approval uuid := gen_random_uuid();
 BEGIN
+    IF target='role_text' AND jsonb_array_length(selection)=1
+       AND (jsonb_typeof(selection->0->'role') IS DISTINCT FROM 'string'
+            OR NOT public.kg_ai_role_safe(selection->0->>'role')) THEN
+        RAISE EXCEPTION 'Invalid role title' USING ERRCODE='P0059';
+    END IF;
     UPDATE public.kg_ai_access a
-       SET audience=CASE WHEN target IN ('role','reviewed') THEN 'agent' ELSE target END,
-           scope=CASE WHEN target IN ('agent','role','reviewed') THEN target_scope END,
-           revision=CASE WHEN target='reviewed' THEN approval ELSE gen_random_uuid() END,
-           privacy_hint=NULL, reviewed_revision=CASE WHEN target='reviewed' THEN approval END,
+       SET audience=CASE WHEN target IN ('role','role_text','reviewed') THEN 'agent' ELSE target END,
+           scope=CASE WHEN target IN ('agent','role','role_text','reviewed') THEN target_scope END,
+           revision=CASE WHEN target IN ('reviewed','role_text') THEN approval ELSE gen_random_uuid() END,
+           privacy_hint=NULL, reviewed_revision=CASE WHEN target IN ('reviewed','role_text') THEN approval END,
            teaching_reviewed=(target IN ('agent','reviewed')),
-           role_name=CASE WHEN target='role' THEN r.role END
+           role_name=CASE WHEN target IN ('role','role_text') THEN r.role END
       FROM jsonb_to_recordset(selection) r(id text, revision text, role text)
       JOIN public.kg_ai_status s ON s.id=r.id AND s.scope=target_scope
      WHERE a.id=r.id AND a.revision::text=r.revision
        AND (a.scope IS NULL OR a.scope=target_scope)
        AND ((target='agent' AND s.status='internal')
             OR (target='reviewed' AND jsonb_array_length(selection)=1 AND s.manual_review)
+            OR (target='role_text' AND jsonb_array_length(selection)=1 AND cardinality(s.role_options)>0)
             OR (target='role' AND jsonb_array_length(selection)=1 AND r.role=ANY(s.role_options))
             OR (target='internal' AND a.audience<>'internal'));
     GET DIAGNOSTICS changed = ROW_COUNT;

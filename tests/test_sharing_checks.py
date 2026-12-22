@@ -312,3 +312,71 @@ def test_preview_privileges_and_scoped_grant(upgraded):
         assert db.execute("SELECT manual_review FROM kg_ai_status WHERE id='demo-art'").fetchone() == (True,)
         assert db.execute("SELECT kg_ai_share('live','reviewed',%s)",
                           (Jsonb([dict(id="demo-art",revision=ready)]),)).fetchone() == (1,)
+
+
+def role_text(node, title):
+    return dict(role(node, title), audience="role_text")
+
+
+def test_human_resource_only_exposes_reviewed_title_and_purpose(upgraded):
+    owner = login(upgraded, "OWNER")
+    token = issue(login(upgraded, "T01"))
+    title = "园内水电工师傅（材料与结构咨询）"
+    with kg.connect() as db:
+        human(db, "rs-worker")
+        human(db, "rs-parent-volunteers")
+        db.execute("UPDATE kg_node SET name=%s WHERE id='rs-worker'", (title,))
+        db.execute("""INSERT INTO kg_edge(id,type,src,dst)
+                      VALUES ('assist','USES_RESOURCE','cs-nap','rs-worker')""")
+    data = rows(owner)
+    for key, text in (("rs-worker", title), ("rs-parent-volunteers", "家长义工（参访带队）")):
+        request = role_text(data[key], text)
+        assert owner.post(API, json=request).json == {"changed": 1}
+        assert owner.post(API, json=request).status_code == 409
+        shared = rows(owner)[key]
+        assert shared["shared_role"] == text and shared["fields"] == {}
+        public = mcp(token, "get_node", node_id=key)["structuredContent"]
+        assert public["name"] == text and public["props"] == {}
+        assert all(s not in str(public) for s in ("陈老师", "仅内部", "园内备注"))
+        with kg.connect() as db:
+            assert db.execute("SELECT body,fields FROM kg_ai_current WHERE id=%s",
+                              (key,)).fetchone() == (text, {})
+    assert rows(owner)["rs-parent-volunteers"]["name"] == "陈老师"
+    assert title in str(mcp(token, "search_nodes", query="材料与结构咨询")["structuredContent"])
+    assert mcp(token, "related_nodes", node_id="rs-worker")["structuredContent"]["edges"] == []
+    assert owner.post(API, json=select(edge_rows(owner)["assist"])).json == {"changed": 1}
+    assert title in str(mcp(token, "related_nodes", node_id="cs-nap")["structuredContent"])
+    assert owner.post(API, json=batch([rows(owner)["rs-worker"]], "internal")).json == {"changed": 1}
+    assert mcp(token, "get_node", node_id="rs-worker")["isError"]
+    assert owner.post(API, json=role_text(rows(owner)["rs-worker"], "水电工")).json == {"changed": 1}
+    assert mcp(token, "related_nodes", node_id="rs-worker")["structuredContent"]["edges"] == []
+    with kg.connect() as db:
+        db.execute("UPDATE kg_node SET content='新备注' WHERE id='rs-worker'")
+    assert mcp(token, "get_node", node_id="rs-worker")["isError"]
+
+
+def test_reviewed_title_must_be_safe_and_individually_authorized(upgraded):
+    owner = login(upgraded, "OWNER")
+    with kg.connect() as db:
+        for key in ("rs-helper", "rs-other", "rs-blocked", "rs-13800000000"):
+            human(db, key)
+        db.execute("INSERT INTO kg_ai_withheld VALUES ('rs-blocked')")
+    data = rows(owner)
+    row = data["rs-helper"]
+    safe = "家长义工（参访带队）"
+    for user in ("T01", "T03"):
+        assert login(upgraded, user).post(API, json=role_text(row, safe)).status_code == 403
+    for key in ("rs-blocked", "rs-13800000000", "cs-nap"):
+        assert owner.post(API, json=role_text(data[key], safe)).status_code == 409
+    bulk = role_text(row, safe)
+    bulk["nodes"].extend(role_text(data["rs-other"], safe)["nodes"])
+    assert owner.post(API, json=bulk).status_code == 400
+    assert owner.post(API, json=role(row, safe)).status_code == 409
+    for bad in ("陈老师", "张三爸爸", "电话 １２３４", "助教 138 0000 0000", "工人138_0000_0000",
+                "志愿者＠example.org", "https://test.org", "  ", "工" * 81, "岗位\n备注"):
+        assert owner.post(API, json=role_text(row, bad)).status_code == 422
+    assert rows(owner)["rs-helper"]["revision"] == row["revision"]
+    with kg.connect() as db:
+        # A previous non-preset value without an explicit approval must stay private.
+        db.execute("UPDATE kg_ai_access SET audience='agent',scope='live',role_name=%s WHERE id='rs-helper'", (safe,))
+        assert not db.execute("SELECT 1 FROM kg_ai_current WHERE id='rs-helper'").fetchone()

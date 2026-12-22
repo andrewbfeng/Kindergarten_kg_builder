@@ -133,6 +133,12 @@
   #sharing-list .checks-note { margin:8px 0; padding:10px; border-left:3px solid #c67417; background:#fff8ec; font-size:14px }
   #sharing-list .checks-note p { flex-basis:100%; color:#744116 }
   #sharing-list .checks-note select { flex:1 1 125px }
+  #sharing-list .checks-note label { width:100%; color:var(--text) }
+  #sharing-list .role-review { background:#f2f7ff; border-color:#457bd4 }
+  #sharing-list .role-review p { color:#34537a }
+  #sharing-list .role-review button:enabled { background:#205ebd; border-color:#205ebd; color:white }
+  #sharing-list .checks-note textarea { min-height:48px; display:block; margin-top:5px }
+  #sharing-list .checks-note :is([role=alert], [data-length]) { color:#ab321d }
   #sharing-list summary { cursor:pointer; color:#34537a; font-size:13px; margin-top:5px }
   #sharing-list section { background:#f4f7fb; border-radius:6px; margin-top:6px; padding:8px; white-space:pre-wrap }
   #sharing-list span { margin-left:auto; border-radius:6px; padding:2px 7px; font-size:12px; color:#8b4e00; background:#fff0ce }
@@ -1592,6 +1598,7 @@ function setupSharing() {
   ui('title').textContent = (demo ? 'DEMO' : '正式库') + ' · AI 共享';
   const states = {internal:'仅园内', keyword:'关键词可查 · 向量未就绪', ready:'向量已就绪',
                   withheld:'人工排除', restricted:'未通过共享检查'};
+  const nodeStatus = n => n?.role_options?.length ? '待审核岗位' : n?.manual_review ? '待人工复核' : states[n?.status];
   const actions = ui('actions'), mode = ui('mode'), key = ui('key'), apply = ui('apply'), all = ui('all');
   const selectionBar = ui('selection'), clear = ui('clear');
   const health = ui('health'), report = document.getElementById('health-dialog');
@@ -1609,8 +1616,11 @@ function setupSharing() {
       || document.body.dataset.models !== 'verify';
     for (const button of list.querySelectorAll('[data-privacy]'))
       button.disabled = busy || (demo && !key.value);
-    for (const button of list.querySelectorAll('[data-role]'))
-      button.disabled = busy || (demo && !key.value) || !button.previousElementSibling.value;
+    for (const button of list.querySelectorAll('[data-role]')) {
+      const title = button.parentElement.querySelector('textarea').value.trim();
+      button.parentElement.querySelector('[data-length]').hidden = title.length <= 80;
+      button.disabled = busy || (demo && !key.value) || !title || title.length > 80;
+    }
     const total = list.querySelectorAll('input').length;
     all.disabled = size === total;
     all.textContent = `全选 ${total} 条`;
@@ -1622,6 +1632,17 @@ function setupSharing() {
   }
   all.onclick = () => selectAll(true);
   clear.onclick = () => selectAll(false);
+  list.oninput = event => {
+    const field = event.target;
+    if (!field.matches('.checks-note textarea, .checks-note select')) return;
+    const panel = field.closest('.checks-note');
+    if (field.tagName === 'SELECT') {
+      const title = panel.querySelector('textarea');
+      title.value = field.value || title.defaultValue;
+    } else panel.querySelector('select').value = '';
+    panel.querySelector('[role=alert]').hidden = true;
+    count();
+  };
   list.onchange = key.oninput = count;
   health.onclick = async () => {
     if (busy || !manage) return;
@@ -1706,7 +1727,7 @@ function setupSharing() {
     status.textContent = `共 ${visible.length} 条关系 · 可授权 ${pending} 条`;
     const endpoint = id => {
       const n = nodes.get(id);
-      return `${esc(n?.shared_role || n?.name)}（${esc(id)}）· ${states[n?.status] || '受限'}`;
+      return `${esc(n?.shared_role || n?.name)}（${esc(id)}）· ${nodeStatus(n) || '受限'}`;
     };
     list.innerHTML = visible.map(e => {
       const eligible = mode.value === 'agent' ? e.status === 'internal' : ['shared','suspended'].includes(e.status);
@@ -1728,13 +1749,13 @@ function setupSharing() {
     scope:'授权环境不一致，请联系管理员核对数据库绑定。',
     review:'旧授权需要复核，请管理员先撤回，再核对当前版本。',
     withheld:'管理员已排除此项，修改内容不会解除排除。',
-    human:'人力资源原文仅园内可见。可请管理员单独审核匿名岗位。',
+    human:'请管理员逐条核对岗位和教学用途，关系另行授权。',
     human_id:'人力资源标识不符合匿名共享要求，请联系管理员核对。'
   };
   const editable = check => ['contact','link','person','length','empty','format'].includes(check.code)
     && !['id','node'].includes(check.field);
   function diagnostics(n, spec) {
-    if (n.shared_role) return `<p>AI 可见岗位 · ${esc(n.shared_role)}（原名和属性仅园内可见）</p>`;
+    if (n.shared_role) return `<p>AI 可见岗位 · ${esc(n.shared_role)}（园内备注和属性不共享）</p>`;
     const review = manage && mode.value === 'agent' && (n.manual_review || (modelEnabled && n.status === 'internal'))
       ? `<button data-privacy="${esc(n.id)}">${n.manual_review ? '逐条复核' : '隐私审核'}</button>` : '';
     if (!n.checks?.length) return review;
@@ -1746,11 +1767,15 @@ function setupSharing() {
     if (n.checks.some(editable))
       messages.push(`<button data-fix="${esc(n.id)}">前往修改</button><button data-recheck>重新检查</button>`);
     if (manage && mode.value === 'agent' && n.role_options?.length) {
-      messages.push(`<p>核对 ID 和关联不会识别个人。仅共享 ID、类型与所选岗位，关系另行授权。</p>
-        <b>${esc(n.id)}</b>
-        <select aria-label="匿名岗位"><option value="">选择匿名岗位</option>
+      return `<div class="checks-note role-review">
+        <p>可保留岗位和教学用途，去掉姓名、联系方式等个人信息。修改不影响园内原名。</p>
+        <label>AI 可见名称（限 80 字）<textarea rows="2" spellcheck="false">${esc(n.name)}</textarea></label>
+        <p>共享 ID ${esc(n.id)} 和类型，关系另行授权。${demo ? '请在下方输入独立管理码。' : ''}</p>
+        <p data-length hidden>请缩短到 80 字以内。</p>
+        <p role="alert" hidden>请修改共享名称，去掉个人称呼、联系方式、链接或特殊符号，也可以选择匿名岗位。</p>
+        <select aria-label="匿名岗位"><option value="">或选择匿名岗位</option>
         ${n.role_options.map(title => `<option>${esc(title)}</option>`).join('')}</select>
-        <button data-role="${esc(n.id)}" disabled>确认共享岗位</button>`);
+        <button data-role="${esc(n.id)}" disabled>确认共享岗位</button></div>`;
     }
     return `<div class="checks-note">${messages.join('')}</div>`;
   }
@@ -1836,10 +1861,12 @@ function setupSharing() {
       });
       document.getElementById('f_' + field)?.focus();
     } else if (role && manage) {
-      const n = nodes.get(role), title = button.previousElementSibling.value;
-      if (!n.role_options.includes(title) || (demo && !key.value)) return;
-      if (!confirm(`确认 ID ${role} 和关联均不会识别个人？将向本库所有有效令牌共享该 ID、类型及岗位「${title}」，原名和属性保留在园内。`)) return;
-      load(filter.value, {audience:'role',nodes:[{id:role,revision:n.revision,role:title}],...(demo ? {key:key.value} : {})});
+      const panel = button.parentElement;
+      const n = nodes.get(role), title = panel.querySelector('textarea').value.trim();
+      if (!title || title.length > 80 || (demo && !key.value)) return;
+      const audience = n.role_options.includes(title) ? 'role' : 'role_text';
+      if (!confirm(`本库所有有效令牌将可查询资源 ${role}「${title}」。请确认名称、ID 和关联都不会识别个人。关系另行授权，是否共享？`)) return;
+      load(filter.value, {audience,nodes:[{id:role,revision:n.revision,role:title}],...(demo ? {key:key.value} : {})}, panel);
     }
   };
   function render() {
@@ -1860,7 +1887,9 @@ function setupSharing() {
     const internal = visible.filter(n => n.status === 'internal').length;
     const total = label => visible.filter(n => n.label === label).length;
     const summary = root ? `${total('Case')} 个案例 · ${total('Activity')} 个活动 · ${total('Resource')} 个资源` : `共 ${visible.length} 条`;
-    status.textContent = summary + ` · 仅园内 ${internal} 条`;
+    const roles = visible.filter(n => n.role_options?.length).length;
+    status.textContent = summary + (internal || !roles ? ` · 仅园内 ${internal} 条` : '')
+      + (roles ? ` · 待审核岗位 ${roles} 条` : '');
     const incoming = new Map();
     for (const src of nodes.values()) for (const [type,id] of src.links) {
       if (!incoming.has(id)) incoming.set(id, []);
@@ -1876,27 +1905,37 @@ function setupSharing() {
       const eligible = mode.value === 'agent' ? n.status === 'internal' : n.audience !== 'internal';
       const box = manage && eligible ? `<input type="checkbox" value="${esc(n.id)}" aria-label="选择${esc(n.name)}">` : '';
       return `<article><div>${box}<small>${esc(spec.zh)}</small><b>${esc(n.name)}</b>
-        <span data-state="${n.manual_review ? 'manual' : esc(n.status)}">${n.manual_review ? '待人工复核' : states[n.status]}${n.audience === 'public' ? ' · 可公开' : ''}</span></div>
+        <span data-state="${n.manual_review || n.role_options?.length ? 'manual' : esc(n.status)}">${nodeStatus(n)}${n.audience === 'public' ? ' · 可公开' : ''}</span></div>
         ${diagnostics(n,spec)}
-        <details><summary>${n.fields ? '共享字段' : n.manual_review ? '待复核资料' : '禁止共享'} · ${links.length} 条关联</summary>
+        <details><summary>${n.fields ? '共享字段' : n.role_options?.length ? '核对关联' : n.manual_review ? '待复核资料' : '禁止共享'} · ${links.length} 条关联</summary>
         <section>${esc(n.id)} · ${esc(n.label)} ${esc(n.subtype)}${fields.join('')}${links.join('')}</section></details></article>`;
     }).join('') || '<article>没有符合条件的已发布知识。</article>';
     list.scrollTop = 0;
     count();
   }
-  async function load(id, change) {
+  async function load(id, change, rolePanel) {
     if (busy) return;
     busy = true;
     key.value = '';
     actions.hidden = selectionBar.hidden = true;
     status.textContent = change ? '正在提交…' : '正在读取…';
-    list.replaceChildren();
+    // Keep the draft available for correction if the server rejects the title.
+    list.hidden = true;
     kind.disabled = filter.disabled = query.disabled = ui('refresh').disabled = true;
     let message = '';
     try {
       if (change) {
         const result = await fetch('/api/ai-sharing', {method:'POST', headers:{...accountHeaders,'Content-Type':'application/json'},
           body:JSON.stringify(change), signal:AbortSignal.timeout(12000)});
+        if (rolePanel && result.status === 422) {
+          rolePanel.querySelector('[role=alert]').hidden = false;
+          list.hidden = false;
+          rolePanel.querySelector('textarea').focus();
+          actions.hidden = selectionBar.hidden = !manage;
+          kind.disabled = filter.disabled = query.disabled = false;
+          status.textContent = '未共享，请核对岗位名称。';
+          return;
+        }
         if (result.status === 409) message = '版本或权限已变化，整批未变更，请重新核对。';
         else if (result.status === 403) message = '未获授权，请核对管理码或账号。';
         else if (!result.ok) throw Error();
@@ -1916,9 +1955,12 @@ function setupSharing() {
       if (id && nodes.get(id)?.label !== 'Case') filter.add(new Option('案例已变更',id));
       filter.value = id;
       kind.disabled = filter.disabled = query.disabled = false;
+      list.hidden = false;
       render();
       status.textContent = message + status.textContent;
     } catch {
+      list.replaceChildren();
+      list.hidden = false;
       status.textContent = message + '无法确认共享状态，请刷新核对或重新登录。';
     } finally {
       busy = ui('refresh').disabled = false;
