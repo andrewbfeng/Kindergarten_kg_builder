@@ -12,7 +12,8 @@ def snapshot(conn, scope):
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute("""
             SELECT a.id, a.revision::text, a.audience, %s::text AS scope,
-                   c.id IS NOT NULL AS eligible, c.label, c.subtype, c.name, c.fields,
+                   c.id IS NOT NULL AND c.subtype IS DISTINCT FROM 'Human' AS eligible,
+                   c.label, c.subtype, c.name, c.fields,
                    coalesce((SELECT jsonb_agg(jsonb_build_array(e.type, e.dst)
                                               ORDER BY e.type, e.dst)
                              FROM public.kg_edge e WHERE e.src=c.id), '[]') AS links
@@ -34,7 +35,8 @@ def decide(conn, scope, audience, selected, current):
                 or (audience != "internal" and not row["eligible"])):
             raise ValueError("清单已过期、重复或包含禁止共享的内容，请重新审查")
         changed = conn.execute("""
-            UPDATE public.kg_ai_access SET audience=%s, scope=%s, revision=gen_random_uuid()
+            UPDATE public.kg_ai_access SET audience=%s, scope=%s, revision=gen_random_uuid(),
+                teaching_reviewed=true, role_name=NULL
             WHERE id=%s AND revision=%s
         """, (audience, None if audience == "internal" else scope, row["id"], row["revision"]))
         if changed.rowcount != 1:

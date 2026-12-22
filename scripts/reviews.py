@@ -227,7 +227,7 @@ def addition_issues(graph, existing, triples):
 # Both submission and approval resolve the versions from the filtered view.
 EDITABLE_SQL = """
     SELECT id, label, name, props, base_version FROM public.kg_mcp_editable
-    WHERE scope=%s AND id=ANY(%s)
+    WHERE scope=%s AND id=ANY(%s) AND subtype IS DISTINCT FROM 'Human'
 """
 
 

@@ -371,14 +371,17 @@ def create_app():
                 if sharing_scope in search_service.databases():
                     report["web_search"] = "ok" if lookup(sharing_scope, "活动") is not None else "unavailable"
                 return report
-            if data.get("audience") not in ("agent", "internal"):
+            if data.get("audience") not in ("agent", "internal", "role"):
                 abort(400)
             if ("nodes" in data) == ("edges" in data):
                 abort(400)
             links = "edges" in data
             selection = data["edges" if links else "nodes"]
+            role = data["audience"] == "role"
+            keys = {"id", "revision", "role"} if role else {"id", "revision"}
             if (not isinstance(selection, list) or not selection or
-                    any(not isinstance(n, dict) or n.keys() != {"id", "revision"} or
+                    (role and (links or len(selection) != 1)) or
+                    any(not isinstance(n, dict) or n.keys() != keys or
                         not all(isinstance(v, str) and v and "\x00" not in v for v in n.values())
                         for n in selection)):
                 abort(400)

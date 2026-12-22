@@ -171,3 +171,32 @@ def test_contract_and_function_call(api, monkeypatch):
                 with pytest.raises(ValueError):
                     await function_calling.dispatch(client, url, token, op, text)
     asyncio.run(run())
+
+
+def test_api_human_projection_excludes_profile_and_diagnostics(api):
+    dsn = os.environ["KG_TEST_DSN"]
+    with psycopg.connect(dsn) as db:
+        for name in ("ai_sharing", "ai_relationships"):
+            db.execute((ROOT / f"db/{name}.sql").read_text())
+        db.execute("""INSERT INTO kg_node(id,label,name,subtype,props)
+                      VALUES ('rs-test','Resource','张老师','Human','{"description":"仅园内"}')""")
+        db.execute("""SELECT kg_ai_share('live','role',jsonb_build_array(
+                      jsonb_build_object('id',id,'revision',revision,'role','讲解员')))
+                      FROM kg_ai_status WHERE id='rs-test'""")
+
+    async def run():
+        app = kg_mcp.create_app()
+        async with app.router.lifespan_context(app), httpx.AsyncClient(
+                headers=api, transport=httpx.ASGITransport(app=app), base_url="http://localhost:8000") as client:
+            for path, args in [("node", {"node_id": "rs-test"}), ("search", {"query": "讲解员"})]:
+                response = await client.post(BASE + path, json=args)
+                assert response.status_code == 200
+                data = str(response.json())
+                assert "讲解员" in data
+                assert all(value not in data for value in ("张老师", "仅园内", "checks", "role_options"))
+    try:
+        asyncio.run(run())
+    finally:
+        with psycopg.connect(dsn) as db:
+            db.execute("DROP TABLE kg_ai_edge_access CASCADE")
+            db.execute((ROOT / "db/ai_search.sql").read_text())

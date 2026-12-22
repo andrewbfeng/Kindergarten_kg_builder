@@ -58,6 +58,10 @@ MCP 保留 `InaccessiblePaths=/srv/example-demo` 及所有原有私有目录限�
 5. 在 root 专用目录 /etc/kg-delivery（0700）以 0600 保存 github 和 mcp 两个文件。前者为仅此仓库的细粒度只读令牌（Contents、Actions、Attestations 读取及默认 Metadata），后者为已有的 DEMO MCP Bearer 值。用本机安全输入或安全存储传输，禁止粘贴到聊天、命令参数、仓库和日志。令牌轮换后同步更新。没有可用令牌则停止。不要使用正式令牌。
 6. 将 delivery.service 和 delivery.timer 转存为 /etc/systemd/system/kg-delivery@.service 与 kg-delivery.timer。替换所有 example 路径、虚拟环境和两个 MCP 单元名（无 .service 后缀），校验 ReadWritePaths 和 ReadOnlyPaths。需要指定一个已授权、可唯一检索的案例时在 %i 后加 --case 和本机 ID。首次保持 timer 禁用。
 
+## 从 #101 升级共享检查
+
+本次涉及受保护的数据库和管理员脚本，需要按前文人工更新可信基线。暂停轮询，完成备份校验和隔离演练，按[共享检查升级步骤](ai-access.md#从-101-升级共享检查)在 DEMO 单独迁移。迁移 SQL 和 `scripts/ai_access.py` 从同一合并提交另取并核验，自动包不含这些文件。核对原有可见节点和关系集合完全一致，保留所有审批决定。线上仅作只读验收，岗位授权和修改复查用隔离库演练。更新 Web、Builder 和 MCP，执行 check、plan，核对正式环境和原有向量不变。全部通过后再 accept。恢复轮询前按前文完成同策略签名版本演练。
+
 ## 从 #97 升级独立关系授权
 
 本次 `db/` 和 `deploy/` 有变化，旧基线会拒绝新版包。合并后先核对 main 的测试与签名产物，暂停定时器并确认无 pending。校验可恢复备份、独立库、两库指纹、原有授权和正式 PID。只在隔离环境演练两位老师补录、授权、撤回、过期冲突及回退。

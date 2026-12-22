@@ -22,13 +22,67 @@
 
 没有「② 关系」时先核对版本和迁移。旧库仍沿用出向关系随起点授权的规则，补关系会重置起点授权。
 
-### 启用与关闭
+### 处理未通过共享检查的资料
 
-先完成下方的授权迁移并核对 `kg_ai_binding` 只有目标范围一行。已有 #56 的库不必重做迁移或绑定。备份并校验后，使用所有者在目标库单独执行下列事务，替换为该库独立且非所有者的 Web 角色。新视图含园内名称与关联，禁止授予 MCP 或索引角色。
+登录园内网站，打开「AI 共享 → ① 资料」。按名称或 ID 搜索，红色状态下方显示需要检查的字段和建议。提示只列类别与字段，不复述命中的内容。检查覆盖节点 ID、名称及允许外发的教学字段。仅园内的照片地址、负责人、对话等不会作为共享正文。
+
+| 提示 | 处理方式 |
+| --- | --- |
+| 疑似带姓名的称呼、联系方式、网址或邮箱 | 核对标出的字段，改用不指向个人的描述，移除不必要的联系方式和链接。合并文本也会检查跨字段拼接的号码。 |
+| 合并文本太长 | 名称和共享字段合计最多 4096 个字符，含分隔符。请精简或按实际活动分次记录。 |
+| 名称为空或格式异常 | 填写名称，核对是否为文本或文本列表。导入格式错误请联系管理员。 |
+| 人工排除、环境不一致或旧授权需复核 | 联系管理员检查排除记录、绑定和旧授权。环境不一致时停止操作。旧授权需复核时先撤回，再审查。 |
+
+可直接修正的条目点「前往修改」，在原节点编辑后点「保存并复查」。这会修改园内图谱，保存成功后自动重新读取共享状态。也可使用「重新检查」只读刷新。检查通过后仍需管理员按版本授权，相关关系另行核对。检查不替代人工脱敏。普通教学短语如“引导小朋友观察”“请老师准备”可通过，含具体人物称呼或联系方式的内容仍会受限。
+
+### 仅共享匿名岗位
+
+`Resource/Human` 的原名、原始属性和园内正文始终不对 AI 开放。已启用独立关系授权的库可以单独共享岗位。正式库仅管理员操作，DEMO 每次需输入独立管理码。
+
+1. 核实节点 ID 和关系组合无法识别个人。只接受以 `rs-` 开头、后接 1 至 125 个英文字母、数字、下划线或连字符且数字合计少于 11 位的 ID。即使格式合格，若含拼音姓名、工号或可推断具体人员，请保持仅园内。
+2. 在该条目选择固定匿名岗位，核对 ID、类型与岗位后点击「确认共享岗位」。没有合适岗位时不要勉强选择。全选、普通授权和命令行批量审批都不能批准岗位。未看到操作时检查账号权限、人工排除和迁移状态。
+3. AI 只得到节点标识、类型、岗位及系统版本等元数据。向量仅使用岗位文本。关系需要单独授权。MCP 不能修订此类资源。修改原节点或撤回共享将使岗位和关联授权失效，重新开放须再次审核。
+
+### 从 #101 升级共享检查
+
+先在隔离库演练。逐库暂停交付和写入，确认没有 pending，核对角色、图谱、授权、向量与可恢复备份。使用同一合并提交的文件，停目标库 Web、MCP 及 AI 索引写入，在仓库根目录用库所有者执行。示例仅限已启用 #101 的 DEMO，正式库另行批准并将绑定检查改为 `live`。禁止执行 init 或改写绑定。
 
 ```sql
 \set ON_ERROR_STOP on
 BEGIN;
+SET LOCAL lock_timeout = '5s';
+LOCK TABLE public.kg_node, public.kg_edge, public.kg_ai_access, public.kg_ai_withheld,
+           public.kg_ai_scope, public.kg_ai_edge_access IN SHARE ROW EXCLUSIVE MODE;
+DO $$ BEGIN
+    IF (SELECT array_agg(scope) FROM public.kg_ai_binding) IS DISTINCT FROM ARRAY['demo']::text[]
+    THEN RAISE EXCEPTION 'Wrong scope'; END IF;
+END $$;
+CREATE TEMP TABLE before_nodes ON COMMIT DROP AS TABLE public.kg_ai_source;
+CREATE TEMP TABLE before_links ON COMMIT DROP AS TABLE public.kg_ai_link;
+\i db/ai_search.sql
+\i db/ai_sharing.sql
+DO $$ BEGIN
+    IF EXISTS (TABLE before_nodes EXCEPT TABLE public.kg_ai_source)
+       OR EXISTS (TABLE public.kg_ai_source EXCEPT TABLE before_nodes)
+       OR EXISTS (TABLE before_links EXCEPT TABLE public.kg_ai_link)
+       OR EXISTS (TABLE public.kg_ai_link EXCEPT TABLE before_links)
+    THEN RAISE EXCEPTION 'Visible knowledge changed'; END IF;
+END $$;
+COMMIT;
+```
+
+两份 SQL 须按顺序在同一事务执行。保留已有角色授权，不授予服务账号 `kg_ai_screen` 和审批表的读取或写入权限。若数据库收紧了默认函数执行权限，核对使用这些视图的角色对纯文本检查函数 `kg_ai_risk(text,boolean)` 和 `kg_ai_checks(text,text,text,jsonb,boolean)` 的 EXECUTE 权限。原有审批不因教学短语规则调整而扩大。核对管理员命令行工具、Web、MCP 及 Builder 均同步更新。
+
+线上只读比对原有查询、授权和向量。使用隔离库合成数据演练修改复查、岗位审批、普通用户拒绝、独立关系、撤回与旧版本冲突。失败时事务内回滚。提交后如需退回旧程序，保留新表结构、过滤规则及独立关系授权，关闭共享管理和 MCP 修订入口，复查权限后再开放，避免旧程序误改岗位原文。
+
+### 启用与关闭
+
+先完成下方的授权迁移并核对 `kg_ai_binding` 只有目标范围一行。已有 #101 的库先按上文升级检查。备份并校验后，使用所有者在目标库单独执行下列事务，替换为该库独立且非所有者的 Web 角色。新视图含园内名称与关联，禁止授予 MCP 或索引角色。
+
+```sql
+\set ON_ERROR_STOP on
+BEGIN;
+\i db/ai_search.sql
 \i db/ai_sharing.sql
 \i db/ai_relationships.sql
 GRANT SELECT ON public.kg_ai_binding, public.kg_ai_status TO kg_web;
@@ -71,6 +125,8 @@ DO $$ BEGIN
     THEN RAISE EXCEPTION 'Wrong scope'; END IF;
 END $$;
 CREATE TEMP TABLE before_links ON COMMIT DROP AS SELECT * FROM public.kg_ai_link;
+\i db/ai_search.sql
+\i db/ai_sharing.sql
 \i db/ai_relationships.sql
 GRANT SELECT ON public.kg_ai_edge_status TO kg_web;
 GRANT EXECUTE ON FUNCTION public.kg_ai_share_edges(text,text,jsonb) TO kg_web;
