@@ -244,7 +244,7 @@ def create_app():
         if sharing_enabled():
             flag += ' data-sharing="true"'
             if models and model_scope == search_scope() and manages_sharing(account):
-                flag += ' data-models="true"'
+                flag += ' data-models="true"' if account == "OWNER" else ' data-models="verify"'
         if drafts_enabled():
             flag += ' data-reviews="true"'
         return builder.replace('data-cloud="true"', f'data-cloud="true" data-account="{account}"{flag}', 1)

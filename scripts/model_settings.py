@@ -31,7 +31,7 @@ class ModelSettings:
             self.cipher = None
 
     def read(self, conn):
-        if not self.cipher or not self.endpoints or not all(map(approved_base, self.endpoints)):
+        if not self.cipher or not all(map(approved_base, self.endpoints)):
             abort(503)
         row = conn.execute("""SELECT revision::text,sealed FROM public.kg_model_settings
                               JOIN public.kg_ai_binding USING(scope) WHERE scope=%s""", (self.scope,)).fetchone()

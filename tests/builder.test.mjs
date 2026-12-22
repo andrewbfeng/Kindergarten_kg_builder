@@ -1882,9 +1882,10 @@ test('model settings on mobile keep keys transient and require a separate review
     const page = await browser.newPage({viewport:{width:360,height:760}});
     page.setDefaultTimeout(3000);
     const html = await readFile(join(ROOT,'builder/index.html'),'utf8');
-    const flags = '<body data-cloud="true" data-account="DEMO" data-models="true" data-sharing="true">';
+    const flags = '<body data-cloud="true" data-account="DEMO" data-models="verify" data-sharing="true">';
     await page.route('https://kg.test/',r=>r.fulfill({contentType:'text/html',body:html.replace('<body>',flags)}));
     await page.route('**/api/graph',r=>r.fulfill({json:{version:'1',graph:{nodes:[],edges:[]}}}));
+    await page.route('**/api/ai-sharing',r=>r.fulfill({json:{manage:true,edges:[],nodes:[]}}));
     const state={revision:'v1',endpoints:['https://review.test/v1','https://new.test/v1'],models:[],
       review:{enabled:false,model_id:'',policy:'standard'}};
     const requests=[],prompts=[];
@@ -1892,6 +1893,7 @@ test('model settings on mobile keep keys transient and require a separate review
     await page.route('**/api/model-settings',r=>{
       const body=r.request().postDataJSON();
       requests.push(body);
+      if(body.key!=='dummy-code') return r.fulfill({status:403});
       if(body.action==='test') return r.fulfill({json:{ok:true}});
       if(body.action==='save'){
         const {model,base_url,provider}=body.profile;
@@ -1903,10 +1905,19 @@ test('model settings on mobile keep keys transient and require a separate review
       return r.fulfill({json:state});
     });
     await page.goto('https://kg.test/');
-    await page.click('#models-open');
+    await page.click('#sharing-open');
+    await page.locator('#sharing-key').waitFor();
+    assert.ok(await page.isHidden('#models-open'));
+    assert.ok(await page.isHidden('#models-unlock'));
     assert.equal(requests.length,0);
-    await page.fill('#models-code','dummy-code');
+    await page.fill('#sharing-key','wrong');
     await page.click('#models-unlock');
+    await page.locator('#sharing-status:has-text("未获授权")').waitFor();
+    assert.doesNotMatch(await page.locator('body').innerText(), /系统设置|AI 模型配置|AI 审核设置/);
+    assert.equal(requests.shift().key,'wrong');
+    await page.fill('#sharing-key','dummy-code');
+    await page.click('#models-unlock');
+    await page.getByRole('heading',{name:'系统设置'}).waitFor();
     await page.fill('#models-provider','校内服务');
     await page.fill('#models-name','demo-model');
     await page.fill('#models-secret','demo-only-secret');
@@ -1933,9 +1944,38 @@ test('model settings on mobile keep keys transient and require a separate review
     assert.ok(prompts.some(p=>p.includes('https://review.test/v1')));
     assert.doesNotMatch(prompts.join(''),/demo-only-secret|dummy-code/);
     await page.click('#models-close');
-    await page.click('#models-open');
-    assert.equal(await page.inputValue('#models-code'),'');
+    await page.locator('#models-dialog').waitFor({state:'hidden'});
+    assert.equal(await page.inputValue('#sharing-key'),'');
+    assert.ok(await page.isHidden('#models-unlock'));
+    await page.waitForFunction(()=>document.getElementById('models-profiles').options.length===0);
+    assert.equal(await page.isChecked('#models-enabled'),false);
+    assert.equal(await page.inputValue('#models-policy'),'standard');
+    assert.doesNotMatch(await page.locator('body').innerText(), /系统设置|AI 模型配置|AI 审核设置/);
     assert.equal(await page.inputValue('#models-secret'),'');
     assert.doesNotMatch(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage])),/demo-only-secret|dummy-code/);
+  } finally { await browser.close(); }
+});
+
+
+test('owner sees settings without an approved service but cannot use a model', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(3000);
+    const html = await readFile(join(ROOT,'builder/index.html'),'utf8');
+    const flags = '<body data-cloud="true" data-account="OWNER" data-models="true" data-sharing="true">';
+    await page.route('https://kg.test/',r=>r.fulfill({contentType:'text/html',body:html.replace('<body>',flags)}));
+    await page.route('**/api/graph',r=>r.fulfill({json:{version:'1',graph:{nodes:[],edges:[]}}}));
+    await page.route('**/api/model-settings',r=>r.fulfill({json:{revision:'v1',endpoints:[],models:[],
+      review:{enabled:false,model_id:'',policy:'standard'}}}));
+    await page.goto('https://kg.test/');
+    await page.click('#models-open');
+    await page.locator('#models-profile').waitFor();
+    assert.match(await page.innerText('#models-dialog'),/暂无获准/);
+    for (const id of ['secret','test','save']) assert.ok(await page.isDisabled('#models-'+id));
+    await page.click('#models-policy-tab');
+    assert.ok(await page.isDisabled('#models-enabled'));
+    assert.ok(await page.isDisabled('#models-apply'));
+    assert.ok(await page.isHidden('#models-unlock'));
   } finally { await browser.close(); }
 });
