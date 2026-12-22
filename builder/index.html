@@ -322,16 +322,13 @@
       <button id="sharing-health">知识库健康检查</button>
       <select id="sharing-mode" aria-label="操作"><option value="agent">授权 AI</option><option value="internal">撤回共享</option></select>
       <input id="sharing-key" type="password" aria-label="DEMO 独立管理码" placeholder="独立管理码" autocomplete="off">
+      <button id="models-unlock" hidden>管理员验证</button>
       <button class="primary" id="sharing-apply" disabled>确认</button>
     </footer>
   </div>
 </dialog>
 <dialog id="models-dialog" aria-labelledby="models-title">
   <div class="models-row"><h2 id="models-title">系统设置</h2><button id="models-close" autofocus>关闭</button></div>
-  <div id="models-lock" hidden>
-    <label>DEMO 独立管理码<input type="password" id="models-code" autocomplete="off"></label>
-    <button id="models-unlock" class="primary">进入设置</button>
-  </div>
   <div id="models-content" hidden>
     <nav class="models-row">
       <button id="models-profile-tab" class="on">AI 模型配置</button>
@@ -1448,7 +1445,7 @@ searchInput.oninput = () => { searchTerm = searchInput.value.trim(); refreshSear
 let openSharing;
 function setupModels() {
   const ui = id => document.getElementById('models-' + id);
-  const dialog = ui('dialog'), code = ui('code'), secret = ui('secret'), status = ui('status');
+  const dialog = ui('dialog'), secret = ui('secret'), status = ui('status');
   const list = ui('profiles'), url = ui('url'), selected = ui('selected'), enabled = ui('enabled');
   let state, auth, pending;
   const current = () => state.models.find(m => m.id === list.value);
@@ -1463,10 +1460,13 @@ function setupModels() {
   }
   function validate() {
     const keep = current()?.base_url === url.value;
+    secret.disabled = !url.value;
     ui('save').disabled = ui('test').disabled = !url.value || !ui('provider').value.trim()
       || !ui('name').value.trim() || (!keep && !secret.value);
     secret.placeholder = keep ? '已加密保存，留空保留原密钥' : '请输入该服务的密钥';
-    ui('help').textContent = '使用 OpenAI 兼容接口。测试仅发送合成样例。'
+    ui('help').textContent = !state.endpoints.length
+      ? '暂无获准的模型服务地址。请联系部署管理员添加地址，当前仅支持人工复核。'
+      : '使用 OpenAI 兼容接口。测试仅发送合成样例。'
       + (current()?.id === state.review.model_id && state.review.enabled ? '修改当前模型将关闭审核，需重新启用。' : '');
   }
   function edit() {
@@ -1474,7 +1474,7 @@ function setupModels() {
     ui('delete').hidden = !m;
     ui('provider').value = m?.provider || '';
     ui('name').value = m?.model || '';
-    url.value = m?.base_url || state.endpoints[0];
+    url.value = m?.base_url || state.endpoints[0] || '';
     secret.value = '';
     status.textContent = '';
     validate();
@@ -1482,7 +1482,7 @@ function setupModels() {
   function render(data, action) {
     const id = action === 'save' && !list.value ? data.models.at(-1).id : list.value;
     state = data;
-    ui('lock').hidden = true;
+    ui('title').textContent = '系统设置';
     ui('content').hidden = false;
     const options = () => state.models.map(m => new Option(m.provider + ' · ' + m.model,m.id));
     list.replaceChildren(new Option('＋ 新增模型',''),...options());
@@ -1491,6 +1491,7 @@ function setupModels() {
     selected.replaceChildren(new Option('请选择模型',''),...options());
     selected.value = state.review.model_id;
     enabled.checked = state.review.enabled;
+    enabled.disabled = ui('apply').disabled = !state.endpoints.length && !enabled.checked;
     ui('policy').value = state.review.policy;
     edit();
     status.textContent = action === 'review' ? (enabled.checked ? '已启用 AI 辅助审核。' : '已关闭 AI 辅助审核。')
@@ -1508,8 +1509,15 @@ function setupModels() {
         body:JSON.stringify({action,...auth,...params,revision:state?.revision}),signal:controller.signal});
       const data = res.ok ? await res.json() : null;
       if (pending !== controller || !dialog.open) return;
-      if (res.status===403) status.textContent = '未获授权，请核对独立管理码或重新登录。';
-      else if (res.status===409) status.textContent = '配置已变化，请关闭后重新打开。';
+      if (res.status===403 || res.status===401) {
+        if (demo) {
+          document.getElementById('sharing-status').textContent = '未获授权，请核对独立管理码或重新登录。';
+          dialog.close();
+        } else {
+          clear();
+          status.textContent = '未获授权，请重新登录。';
+        }
+      } else if (res.status===409) status.textContent = '配置已变化，请关闭后重新打开。';
       else if (res.status===400) status.textContent = '请检查服务地址、模型名称、密钥和审核选项。';
       else if (!res.ok) status.textContent = '配置服务不可用，请联系管理员核对服务配置。';
       else if (action==='test') status.textContent = data.ok ? '连接测试通过，未保存更改。' : '连接测试失败，请检查接口、模型、密钥及响应格式。';
@@ -1527,28 +1535,33 @@ function setupModels() {
   function clear() {
     pending?.abort();
     pending = state = auth = null;
-    code.value = secret.value = ui('name').value = ui('provider').value = status.textContent = '';
+    secret.value = ui('name').value = ui('provider').value = status.textContent = '';
     for (const el of [list, url, selected]) el.replaceChildren();
+    enabled.checked = false;
+    ui('policy').value = 'standard';
+    ui('help').textContent = secret.placeholder = '';
     ui('unlock').disabled = false;
     ui('content').hidden = true;
   }
-  ui('open').hidden = false;
-  ui('open').onclick = () => {
+  const entry = ui(demo ? 'unlock' : 'open');
+  entry.hidden = demo;
+  entry.onclick = () => {
     clear();
     tab(false);
-    ui('lock').hidden = !demo;
+    if (demo) {
+      const key = document.getElementById('sharing-key');
+      if (!key.value) return;
+      auth = {key:key.value};
+      key.value = '';
+      key.dispatchEvent(new Event('input'));
+      ui('title').textContent = '管理员验证';
+    }
     dialog.showModal();
-    if (demo) code.focus();
-    else send('read');
+    send('read');
   };
   ui('close').onclick = () => dialog.close();
   dialog.onclose = clear;
   window.addEventListener('pagehide',()=>{ dialog.close(); clear(); });
-  ui('unlock').onclick = () => {
-    auth = {key:code.value};
-    code.value = '';
-    send('read');
-  };
   ui('profile-tab').onclick = () => tab(false);
   ui('policy-tab').onclick = () => tab(true);
   list.onchange = edit;
@@ -1592,6 +1605,8 @@ function setupSharing() {
     apply.textContent = '确认 ' + size + ' 条';
     apply.disabled = !size || (demo && !key.value);
     health.disabled = busy || (demo && !key.value);
+    document.getElementById('models-unlock').hidden = !demo || !manage || busy || !key.value
+      || document.body.dataset.models !== 'verify';
     for (const button of list.querySelectorAll('[data-privacy]'))
       button.disabled = busy || (demo && !key.value);
     for (const button of list.querySelectorAll('[data-role]'))
@@ -2363,7 +2378,8 @@ document.getElementById('app-version').textContent = 'v' + APP_VERSION;
 setGraphActionsDisabled(cloud);
 if (cloud) {
   if (document.body.dataset.mcp === 'true') setupMcpToken();
-  if (document.body.dataset.models === 'true') setupModels();
+  if ((account === 'OWNER' && document.body.dataset.models === 'true') ||
+      (demo && document.body.dataset.models === 'verify')) setupModels();
   if (document.body.dataset.sharing === 'true') setupSharing();
   if (document.body.dataset.reviews === 'true') setupReviews();
   document.getElementById('account').textContent = demo ? '演示图谱 · Demo' : '正式图谱 · ' + (account === 'OWNER' ? '管理员' : '教师 ' + account);

@@ -149,6 +149,9 @@ def test_demo_requires_management_key_even_for_read_and_test(school, monkeypatch
     demo_app = webapp.create_app()
     assert login(demo_app,"OWNER").post(SETTINGS, json={"action":"read"}).status_code == 404
     client = login(demo_app,"DEMO")
+    html = client.get("/").text
+    assert 'data-models="true"' not in html
+    assert 'data-models="verify"' in html
     for action in ("read","test","save","review","delete"):
         assert client.post(SETTINGS, json={"action":action,"key":"wrong"}).status_code == 403
     state = client.post(SETTINGS, json={"action":"read","key":code}).json
@@ -187,3 +190,24 @@ def test_web_role_can_update_only_sealed_config(settings):
         state = store.read(db)
         new = store.update(db, state, change(state,profile=MODEL))
         assert new == store.public(store.read(db))
+
+
+def test_no_approved_service_still_allows_admin_to_view_settings(settings, monkeypatch):
+    monkeypatch.delenv("KG_MODEL_ALLOWED_URLS")
+    monkeypatch.setattr(webapp.PrivacyReviewer, "assess", lambda *_: pytest.fail("unexpected model call"))
+    site = webapp.create_app()
+    owner = login(site, "OWNER")
+    assert 'data-models="true"' in owner.get("/").text
+    result = owner.post(SETTINGS, json={"action":"read"})
+    assert result.status_code == 200
+    state = result.json
+    assert state["endpoints"] == [] and state["models"] == [] and state["review"] == OFF
+    assert not owner.get(API).json["model_enabled"]
+    for action in ("test", "save"):
+        assert owner.post(SETTINGS, json=change(state, action, profile=MODEL)).status_code == 400
+    assert owner.post(SETTINGS, json=change(state, "review", review=dict(OFF, enabled=True))).status_code == 400
+    for account in ("T01", "T03"):
+        teacher = login(site, account)
+        assert 'data-models=' not in teacher.get("/").text
+        for action in ("read", "test", "save", "delete", "review"):
+            assert teacher.post(SETTINGS, json={"action":action}).status_code == 403

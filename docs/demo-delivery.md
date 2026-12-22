@@ -58,6 +58,12 @@ MCP 保留 `InaccessiblePaths=/srv/example-demo` 及所有原有私有目录限�
 5. 在 root 专用目录 /etc/kg-delivery（0700）以 0600 保存 github 和 mcp 两个文件。前者为仅此仓库的细粒度只读令牌（Contents、Actions、Attestations 读取及默认 Metadata），后者为已有的 DEMO MCP Bearer 值。用本机安全输入或安全存储传输，禁止粘贴到聊天、命令参数、仓库和日志。令牌轮换后同步更新。没有可用令牌则停止。不要使用正式令牌。
 6. 将 delivery.service 和 delivery.timer 转存为 /etc/systemd/system/kg-delivery@.service 与 kg-delivery.timer。替换所有 example 路径、虚拟环境和两个 MCP 单元名（无 .service 后缀），校验 ReadWritePaths 和 ReadOnlyPaths。需要指定一个已授权、可唯一检索的案例时在 %i 后加 --case 和本机 ID。首次保持 timer 禁用。
 
+## 从 #108 开放管理员设置
+
+本次修改了受保护的 scripts/model_settings.py。暂停轮询，校验备份和两库隔离，人工更新 DEMO 签名基线。若 #108 仅升级了程序，按[系统设置手册](model-settings.md)在 DEMO 安装独立设置表，核对 Web 最小权限并为该环境安全生成、保管独立主密钥。已安装的环境复用原密钥。设置 KG_MODEL_SETTINGS_SCOPE=demo，尚未批准服务地址时留空 KG_MODEL_ALLOWED_URLS，保持审核关闭，不新增审核记录函数权限，不录入模型密钥。
+
+只读验证 DEMO 顶栏不显示设置，AI 共享中验证独立管理码后可查看设置，关闭后重新锁定。未获批时验证无法调用模型。核对正式环境、授权、图谱和共享模型未变。check 和 plan 通过再 accept。失败时先关闭网页配置开关，再配对回退程序及基线，保留设置表和独立密钥。
+
 ## 从 #106 升级系统设置
 
 新增包文件、Web 依赖和数据库表。暂停轮询，核对无 pending，验证备份与原基线。按[系统设置手册](model-settings.md)在 DEMO 单独安装。使用同一合并提交的 Web 依赖、数据库脚本、demo_gate.py、bundle.py、demo_ops.py 和签名包。新包增加受保护的 scripts/model_settings.py，禁止混用新旧验包程序。升级前保存原运维文件和虚拟环境，失败时配对回退。自动包不含数据库迁移和运维脚本。
