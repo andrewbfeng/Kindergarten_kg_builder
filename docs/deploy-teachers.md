@@ -12,6 +12,10 @@
 会话有效期为 12 小时。个人电脑上的旧版、GitHub Pages 和离线文件各自保留原数据。
 云端初始图谱为空。不要录入幼儿姓名、照片、健康信息或其他个人信息。
 
+## AI 模型管理
+
+管理员启用[系统设置](model-settings.md)后可维护模型、测试连接及选择隐私审核策略。
+
 ## 个人 MCP 令牌
 
 启用后，从「连接 AI 助手」或旧版「MCP 令牌」进入[个人令牌管理](mcp.md#申请与管理个人令牌)。网站账号停用、访问码泄漏或重新分配时，务必同时[撤销对应令牌](mcp.md#停用与恢复)。恢复备份时不要重新启用已撤销令牌。
@@ -31,7 +35,7 @@
 - 源仓库中的 Compose 服务负责 PostgreSQL，见 [数据库说明](deploy-tencent.md)。
   网站使用受限角色 kg_web，只能查询本体、读写节点和关系。数据库只监听本机。
 - 运行目录为 /opt/kg-web/app，依赖在 /opt/kg-web/venv，服务为 kg-web.service。
-  部署使用 builder/index.html、web/login.html、scripts/kg.py、scripts/webapp.py、scripts/service_guard.py、scripts/reviews.py、scripts/search_service.py 和 ontology/ontology.json。
+  部署使用 builder/index.html、web/login.html、scripts/kg.py、scripts/webapp.py、scripts/model_settings.py、scripts/service_guard.py、scripts/reviews.py、scripts/search_service.py 和 ontology/ontology.json。
   更新这些文件后重启 kg-web。仅在源仓库执行 git pull 不会改变正在运行的网站。
 - /etc/kg-web.env 仅限 root 读取，包含 KG_DSN、PGPASSWORD、KG_WEB_SECRET 和
   KG_TEACHER_HASH（原管理员码哈希）、KG_DEMO_DSN（演示库连接）及 KG_ACCESS_HASHES。

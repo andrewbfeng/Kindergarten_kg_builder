@@ -24,15 +24,17 @@ FILES = ("builder/index.html", "web/login.html", "db/schema.sql", "ontology/onto
 
 
 def program_files(root):
-    # Pre-review releases predate these two imports. They must remain restorable.
+    # Older releases predate some Web imports. They must remain restorable.
     web = root / "scripts/webapp.py"
     if web.resolve() != web or not web.is_file():
         raise ValueError("Invalid webapp file")
     source = web.read_text()
     if (root / "manifest.json").is_file():
         from bundle import NAMES
+        if "from model_settings import" not in source:
+            return tuple(n for n in NAMES if n != "scripts/model_settings.py")
         return NAMES
-    return FILES + tuple(f"scripts/{module}.py" for module in ("reviews", "service_guard")
+    return FILES + tuple(f"scripts/{module}.py" for module in ("reviews", "service_guard", "model_settings")
                          if f"from {module} import" in source)
 
 
