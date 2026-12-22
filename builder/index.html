@@ -148,9 +148,13 @@
   #sharing-list input[type=checkbox] { flex:0 0 17px; height:17px; margin:0; accent-color:var(--accent) }
   #sharing-list article:has(:checked) { background:#f0f5fc }
   #sharing-status { margin-right:auto; color:#205ebd; font-size:13px }
-  #health-dialog { width:min(540px,94vw); max-height:90dvh; padding:20px; border:0; border-radius:14px; color:var(--text); line-height:1.65 }
-  #health-dialog::backdrop { background:#14263b66 }
-  #health-dialog h2 { margin:0 0 10px; font-size:19px }
+  #privacy-dialog, #health-dialog { width:min(540px,94vw); max-height:90dvh; padding:20px; border:0; border-radius:14px; color:var(--text); line-height:1.65 }
+  #privacy-dialog::backdrop, #health-dialog::backdrop { background:#14263b66 }
+  #privacy-dialog h2, #health-dialog h2 { margin:0 0 10px; font-size:19px }
+  #privacy-dialog form { float:right }
+  #privacy-fields { white-space:pre-wrap; overflow-wrap:anywhere; padding:12px; border-radius:8px; background:var(--bg) }
+  #privacy-hint { color:#744116; background:#fff8ec; padding:10px; border-radius:8px }
+  #privacy-dialog footer { display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end }
   #health-dialog button { float:right }
   #health-counts { display:grid; grid-template-columns:repeat(auto-fit,minmax(128px,1fr)); gap:6px }
   #health-counts span { padding:8px; background:#eff5ff; color:#214f96; border-radius:6px; font-weight:600 }
@@ -308,6 +312,17 @@
       <button class="primary" id="sharing-apply" disabled>确认</button>
     </footer>
   </div>
+</dialog>
+<dialog id="privacy-dialog" aria-labelledby="privacy-title">
+  <form method="dialog"><button autofocus>关闭</button></form>
+  <h2 id="privacy-title">复核共享资料</h2>
+  <div id="privacy-fields"></div>
+  <p id="privacy-hint" role="status"></p>
+  <p>请核对 ID、共享字段和关联能否识别个人。有疑问请关闭，资料仍留在园内。</p>
+  <footer>
+    <button id="privacy-assess" hidden>请 AI 辅助审核</button>
+    <button id="privacy-grant" class="primary" disabled>已核实脱敏，授权此条</button>
+  </footer>
 </dialog>
 <dialog id="health-dialog" aria-labelledby="health-title">
   <form method="dialog"><button autofocus>关闭</button></form>
@@ -1392,7 +1407,7 @@ function setupSharing() {
   const health = ui('health'), report = document.getElementById('health-dialog');
   key.hidden = !demo;
   const kind = ui('kind');
-  let nodes = new Map(), edges = new Map(), busy = false, manage = false;
+  let nodes = new Map(), edges = new Map(), busy = false, manage = false, modelEnabled = false;
   const checked = () => [...list.querySelectorAll('input:checked')].map(box =>
     (kind.value === 'edges' ? edges : nodes).get(box.value));
   function count() {
@@ -1400,6 +1415,8 @@ function setupSharing() {
     apply.textContent = '确认 ' + size + ' 条';
     apply.disabled = !size || (demo && !key.value);
     health.disabled = busy || (demo && !key.value);
+    for (const button of list.querySelectorAll('[data-privacy]'))
+      button.disabled = busy || (demo && !key.value);
     for (const button of list.querySelectorAll('[data-role]'))
       button.disabled = busy || (demo && !key.value) || !button.previousElementSibling.value;
     const total = list.querySelectorAll('input').length;
@@ -1511,7 +1528,8 @@ function setupSharing() {
   const advice = {
     contact:'疑似个人信息或联系方式，请删除可识别信息。',
     link:'检测到网址或邮箱标记，请核对外发字段。',
-    person:'疑似带姓名的称呼，请改成不指向个人的表述。',
+    person:'疑似带姓名的称呼。泛称和匿名代号可由管理员核实，无需改写原话。',
+    privacy:'已发起隐私审核，请管理员逐条核实。',
     length:'名称与共享正文合计超过 4096 个字符，请精简或分次记录。',
     format:'字段格式异常，请核对文本或列表，必要时联系管理员。',
     empty:'请填写名称。',
@@ -1525,11 +1543,14 @@ function setupSharing() {
     && !['id','node'].includes(check.field);
   function diagnostics(n, spec) {
     if (n.shared_role) return `<p>AI 可见岗位 · ${esc(n.shared_role)}（原名和属性仅园内可见）</p>`;
-    if (!n.checks?.length) return '';
+    const review = manage && mode.value === 'agent' && (n.manual_review || (modelEnabled && n.status === 'internal'))
+      ? `<button data-privacy="${esc(n.id)}">${n.manual_review ? '逐条复核' : '隐私审核'}</button>` : '';
+    if (!n.checks?.length) return review;
     const fieldName = field => spec.properties.find(p => p.key === field)?.zh ||
       ({id:'节点 ID',body:'合并文本',node:'资料'}[field] || '资料');
     const messages = n.checks.map(c =>
       `<p>${esc(fieldName(c.field))} · ${esc(advice[c.code] || '请联系管理员核对。')}</p>`);
+    if (review) messages.push(review);
     if (n.checks.some(editable))
       messages.push(`<button data-fix="${esc(n.id)}">前往修改</button><button data-recheck>重新检查</button>`);
     if (manage && mode.value === 'agent' && n.role_options?.length) {
@@ -1541,9 +1562,72 @@ function setupSharing() {
     }
     return `<div class="checks-note">${messages.join('')}</div>`;
   }
+  function reviewPrivacy(node) {
+    const panel = document.getElementById('privacy-dialog');
+    const assess = document.getElementById('privacy-assess'), grant = document.getElementById('privacy-grant');
+    const preview = document.getElementById('privacy-fields'), hint = document.getElementById('privacy-hint');
+    const notes = {
+      pending:'尚未收到模型结果。可重新检查或直接人工复核。',
+      clear:'模型未发现明显风险。仍需人工核对脱敏情况。',
+      identity:'可能出现真实姓名。请核对人物称呼，必要时改用匿名代号。',
+      context:'上下文可能识别个人。请核实地点、身份、事件和关联组合，必要时概括或删减。',
+      uncertain:'模型无法确定。请逐项核实，存疑时保留在园内。',
+      unavailable:'模型暂不可用。请改为人工复核，存疑时保留在园内。'
+    };
+    let current = node, refresh = false;
+    const auth = demo ? {key:key.value} : {};
+    key.value = '';
+    count();
+    panel.onclose = () => {
+      assess.onclick = grant.onclick = null;
+      preview.textContent = hint.textContent = '';
+      if (refresh && dialog.open) load(filter.value);
+    };
+    panel.showModal();
+    async function inspect(check) {
+      const ai = check === 'privacy';
+      if (ai && !confirm('将名称、类型和下列共享字段发送到管理员配置的审核模型。此条将转为单独复核，模型不能授权。确认发送？')) return;
+      refresh ||= ai;
+      grant.disabled = assess.disabled = true;
+      hint.textContent = ai ? '正在请求模型建议…' : '正在读取待共享字段…';
+      try {
+        const res = await fetch('/api/ai-sharing', {method:'POST', headers:{...accountHeaders,'Content-Type':'application/json'},
+          body:JSON.stringify({check,id:current.id,revision:current.revision,...auth}), signal:AbortSignal.timeout(40000)});
+        const result = res.ok ? await res.json() : null;
+        if (!panel.open || panel.onclose !== cleanup) return;
+        if (!result) {
+          refresh = res.status === 409 || refresh;
+          hint.textContent = res.status === 403 ? '请关闭后核对管理码或账号。' : '无法核实当前版本，请关闭并刷新后重试。';
+          return;
+        }
+        current = result;
+        const spec = LABELS[current.label];
+        preview.textContent = [current.name, current.id + ' · ' + spec.zh + (current.subtype ? ' · ' + current.subtype : ''),
+          ...Object.entries(current.fields).map(([k,v]) =>
+            (spec.properties.find(p => p.key === k)?.zh || k) + '　' + (Array.isArray(v) ? v.join('、') : v))].join('\n');
+        hint.textContent = notes[current.hint] || (current.model_enabled ? '可请模型辅助检查，也可直接人工核对。' : '模型未启用，请人工核对。');
+        assess.hidden = !current.model_enabled;
+        grant.disabled = assess.disabled = false;
+      } catch {
+        if (panel.onclose === cleanup) hint.textContent = '无法确认版本，请关闭并刷新后重新复核。';
+      }
+    }
+    const cleanup = panel.onclose;
+    assess.hidden = true;
+    assess.onclick = () => inspect('privacy');
+    grant.onclick = () => {
+      if (!confirm('确认已核实脱敏，允许本库所有有效令牌查询此条资料？关系仍需单独授权。')) return;
+      const {id,revision} = current;
+      refresh = false;
+      panel.close();
+      load(filter.value, {audience:current.hint || node.manual_review ? 'reviewed' : 'agent',nodes:[{id,revision}],...auth});
+    };
+    inspect('preview');
+  }
   list.onclick = event => {
     const button = event.target.closest('button');
     if (!button || busy) return;
+    if (button.dataset.privacy) return reviewPrivacy(nodes.get(button.dataset.privacy));
     if (button.hasAttribute('data-recheck')) return load(filter.value);
     const {fix,role} = button.dataset;
     if (fix) {
@@ -1600,9 +1684,9 @@ function setupSharing() {
       const eligible = mode.value === 'agent' ? n.status === 'internal' : n.audience !== 'internal';
       const box = manage && eligible ? `<input type="checkbox" value="${esc(n.id)}" aria-label="选择${esc(n.name)}">` : '';
       return `<article><div>${box}<small>${esc(spec.zh)}</small><b>${esc(n.name)}</b>
-        <span data-state="${esc(n.status)}">${states[n.status]}${n.audience === 'public' ? ' · 可公开' : ''}</span></div>
+        <span data-state="${n.manual_review ? 'manual' : esc(n.status)}">${n.manual_review ? '待人工复核' : states[n.status]}${n.audience === 'public' ? ' · 可公开' : ''}</span></div>
         ${diagnostics(n,spec)}
-        <details><summary>${n.fields ? '共享字段' : '禁止共享'} · ${links.length} 条关联</summary>
+        <details><summary>${n.fields ? '共享字段' : n.manual_review ? '待复核资料' : '禁止共享'} · ${links.length} 条关联</summary>
         <section>${esc(n.id)} · ${esc(n.label)} ${esc(n.subtype)}${fields.join('')}${links.join('')}</section></details></article>`;
     }).join('') || '<article>没有符合条件的已发布知识。</article>';
     list.scrollTop = 0;
@@ -1630,6 +1714,7 @@ function setupSharing() {
       if (!res.ok) throw Error();
       const data = await res.json();
       manage = data.manage;
+      modelEnabled = data.model_enabled;
       nodes = new Map(data.nodes.map(n => [n.id,n]));
       edges = new Map((data.edges || []).map(e => [e.id,e]));
       kind.hidden = ui('guide').hidden = !data.edges;

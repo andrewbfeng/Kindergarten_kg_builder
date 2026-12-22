@@ -148,3 +148,167 @@ def test_mismatched_grant_hides_preview_and_cannot_be_reapproved(app):
     assert row["checks"] == [{"code": "scope", "field": "node"}]
     assert row["fields"] is None and row["status"] == "restricted"
     assert owner.post(API, json=batch([row])).status_code == 409
+
+
+def inspect_node(node, check="preview", **extra):
+    return {"check": check, "id": node["id"], "revision": node["revision"], **extra}
+
+
+def test_person_warning_allows_only_individual_versioned_review(upgraded):
+    import ai_access
+    owner = login(upgraded, "OWNER")
+    teacher = login(upgraded, "T01")
+    token = issue(teacher)
+    with kg.connect() as db:
+        activity(db, "show", "幼儿A建议每个小朋友都画一幅画。", dialogue="园内原话")
+        activity(db, "other", "请小朋友展示作品")
+        activity(db, "mixed", "每个小朋友", question="138 0000 0000")
+        activity(db, "legacy", "每个小朋友")
+        db.execute("UPDATE kg_ai_access SET audience='agent',scope='live',teaching_reviewed=true WHERE id='legacy'")
+        db.execute((ROOT / "db/ai_search.sql").read_text())
+        db.execute((ROOT / "db/ai_sharing.sql").read_text())
+        assert not db.execute("SELECT 1 FROM kg_ai_current WHERE id='legacy'").fetchone()
+        assert not any(n['eligible'] for n in ai_access.snapshot(db, "live") if n["id"] == "show")
+    data = rows(owner)
+    node = data["show"]
+    assert node["manual_review"] and node["fields"] is None
+    assert "画一幅" not in str(rows(teacher))
+    assert teacher.post(API, json=inspect_node(node)).status_code == 403
+    preview = owner.post(API, json=inspect_node(node)).json
+    assert preview["fields"] == {"content": "幼儿A建议每个小朋友都画一幅画。"}
+    assert "园内原话" not in str(preview)
+    assert not preview["model_enabled"]
+    assert owner.post(API, json=inspect_node(node, "privacy")).status_code == 409
+    assert mcp(token, "get_node", node_id="show")["isError"]
+    assert owner.post(API, json=batch([node])).status_code == 409
+    assert owner.post(API, json=batch([node, data["other"]], "reviewed")).status_code == 400
+    for key in ("mixed", "legacy"):
+        assert not data[key]["manual_review"]
+        assert owner.post(API, json=inspect_node(data[key])).status_code == 409
+        assert owner.post(API, json=batch([data[key]], "reviewed")).status_code == 409
+    assert owner.post(API, json=batch([node], "reviewed")).json == {"changed": 1}
+    assert not mcp(token, "get_node", node_id="show")["isError"]
+    with kg.connect() as db:
+        assert not next(n for n in ai_access.snapshot(db, "live") if n["id"] == "show")["eligible"]
+    assert owner.post(API, json=batch([rows(owner)["show"]], "internal")).status_code == 200
+    again = rows(owner)["show"]
+    assert again["manual_review"] and again["revision"] != node["revision"]
+    assert owner.post(API, json=batch([again], "reviewed")).status_code == 200
+    with kg.connect() as db:
+        db.execute("UPDATE kg_node SET name='新展示' WHERE id='show'")
+    assert mcp(token, "get_node", node_id="show")["isError"]
+    assert owner.post(API, json=batch([again], "reviewed")).status_code == 409
+    assert owner.post(API, json=inspect_node(again)).status_code == 409
+
+
+def test_optional_model_uses_projection_only_and_never_grants(upgraded, monkeypatch):
+    import json
+    import http.client
+    import webapp
+
+    calls = []
+    class Connection:
+        def __init__(self, host, timeout):
+            assert host == 'review.test' and timeout == 7
+
+        def request(self, method, path, body, headers):
+            assert (method, path) == ("POST", "/v1/chat/completions")
+            assert headers["Authorization"] == "Bearer private-key"
+            payload = json.loads(body)
+            assert payload["model"] == "test-model"
+            calls.append(json.loads(payload["messages"][-1]["content"]))
+
+        def getresponse(self):
+            return self
+
+        status = 200
+
+        def read(self, limit):
+            assert limit < 100000
+            return json.dumps({"choices":[{"message":{"content":'{"risk":"identity"}'}}]}).encode()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(http.client, "HTTPSConnection", Connection)
+    for key, val in dict(BASE_URL="https://review.test/v1/", API_KEY="private-key",
+                         MODEL="test-model", TIMEOUT="7").items():
+        monkeypatch.setenv("KG_AI_REVIEW_" + key, val)
+    with kg.connect() as db:
+        activity(db, "lesson", "观察记录", dialogue="机密", photos=["园内"])
+        activity(db, "hard", "电话", dialogue="机密")
+        activity(db, "other", "每个小朋友")
+        activity(db, "later", "合作")
+        human(db)
+    for enabled, url in [("false", "https://review.test/v1"), ("true", "http://review.test/v1"),
+                         ("true", "https://user:pass@review.test/v1")]:
+        monkeypatch.setenv("KG_AI_REVIEW_ENABLED", enabled)
+        monkeypatch.setenv("KG_AI_REVIEW_BASE_URL", url)
+        user = login(webapp.create_app(), "OWNER")
+        assert user.post(API, json=inspect_node(rows(user)["other"], "privacy")).status_code == 409
+    monkeypatch.setenv("KG_AI_REVIEW_BASE_URL", "https://review.test/v1/")
+    app = webapp.create_app()
+    owner = login(app, "OWNER")
+    data = rows(owner)
+    lesson = data["lesson"]
+    req = inspect_node(lesson, "privacy")
+    assert login(app, "T01").post(API, json=req).status_code == 403
+    assert owner.post(API, json=dict(req, fields={})).status_code == 400
+    for key in ("hard", "rs-helper"):
+        assert owner.post(API, json=inspect_node(data[key], "privacy")).status_code == 409
+    assert not calls
+    result = owner.post(API, json=req)
+    assert result.status_code == 200 and result.json["hint"] == "identity"
+    assert "private-key" not in result.text and "机密" not in result.text
+    assert calls == [dict(name="观察", label="Activity", subtype=None, fields={"content":"观察记录"})]
+    reviewed = rows(owner)["lesson"]
+    assert reviewed["manual_review"] and reviewed["audience"] == "internal"
+    assert owner.post(API, json=req).status_code == 409 and len(calls) == 1
+    assert owner.post(API, json=batch([reviewed])).status_code == 409
+    assert owner.post(API, json=inspect_node(reviewed)).json["hint"] == "identity"
+    assert owner.post(API, json=batch([reviewed], "reviewed")).status_code == 200
+
+    for status, body in [(302, b""), (200, b"malformed"), (200, b"x"*65537),
+                         (200, json.dumps({"choices":[{"message":{"content":'{"risk":"clear","text":"private-key"}'}}]}).encode())]:
+        monkeypatch.setattr(Connection, "status", status)
+        monkeypatch.setattr(Connection, "read", lambda self, limit: body)
+        fallback = owner.post(API, json=inspect_node(rows(owner)["other"], "privacy"))
+        assert fallback.json["hint"] == "unavailable" and "private-key" not in fallback.text
+
+    def failure(self, limit):
+        raise TimeoutError("private-key")
+    monkeypatch.setattr(Connection, "read", failure)
+    fallback = owner.post(API, json=inspect_node(rows(owner)["other"], "privacy"))
+    assert fallback.json["hint"] == "unavailable" and "private-key" not in fallback.text
+    assert owner.post(API, json=batch([rows(owner)["other"]], "reviewed")).status_code == 200
+
+    def concurrent(self, limit):
+        with kg.connect() as db:
+            db.execute("UPDATE kg_node SET name='另一版' WHERE id='later'")
+        return b'{"choices":[{"message":{"content":"{\\"risk\\":\\"clear\\"}"}}]}'
+    monkeypatch.setattr(Connection, "read", concurrent)
+    assert owner.post(API, json=inspect_node(data["later"], "privacy")).status_code == 409
+    assert rows(owner)["later"]["status"] == "internal"
+
+
+def test_preview_privileges_and_scoped_grant(upgraded):
+    import pytest
+    with kg.connect() as db, db.transaction(force_rollback=True):
+        if not db.execute("SELECT rolsuper FROM pg_roles WHERE rolname=current_user").fetchone()[0]:
+            pytest.skip("needs disposable cluster administrator for SET ROLE")
+        activity(db, "demo-art", "其他小朋友")
+        db.execute("CREATE ROLE kg_preview_test NOLOGIN")
+        assert db.execute("""SELECT has_table_privilege('kg_preview_test','kg_ai_preview','SELECT'),
+                            has_function_privilege('kg_preview_test','kg_ai_note(text,text,text,text)','EXECUTE')
+                         """).fetchone() == (False, False)
+        db.execute("GRANT SELECT ON kg_ai_preview,kg_ai_status TO kg_preview_test")
+        db.execute("GRANT EXECUTE ON FUNCTION kg_ai_note(text,text,text,text),kg_ai_share(text,text,jsonb) TO kg_preview_test")
+        db.execute("SET LOCAL ROLE kg_preview_test")
+        rev, = db.execute("SELECT revision FROM kg_ai_preview WHERE id='demo-art'").fetchone()
+        assert db.execute("SELECT kg_ai_note('demo','demo-art',%s,'pending')", (rev,)).fetchone() == (None,)
+        pending, = db.execute("SELECT kg_ai_note('live','demo-art',%s,'pending')", (rev,)).fetchone()
+        assert pending and pending != rev
+        ready, = db.execute("SELECT kg_ai_note('live','demo-art',%s,'clear')", (pending,)).fetchone()
+        assert db.execute("SELECT manual_review FROM kg_ai_status WHERE id='demo-art'").fetchone() == (True,)
+        assert db.execute("SELECT kg_ai_share('live','reviewed',%s)",
+                          (Jsonb([dict(id="demo-art",revision=ready)]),)).fetchone() == (1,)

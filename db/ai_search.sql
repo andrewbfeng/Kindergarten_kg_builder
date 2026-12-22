@@ -28,6 +28,10 @@ REVOKE ALL ON public.kg_ai_access FROM PUBLIC;
 -- Old approvals cannot start serving text that only passes a newer rule.
 ALTER TABLE public.kg_ai_access ADD COLUMN IF NOT EXISTS teaching_reviewed boolean NOT NULL DEFAULT false;
 ALTER TABLE public.kg_ai_access ADD COLUMN IF NOT EXISTS role_name text;
+-- Only a new, individual decision may acknowledge a name warning.
+ALTER TABLE public.kg_ai_access ADD COLUMN IF NOT EXISTS reviewed_revision uuid;
+ALTER TABLE public.kg_ai_access ADD COLUMN IF NOT EXISTS privacy_hint text
+    CHECK (privacy_hint IN ('pending','clear','identity','context','uncertain','unavailable'));
 
 CREATE OR REPLACE FUNCTION public.kg_reset_ai_access() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
@@ -142,6 +146,13 @@ BEGIN
     RETURN issues;
 END $$;
 
+CREATE OR REPLACE FUNCTION public.kg_ai_reviewable(issues jsonb)
+RETURNS boolean LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path = pg_catalog AS $$
+    SELECT issues <> '[]' AND NOT EXISTS (
+        SELECT FROM jsonb_array_elements(issues) item WHERE coalesce(item->>'code','') NOT IN ('person','privacy')
+    )
+$$;
+
 CREATE OR REPLACE VIEW public.kg_ai_screen WITH (security_barrier=true) AS
 WITH allowed(label, keys) AS (VALUES
     ('Case', ARRAY['case_format','purpose','age_group','domain','summary_reflection','maturity']),
@@ -168,14 +179,14 @@ WITH allowed(label, keys) AS (VALUES
         WHERE f.key = ANY(a.keys)
     ) p
 ), reviewed AS (
-    SELECT p.*, a.audience, a.teaching_reviewed, a.role_name,
+    SELECT p.*, a.audience, a.teaching_reviewed, a.role_name, a.privacy_hint, a.reviewed_revision=a.revision AS acknowledged,
            CASE WHEN p.human AND p.label='Resource' AND p.subtype='Human'
                      AND p.id COLLATE "C" ~ '^rs-[a-zA-Z0-9_-]{1,125}$'
                      AND char_length(regexp_replace(p.id COLLATE "C",'[^0-9]','','g')) < 11
                 THEN ARRAY['家长志愿者','社区志愿者','讲解员','领域专家','园内教师','保健人员','工作人员']
                 ELSE ARRAY[]::text[] END AS roles
     FROM projected p JOIN public.kg_ai_access a USING (id)
-)
+), checked AS (
 -- An anonymous role is a separate projection. Never reuse its original text,
 -- private attributes or website vector, even when the original looks harmless.
 SELECT p.id,p.label,CASE WHEN p.human THEN p.role_name ELSE p.name END AS name,
@@ -188,9 +199,17 @@ SELECT p.id,p.label,CASE WHEN p.human THEN p.role_name ELSE p.name END AS name,
             WHEN p.human THEN '[{"code":"human","field":"node"}]'::jsonb
             ELSE public.kg_ai_checks(p.id,p.name,p.body,p.checked_fields,
                                      p.audience='internal' OR p.teaching_reviewed) END AS checks,
-       p.roles
+       p.roles, p.audience, p.acknowledged, p.privacy_hint
 FROM reviewed p
-LEFT JOIN public.kg_ai_withheld w USING (id);
+LEFT JOIN public.kg_ai_withheld w USING (id)
+)
+SELECT id,label,name,body,fields,subtype,
+       CASE WHEN audience='agent' AND acknowledged AND public.kg_ai_reviewable(checks)
+            THEN '[]'::jsonb
+            WHEN checks='[]' AND audience='internal' AND privacy_hint IS NOT NULL
+            THEN '[{"code":"privacy","field":"node"}]'::jsonb
+            ELSE checks END AS checks, roles
+FROM checked;
 REVOKE ALL ON public.kg_ai_screen FROM PUBLIC;
 
 CREATE OR REPLACE VIEW public.kg_ai_candidate WITH (security_barrier=true) AS
