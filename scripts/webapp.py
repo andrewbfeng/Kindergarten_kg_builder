@@ -531,13 +531,13 @@ def create_app():
                 if sharing_scope in search_service.databases():
                     report["web_search"] = "ok" if lookup(sharing_scope, "活动") is not None else "unavailable"
                 return report
-            if data.get("audience") not in ("agent", "internal", "role", "role_text", "reviewed"):
+            role = data.get("audience") in ("role", "role_text", "role_reviewed")
+            if not role and data.get("audience") not in ("agent", "internal", "reviewed"):
                 abort(400)
             if ("nodes" in data) == ("edges" in data):
                 abort(400)
             links = "edges" in data
             selection = data["edges" if links else "nodes"]
-            role = data["audience"] in ("role", "role_text")
             keys = {"id", "revision", "role"} if role else {"id", "revision"}
             if (not isinstance(selection, list) or not selection or
                     ((role or data["audience"] == "reviewed") and (links or len(selection) != 1)) or
@@ -555,7 +555,12 @@ def create_app():
                     changed = conn.execute(sql, (sharing_scope, data["audience"], json.dumps(selection))).fetchone()[0]
                 except psycopg.Error as error:
                     if error.sqlstate == "P0059":
-                        abort(422)
+                        reason = error.diag.message_detail or ""
+                        if reason not in ("length", "line", "email", "link", "identity", "phone",
+                                          "digits", "contact", "empty", "person") and not re.fullmatch(
+                                r"symbol:[0-9]{1,2}", reason):
+                            reason = "invalid"
+                        return {"reason": reason}, 422
                     if error.sqlstate == "P0058":
                         abort(409)
                     raise

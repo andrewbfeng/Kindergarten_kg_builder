@@ -380,3 +380,71 @@ def test_reviewed_title_must_be_safe_and_individually_authorized(upgraded):
         # A previous non-preset value without an explicit approval must stay private.
         db.execute("UPDATE kg_ai_access SET audience='agent',scope='live',role_name=%s WHERE id='rs-helper'", (safe,))
         assert not db.execute("SELECT 1 FROM kg_ai_current WHERE id='rs-helper'").fetchone()
+
+
+def test_role_preserves_teaching_punctuation_through_mcp(upgraded):
+    owner = login(upgraded, "OWNER")
+    token = issue(login(upgraded, "T01"))
+    with kg.connect() as db:
+        human(db)
+    for title in ("蝴蝶谷工作人员／讲解员（客座专家，“请进来”）",
+                  "讲解员【自然课】：《蝴蝶》——‘走出去’、「请进来」；观察！提问？记录……。"):
+        request = role_text(rows(owner)["rs-helper"], title)
+        assert owner.post(API, json=request).json == {"changed": 1}
+        public = mcp(token, "get_node", node_id="rs-helper")["structuredContent"]
+        assert public["name"] == title and public["props"] == {}
+        assert owner.post(API, json=batch([rows(owner)["rs-helper"]], "internal")).status_code == 200
+
+
+def test_role_diagnostics_are_specific_private_and_not_overridable(upgraded):
+    owner = login(upgraded, "OWNER")
+    with kg.connect() as db:
+        human(db)
+    row = rows(owner)["rs-helper"]
+    for title, reason in [
+        ("讲解员（１３８—００００，００００）", "phone"),
+        ("讲解员（110101，19900101，000X）", "identity"),
+        ("讲解员 邮箱：a＠example.org", "email"),
+        ("讲解员 https：／／school.example", "link"),
+        ("讲解员 example.org", "link"),
+        ("讲解员（微“信”）", "contact"),
+        ("带班老师（电话 123）", "contact"),
+        ("带班老师（138·0000·0000）", "phone"),
+        ("助教 12345", "digits"),
+        ("讲解员\n带队", "line"),
+        ("讲解员（“请进来”）★", "symbol:11"),
+        ("讲解员\u200b", "symbol:4"),
+        ("“……”", "empty"),
+        ("教" * 81, "length"),
+    ]:
+        for audience in ("role_text", "role_reviewed"):
+            result = owner.post(API, json=dict(role_text(row, title), audience=audience))
+            assert result.status_code == 422
+            assert result.json == {"reason": reason}
+    assert rows(owner)["rs-helper"]["revision"] == row["revision"]
+
+
+def test_role_person_warning_needs_individual_admin_confirmation(upgraded):
+    owner = login(upgraded, "OWNER")
+    teacher = login(upgraded, "T01")
+    with kg.connect() as db:
+        human(db)
+        human(db, "rs-other")
+    row = rows(owner)["rs-helper"]
+    for name in ("“张”老师", "李‘爸爸’", "张《老师》"):
+        assert owner.post(API, json=role_text(row, name)).json == {"reason": "person"}
+    title = "带班老师（活动组织）"
+    request = role_text(row, title)
+    assert owner.post(API, json=request).json == {"reason": "person"}
+    assert rows(owner)["rs-helper"]["revision"] == row["revision"]
+    confirmed = dict(request, audience="role_reviewed")
+    assert teacher.post(API, json=confirmed).status_code == 403
+    bulk = dict(confirmed, nodes=confirmed["nodes"] + role_text(rows(owner)["rs-other"], title)["nodes"])
+    assert owner.post(API, json=bulk).status_code == 400
+    assert owner.post(API, json=dict(role_text(rows(owner)["cs-nap"], title), audience="role_reviewed")).status_code == 409
+    assert owner.post(API, json=confirmed).json == {"changed": 1}
+    assert rows(owner)["rs-helper"]["shared_role"] == title
+    assert owner.post(API, json=confirmed).status_code == 409
+    with kg.connect() as db:
+        db.execute("UPDATE kg_node SET name='已更新' WHERE id='rs-helper'")
+        assert not db.execute("SELECT 1 FROM kg_ai_source WHERE id='rs-helper'").fetchone()
