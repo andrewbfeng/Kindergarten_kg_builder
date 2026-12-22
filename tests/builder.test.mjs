@@ -2035,3 +2035,57 @@ test('human resource review shows the exact editable title and keeps it out of b
     assert.ok(await page.locator('#sharing-dialog').evaluate(el=>el.scrollWidth<=el.clientWidth));
   } finally { await browser.close(); }
 });
+
+test('role warnings identify symbols, protect contact details and require a fresh decision', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({viewport:{width:360,height:760}});
+    page.setDefaultTimeout(3000);
+    const html = await readFile(join(ROOT,'builder/index.html'),'utf8');
+    const flags = '<body data-cloud="true" data-account="DEMO" data-sharing="true">';
+    await page.route('https://kg.test/',r=>r.fulfill({contentType:'text/html',body:html.replace('<body>',flags)}));
+    await page.route('**/api/graph',r=>r.fulfill({json:{version:'1',graph:{nodes:[],edges:[]}}}));
+    const posts = [], prompts = [], reasons = ['symbol:5','person','email','person'];
+    page.on('dialog',async d=>{prompts.push(d.message());await d.accept();});
+    await page.route('**/api/ai-sharing',r=>{
+      if (r.request().method()==='POST') {
+        posts.push(r.request().postDataJSON());
+        const reason = reasons.shift();
+        return r.fulfill(reason ? {status:422,json:{reason}} : {json:{changed:1}});
+      }
+      return r.fulfill({json:{manage:true,edges:[],nodes:[{id:'rs-guide',label:'Resource',
+        name:'讲解员…★',links:[],revision:'v1',status:'restricted',audience:'internal',
+        checks:[{code:'human',field:'node'}],role_options:['讲解员']}] }});
+    });
+    await page.goto('https://kg.test/');
+    await page.click('#sharing-open');
+    const list = page.locator('#sharing-list'), title = list.getByLabel('AI 可见名称');
+    const send = async () => {
+      await page.fill('#sharing-key','demo-test');
+      await list.locator('[data-role]').click();
+    };
+    await send();
+    await list.getByText(/第 5 个字符/).waitFor();
+    assert.equal(await title.evaluate(t=>t.value.slice(t.selectionStart,t.selectionEnd)),'★');
+    const confirm = list.getByText('已核对，确认共享',{exact:true});
+    await title.fill('带班老师');
+    await send();
+    await confirm.waitFor();
+    assert.ok(await confirm.isDisabled());
+    assert.equal(posts.length,2);
+    await title.fill('助教＠example.org');
+    assert.ok(await confirm.isHidden());
+    await send();
+    await list.getByText(/邮箱/).waitFor();
+    assert.ok(await confirm.isHidden());
+    assert.equal(posts[2].audience,'role_text');
+    await title.fill('带班老师');
+    await send();
+    await confirm.waitFor();
+    await send();
+    await page.waitForSelector('#sharing-status:has-text("已授权")');
+    assert.equal(posts[4].audience,'role_reviewed');
+    assert.equal(posts[4].nodes[0].role,'带班老师');
+    assert.match(prompts[4],/称呼/);
+  } finally { await browser.close(); }
+});

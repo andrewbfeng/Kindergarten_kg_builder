@@ -1641,6 +1641,9 @@ function setupSharing() {
       title.value = field.value || title.defaultValue;
     } else panel.querySelector('select').value = '';
     panel.querySelector('[role=alert]').hidden = true;
+    const button = panel.querySelector('[data-role]');
+    delete button.dataset.review;
+    button.textContent = '确认共享岗位';
     count();
   };
   list.onchange = key.oninput = count;
@@ -1772,12 +1775,45 @@ function setupSharing() {
         <label>AI 可见名称（限 80 字）<textarea rows="2" spellcheck="false">${esc(n.name)}</textarea></label>
         <p>共享 ID ${esc(n.id)} 和类型，关系另行授权。${demo ? '请在下方输入独立管理码。' : ''}</p>
         <p data-length hidden>请缩短到 80 字以内。</p>
-        <p role="alert" hidden>请修改共享名称，去掉个人称呼、联系方式、链接或特殊符号，也可以选择匿名岗位。</p>
+        <p role="alert" hidden></p>
         <select aria-label="匿名岗位"><option value="">或选择匿名岗位</option>
         ${n.role_options.map(title => `<option>${esc(title)}</option>`).join('')}</select>
         <button data-role="${esc(n.id)}" disabled>确认共享岗位</button></div>`;
     }
     return `<div class="checks-note">${messages.join('')}</div>`;
+  }
+  function showRoleIssue(panel, reason) {
+    const field = panel.querySelector('textarea'), button = panel.querySelector('[data-role]');
+    const alert = panel.querySelector('[role=alert]');
+    const advice = {
+      length:'名称超过 80 字，请缩短。',
+      line:'名称只能写一行，请删除换行。',
+      empty:'请写明岗位或教学用途，至少含一个汉字或英文字母。',
+      phone:'数字较多，可能含电话号码。请删除号码，仅保留岗位和用途。',
+      identity:'可能含身份证或其他证件信息，请删除证件信息。',
+      digits:'名称最多可含 4 个数字，请删除多余编号。',
+      contact:'可能含联系方式、姓名或住址，请删除个人信息。',
+      email:'检测到邮箱标记，请删除邮箱地址或 @ 符号。',
+      link:'可能含网址，请删除链接，改用活动或机构名称。',
+      person:'称呼可能识别个人。请删除姓名或改用匿名岗位。若只是通用称呼，请核对后再确认。'
+    };
+    const symbol = /^symbol:([1-9][0-9]?)$/.exec(reason);
+    const position = symbol && Number(symbol[1]);
+    const message = position ? `第 ${position} 个字符不支持，请删除或替换选中的字符。` :
+      Object.hasOwn(advice, reason) ? advice[reason] : '请修改共享名称，或选择匿名岗位。';
+    alert.textContent = message;
+    alert.hidden = false;
+    if (reason === 'person') {
+      button.dataset.review = field.value.trim();
+      button.textContent = '已核对，确认共享';
+    }
+    field.focus();
+    if (position) {
+      // SQL counts code points in the trimmed name. Textarea offsets count UTF-16 units.
+      const chars = Array.from(field.value.trim());
+      const start = field.value.length - field.value.trimStart().length + chars.slice(0,position-1).join('').length;
+      field.setSelectionRange(start, start + (chars[position-1]?.length || 0));
+    }
   }
   function reviewPrivacy(node) {
     const panel = document.getElementById('privacy-dialog');
@@ -1864,8 +1900,10 @@ function setupSharing() {
       const panel = button.parentElement;
       const n = nodes.get(role), title = panel.querySelector('textarea').value.trim();
       if (!title || title.length > 80 || (demo && !key.value)) return;
-      const audience = n.role_options.includes(title) ? 'role' : 'role_text';
-      if (!confirm(`本库所有有效令牌将可查询资源 ${role}「${title}」。请确认名称、ID 和关联都不会识别个人。关系另行授权，是否共享？`)) return;
+      const reviewed = button.dataset.review === title;
+      const audience = reviewed ? 'role_reviewed' : n.role_options.includes(title) ? 'role' : 'role_text';
+      const warning = reviewed ? '请再次确认该称呼不含真实姓名，无法识别个人。' : '';
+      if (!confirm(`${warning}本库所有有效令牌将可查询资源 ${role}「${title}」。请确认名称、ID 和关联都不会识别个人。关系另行授权，是否共享？`)) return;
       load(filter.value, {audience,nodes:[{id:role,revision:n.revision,role:title}],...(demo ? {key:key.value} : {})}, panel);
     }
   };
@@ -1928,10 +1966,10 @@ function setupSharing() {
         const result = await fetch('/api/ai-sharing', {method:'POST', headers:{...accountHeaders,'Content-Type':'application/json'},
           body:JSON.stringify(change), signal:AbortSignal.timeout(12000)});
         if (rolePanel && result.status === 422) {
-          rolePanel.querySelector('[role=alert]').hidden = false;
+          const error = await result.json().catch(() => null);
           list.hidden = false;
-          rolePanel.querySelector('textarea').focus();
           actions.hidden = selectionBar.hidden = !manage;
+          showRoleIssue(rolePanel, error?.reason);
           kind.disabled = filter.disabled = query.disabled = false;
           status.textContent = '未共享，请核对岗位名称。';
           return;

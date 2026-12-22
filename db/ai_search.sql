@@ -153,16 +153,44 @@ RETURNS boolean LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path = pg_catalo
     )
 $$;
 
--- A single, administrator-reviewed display name, never a copy of the record.
--- Check normalized text for contacts and invisible separators, but keep the reviewed spelling.
+-- Diagnostics contain only fixed codes and one-based positions in the original title.
+-- NFKC can expand a character (e.g. an ellipsis), so locate symbols before expansion.
+CREATE OR REPLACE FUNCTION public.kg_ai_role_issue(title text)
+RETURNS text LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE SET search_path = pg_catalog AS $$
+DECLARE
+    clean text;
+    compact text;
+    digits integer;
+    allowed constant text := '^[一-龥a-zA-Z0-9 ()、,·&/“”‘’「」『』【】〔〕《》〈〉。.:;!?—"''-]+$';
+BEGIN
+    IF char_length(title)>80 THEN RETURN 'length'; END IF;
+    IF title ~ E'[\\r\\n]' THEN RETURN 'line'; END IF;
+    clean := normalize(title, NFKC);
+    compact := regexp_replace(clean COLLATE "C", '[^一-龥a-zA-Z0-9]', '', 'g');
+    digits := char_length(regexp_replace(compact COLLATE "C", '[^0-9]', '', 'g'));
+    IF clean LIKE '%@%' THEN RETURN 'email'; END IF;
+    IF clean COLLATE "C" ~* '(://|www[.。]|[a-z0-9][.。][a-z]{2})' THEN RETURN 'link'; END IF;
+    IF digits >= 15 OR compact LIKE '%身份证%' THEN RETURN 'identity'; END IF;
+    IF digits >= 7 THEN RETURN 'phone'; END IF;
+    IF digits >= 5 THEN RETURN 'digits'; END IF;
+    IF public.kg_ai_risk(compact, false)='contact' THEN RETURN 'contact'; END IF;
+    IF clean COLLATE "C" !~ allowed THEN
+        FOR i IN 1..char_length(title) LOOP
+            IF normalize(substr(title,i,1), NFKC) COLLATE "C" !~ allowed THEN
+                RETURN 'symbol:' || i;
+            END IF;
+        END LOOP;
+        RETURN 'symbol';
+    END IF;
+    IF clean COLLATE "C" !~ '[一-龥a-zA-Z]' THEN RETURN 'empty'; END IF;
+    -- Ignore newly supported quotation marks around names, without changing
+    -- how existing approved titles with parentheses are read.
+    RETURN public.kg_ai_risk(translate(clean, '“”‘’「」『』【】〔〕《》〈〉"''', ''), false);
+END $$;
+
 CREATE OR REPLACE FUNCTION public.kg_ai_role_safe(title text)
 RETURNS boolean LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE SET search_path = pg_catalog AS $$
-    SELECT char_length(title) BETWEEN 1 AND 80
-       AND clean COLLATE "C" ~ '^[一-龥a-zA-Z0-9 ()、,·&/-]+$'
-       AND clean COLLATE "C" ~ '[一-龥a-zA-Z]'
-       AND clean COLLATE "C" !~ '([0-9][^0-9]*){5}'
-       AND public.kg_ai_risk(clean, false) IS NULL
-    FROM (SELECT normalize(title, NFKC) AS clean) t
+    SELECT public.kg_ai_role_issue(title) IS NULL
 $$;
 
 CREATE OR REPLACE VIEW public.kg_ai_screen WITH (security_barrier=true) AS
@@ -208,7 +236,8 @@ SELECT p.id,p.label,CASE WHEN p.human THEN p.role_name ELSE p.name END AS name,
             WHEN NOT p.valid THEN '[{"code":"format","field":"node"}]'::jsonb
             WHEN p.human AND cardinality(p.roles)=0 THEN '[{"code":"human_id","field":"id"}]'::jsonb
             WHEN p.human AND p.audience='agent' AND (p.role_name=ANY(p.roles)
-                 OR (p.acknowledged AND public.kg_ai_role_safe(p.role_name))) THEN '[]'::jsonb
+                 OR (p.acknowledged AND (public.kg_ai_role_safe(p.role_name)
+                     OR (p.teaching_reviewed AND public.kg_ai_role_issue(p.role_name)='person')))) THEN '[]'::jsonb
             WHEN p.human THEN '[{"code":"human","field":"node"}]'::jsonb
             ELSE public.kg_ai_checks(p.id,p.name,p.body,p.checked_fields,
                                      p.audience='internal' OR p.teaching_reviewed) END AS checks,

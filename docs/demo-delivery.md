@@ -58,6 +58,10 @@ MCP 保留 `InaccessiblePaths=/srv/example-demo` 及所有原有私有目录限�
 5. 在 root 专用目录 /etc/kg-delivery（0700）以 0600 保存 github 和 mcp 两个文件。前者为仅此仓库的细粒度只读令牌（Contents、Actions、Attestations 读取及默认 Metadata），后者为已有的 DEMO MCP Bearer 值。用本机安全输入或安全存储传输，禁止粘贴到聊天、命令参数、仓库和日志。令牌轮换后同步更新。没有可用令牌则停止。不要使用正式令牌。
 6. 将 delivery.service 和 delivery.timer 转存为 /etc/systemd/system/kg-delivery@.service 与 kg-delivery.timer。替换所有 example 路径、虚拟环境和两个 MCP 单元名（无 .service 后缀），校验 ReadWritePaths 和 ReadOnlyPaths。需要指定一个已授权、可唯一检索的案例时在 %i 后加 --case 和本机 ID。首次保持 timer 禁用。
 
+## 从 #112 升级岗位名称检查
+
+按下方人工基线流程和[岗位名称检查升级](ai-access.md#从-112-升级岗位名称检查)执行。两份受保护 SQL 从同一合并提交单独取得，保持轮询暂停。确认原有自定义名称、匿名岗位、关系、向量和审批版本未变。写入测试只在隔离库执行，线上只读验收。
+
 ## 从 #110 升级人力资源共享
 
 数据库脚本已变更，需人工更新可信基线。保持轮询暂停，核验无 pending、校验备份和 DEMO 绑定，在隔离库演练。按[岗位共享升级](ai-access.md#从-110-升级人力资源共享)执行同一合并提交中的 db/ai_search.sql 和 db/ai_sharing.sql，签名包不含这两份文件。保留当前模型配置、独立管理码和权限，未启用模型时跳过 kg_ai_note 授权。核对既有匿名岗位和可见集合不变，验证只读查询及正式服务隔离，check、plan 通过后再 accept。失败时配对回退程序及运维基线，保留审批数据。

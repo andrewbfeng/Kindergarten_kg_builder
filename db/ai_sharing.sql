@@ -52,27 +52,36 @@ REVOKE ALL ON FUNCTION public.kg_ai_note(text,text,text,text) FROM PUBLIC;
 -- The web role can change only reviewed versions. No direct writes, no public grants.
 CREATE OR REPLACE FUNCTION public.kg_ai_share(target_scope text, target text, selection jsonb)
 RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
-DECLARE changed integer; approval uuid := gen_random_uuid();
+DECLARE
+    changed integer;
+    approval uuid := gen_random_uuid();
+    custom_role boolean := target IN ('role_text','role_reviewed');
+    issue text;
 BEGIN
-    IF target='role_text' AND jsonb_array_length(selection)=1
-       AND (jsonb_typeof(selection->0->'role') IS DISTINCT FROM 'string'
-            OR NOT public.kg_ai_role_safe(selection->0->>'role')) THEN
-        RAISE EXCEPTION 'Invalid role title' USING ERRCODE='P0059';
+    IF custom_role AND jsonb_array_length(selection)=1 THEN
+        IF jsonb_typeof(selection->0->'role') IS DISTINCT FROM 'string' THEN
+            RAISE EXCEPTION 'Invalid role title' USING ERRCODE='P0059', DETAIL='empty';
+        END IF;
+        issue := public.kg_ai_role_issue(selection->0->>'role');
+        IF issue IS NOT NULL AND NOT (target='role_reviewed' AND issue='person') THEN
+            RAISE EXCEPTION 'Invalid role title' USING ERRCODE='P0059', DETAIL=issue;
+        END IF;
     END IF;
     UPDATE public.kg_ai_access a
-       SET audience=CASE WHEN target IN ('role','role_text','reviewed') THEN 'agent' ELSE target END,
-           scope=CASE WHEN target IN ('agent','role','role_text','reviewed') THEN target_scope END,
-           revision=CASE WHEN target IN ('reviewed','role_text') THEN approval ELSE gen_random_uuid() END,
-           privacy_hint=NULL, reviewed_revision=CASE WHEN target IN ('reviewed','role_text') THEN approval END,
-           teaching_reviewed=(target IN ('agent','reviewed')),
-           role_name=CASE WHEN target IN ('role','role_text') THEN r.role END
+       SET audience=CASE WHEN custom_role OR target IN ('role','reviewed') THEN 'agent' ELSE target END,
+           scope=CASE WHEN custom_role OR target IN ('agent','role','reviewed') THEN target_scope END,
+           revision=CASE WHEN custom_role OR target='reviewed' THEN approval ELSE gen_random_uuid() END,
+           privacy_hint=NULL, reviewed_revision=CASE WHEN custom_role OR target='reviewed' THEN approval END,
+           teaching_reviewed=(target IN ('agent','reviewed','role_reviewed')),
+           role_name=CASE WHEN custom_role OR target='role' THEN r.role END
       FROM jsonb_to_recordset(selection) r(id text, revision text, role text)
       JOIN public.kg_ai_status s ON s.id=r.id AND s.scope=target_scope
      WHERE a.id=r.id AND a.revision::text=r.revision
        AND (a.scope IS NULL OR a.scope=target_scope)
        AND ((target='agent' AND s.status='internal')
             OR (target='reviewed' AND jsonb_array_length(selection)=1 AND s.manual_review)
-            OR (target='role_text' AND jsonb_array_length(selection)=1 AND cardinality(s.role_options)>0)
+            OR (custom_role AND jsonb_array_length(selection)=1 AND cardinality(s.role_options)>0
+                AND (target='role_text' OR issue='person'))
             OR (target='role' AND jsonb_array_length(selection)=1 AND r.role=ANY(s.role_options))
             OR (target='internal' AND a.audience<>'internal'));
     GET DIAGNOSTICS changed = ROW_COUNT;
