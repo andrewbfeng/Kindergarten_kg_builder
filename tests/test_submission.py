@@ -141,7 +141,7 @@ def test_recovery_interruption_and_diagnostic_actions_never_expose_raw_errors():
     with pytest.raises(ValueError, match="未确认") as error:
         asyncio.run(sub.recover(manifest, "one", fail))
     assert attempts == ["check_connection", "list_drafts"] and "sensitive" not in str(error.value)
-    for code, hint in [(401, "授权"), (403, "权限"), (413, "缩"), (429, "稍后"), (503, "稍后"),
+    for code, hint in [("duplicate_case", "主节点"), (401, "授权"), (403, "权限"), (413, "缩"), (429, "稍后"), (503, "稍后"),
                        ("conflict", "版本"), ("invalid", "预检"), ("timeout", "未确认"), ("missing", "挂载")]:
         assert hint in sub.guidance(code)
     assert "sensitive" not in sub.guidance("sensitive")
@@ -197,7 +197,7 @@ def test_large_graph_survives_lost_response_and_manual_approval(school):
     targets += [{"id": f"rs-{i}", "label": "Resource",
                  "props": {"name": f"材料{i}", "is_community": False, "description": "材料" * 120}}
                 for i in range(17)]
-    nodes = [CASE, *targets, dict(CASE, id="another-case")]
+    nodes = [CASE, *targets, dict(CASE, id="another-case", props=dict(CASE["props"], name="观察云"))]
     edges = [dict(LINK, id=f"edge-{i}", to=n["id"], type="HAS_ACTIVITY" if i < 5 else "USES_RESOURCE",
                   props={"sequence": str(i+1)} if i < 5 else {}) for i,n in enumerate(targets)]
     assert len(json.dumps(nodes, ensure_ascii=False).encode()) > 16384

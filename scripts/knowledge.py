@@ -14,7 +14,8 @@ from psycopg_pool import AsyncConnectionPool
 from pydantic import Field, StringConstraints, validate_call
 
 import kg
-from reviews import EDITABLE_SQL, addition_issues, revision_diff, revision_ids, valid_id, validate_additions
+from reviews import (EDITABLE_SQL, DuplicateCase, addition_issues, ensure_distinct_cases,
+                     revision_diff, revision_ids, valid_id, validate_additions)
 
 DRAFT_ERROR = "稿件服务暂不可用，请先查询稿件状态"
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
@@ -143,17 +144,18 @@ class KnowledgeService:
 
     @validate_call
     async def search_nodes(self, query: Text, label: Text | None = None, limit: Limit = 10) -> dict[str, list[dict]]:
-        """按关键词检索名称和教学内容，返回可供 get_node 和 related_nodes 使用的 ID。
+        """按完整 ID 或关键词检索已共享的名称和教学内容。补录先用 label=Case 和核心名称核对主节点。
+        已知 ID 用 get_node。未命中或多项匹配请老师核对，勿自动新建案例。
         label 可选 Case、Activity、Resource、Philosophy、TheorySupport、GuidingPrinciple。
         """
         result = await self._rows("""
             SELECT id, name, label, subtype FROM public.kg_ai_current
             WHERE (%(label)s::text IS NULL OR label = %(label)s)
-              AND (strpos(lower(name), lower(%(q)s)) > 0 OR EXISTS (
+              AND (id=%(q)s OR strpos(lower(name), lower(%(q)s)) > 0 OR EXISTS (
                   SELECT FROM jsonb_each_text(fields) p
                   WHERE strpos(lower(p.value), lower(%(q)s)) > 0
               ))
-            ORDER BY (strpos(lower(name), lower(%(q)s)) > 0) DESC, id
+            ORDER BY (id=%(q)s) DESC, (strpos(lower(name), lower(%(q)s)) > 0) DESC, id
             LIMIT %(limit)s
         """, dict(q=query, label=label, limit=limit))
         return {"nodes": result}
@@ -228,9 +230,9 @@ class KnowledgeService:
         async with self._transaction() as conn, conn.cursor(row_factory=dict_row) as cur:
             await cur.execute("""
                 WITH candidates AS MATERIALIZED (
-                    SELECT id, label, name, fields, lower(name) = lower(%(q)s) AS exact,
+                    SELECT id, label, name, fields, id=%(q)s AS by_id, lower(name) = lower(%(q)s) AS exact,
                            strpos(lower(name), lower(%(q)s)) > 0 AS title,
-                           strpos(lower(body), lower(%(q)s)) > 0 AS literal,
+                           id=%(q)s OR strpos(lower(body), lower(%(q)s)) > 0 AS literal,
                            1 - (embedding <=> %(vector)s::vector) AS similarity
                     FROM public.kg_ai_current
                     WHERE scope=%(scope)s AND (%(label)s::text IS NULL OR label=%(label)s)
@@ -241,7 +243,7 @@ class KnowledgeService:
                         WHEN literal THEN 'keyword' ELSE 'semantic' END AS match
                     FROM candidates
                     WHERE literal OR similarity >= 0.50
-                    ORDER BY exact DESC, title DESC, literal DESC, similarity DESC NULLS LAST, id
+                    ORDER BY by_id DESC, exact DESC, title DESC, literal DESC, similarity DESC NULLS LAST, id
                     LIMIT %(limit)s
                 )
                 SELECT (SELECT bool_and(similarity IS NULL) FROM candidates) AS pending,
@@ -303,6 +305,9 @@ class KnowledgeService:
         node_ids = [n.get("id") for n in nodes]
         if not all(valid_id(key) for key in node_ids):
             raise ValueError("每个节点都需要有效 ID")
+        if any(n.get("label") == "Case" for n in nodes):
+            cases = await conn.execute("SELECT id,name FROM public.kg_ai_current WHERE label='Case'")
+            ensure_distinct_cases(nodes, await cases.fetchall())
         # Only query well-formed IDs. Keep malformed edges in the graph so
         # validation can flag each affected row at its original position.
         endpoints = [e[k] for e in edges for k in ("from", "to") if valid_id(e.get(k))]
@@ -347,6 +352,8 @@ class KnowledgeService:
                     issues.append({"code": "conflict", "message": "稿号或版本冲突，请用 list_drafts 核对"})
                 labels, triples = await self._references(conn, author, nodes, edges)
                 issues.extend(dict(issue, code="invalid") for issue in addition_issues(graph, labels, triples))
+        except DuplicateCase as error:
+            issues.append({"code": "duplicate_case", "message": str(error)})
         except ValueError as error:
             issues.append({"code": "oversize" if isinstance(error, DraftTooLarge) else "invalid",
                            "message": str(error)})

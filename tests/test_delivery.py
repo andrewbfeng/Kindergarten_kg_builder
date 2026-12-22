@@ -151,6 +151,16 @@ def test_readonly_acceptance_against_disposable_graph(monkeypatch, capsys):
                        array_fill(1.0, ARRAY[1024])::vector FROM kg_ai_source""")
         state = check.snapshot({})
         assert "cs-nap" in state["visible"] and "cs-blocks" not in state["visible"]
+        for script in ("ai_sharing", "ai_relationships"):
+            db.execute((ROOT / f"db/{script}.sql").read_text())
+        try:
+            migrated = check.snapshot({})
+            assert migrated["links"] == state["links"]
+            db.execute("UPDATE kg_ai_edge_access SET revision=gen_random_uuid()")
+            assert check.snapshot({}) != migrated
+        finally:
+            db.execute("DROP TABLE kg_ai_edge_access CASCADE")
+            db.execute((ROOT / "db/ai_search.sql").read_text())
         db.execute("UPDATE kg_ai_scope SET scope='live'")
         with pytest.raises(RuntimeError, match="scope"):
             check.snapshot({})

@@ -1,5 +1,6 @@
 """Validation shared by submission and publication. No access to private graph fields."""
 import re
+import unicodedata
 
 import kg
 
@@ -55,6 +56,7 @@ def draft_ontology(label, revisions):
                      "资源从 Case 关联，按 from → to 方向提交。HAS_ACTIVITY 的 sequence 用字符串。"
                      "分批补关系可引用本稿节点、AI 可查节点或同账号 list_drafts(status='approved') "
                      "中 graph.nodes 的 ID。勿填写个人信息。"
+                     "补录先用 get_node 核对当前库 ID，或用 search_nodes 按核心名称查 Case。未找到或多项匹配请老师核对，勿另建主节点。"
                      "完整 MCP 请求体上限 16384 字节，发送前按 UTF-8 分批，无法精确计量时预留封装空间。"
                      "跨批引用等端点通过审核，413 缩小失败批次，写入超时先查稿号，勿自动重投。"),
         "activity_example": {"id": "ac-visit", "label": "Activity",
@@ -89,6 +91,32 @@ def valid_props(props, spec):
                 if not isinstance(item, str) or ("options" in field and item not in field["options"]):
                     return False
     return True
+
+
+class DuplicateCase(ValueError):
+    pass
+
+
+def ensure_distinct_cases(nodes, existing):
+    """Compare only names available to this caller. Never auto-merge similar titles."""
+    def title(name):
+        value = ''.join(unicodedata.normalize("NFKC", name).casefold().split())
+        value = re.sub(r'^(?:[托小中大]班)?(?:主题活动|主题案例|教学案例)?[《「“](.+)[》」”]$', r'\1', value)
+        return value
+
+    by_title = {}
+    for key, name in existing:
+        by_title.setdefault(title(name), []).append(key)
+    for node in nodes:
+        props = node.get("props")
+        if node.get("label") != "Case" or not isinstance(props, dict) or not isinstance(props.get("name"), str):
+            continue
+        name = title(props["name"])
+        if name in by_title:
+            ids = "、".join(sorted(by_title[name])[:5])
+            raise DuplicateCase(f"发现同名案例（{ids}）。请核对主节点，补录只提交新增资料和关联。"
+                                "不同案例请在名称中注明班级或学期。")
+        by_title[name] = [node["id"]]
 
 
 def field_hint(props, spec):

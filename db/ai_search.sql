@@ -66,12 +66,18 @@ DROP TRIGGER IF EXISTS kg_node_ai_clear ON public.kg_node;
 CREATE TRIGGER kg_node_ai_clear AFTER TRUNCATE ON public.kg_node
     FOR EACH STATEMENT EXECUTE FUNCTION public.kg_reset_ai_access();
 
-DROP TRIGGER IF EXISTS kg_edge_ai_access ON public.kg_edge;
-CREATE TRIGGER kg_edge_ai_access AFTER INSERT OR DELETE OR UPDATE ON public.kg_edge
-    FOR EACH ROW EXECUTE FUNCTION public.kg_reset_ai_access();
-DROP TRIGGER IF EXISTS kg_edge_ai_clear ON public.kg_edge;
-CREATE TRIGGER kg_edge_ai_clear AFTER TRUNCATE ON public.kg_edge
-    FOR EACH STATEMENT EXECUTE FUNCTION public.kg_reset_ai_access();
+-- Never downgrade the independent approvals installed by ai_relationships.sql.
+DO $$
+BEGIN
+    IF to_regclass('public.kg_ai_edge_access') IS NULL THEN
+        DROP TRIGGER IF EXISTS kg_edge_ai_access ON public.kg_edge;
+        CREATE TRIGGER kg_edge_ai_access AFTER INSERT OR DELETE OR UPDATE ON public.kg_edge
+            FOR EACH ROW EXECUTE FUNCTION public.kg_reset_ai_access();
+        DROP TRIGGER IF EXISTS kg_edge_ai_clear ON public.kg_edge;
+        CREATE TRIGGER kg_edge_ai_clear AFTER TRUNCATE ON public.kg_edge
+            FOR EACH STATEMENT EXECUTE FUNCTION public.kg_reset_ai_access();
+    END IF;
+END $$;
 
 INSERT INTO public.kg_ai_access(id) SELECT id FROM public.kg_node ON CONFLICT DO NOTHING;
 
@@ -132,14 +138,20 @@ FROM public.kg_ai_source s LEFT JOIN public.kg_ai_vector v USING (id, fingerprin
 REVOKE ALL ON public.kg_ai_current FROM PUBLIC;
 
 -- Check both ends even when callers already know an ID. Never expose edge props.
-CREATE OR REPLACE VIEW public.kg_ai_link WITH (security_barrier=true) AS
--- Compute the filtered projection once per traversal, not once per matching edge.
-WITH visible AS MATERIALIZED (SELECT scope, id, name, label, fields FROM public.kg_ai_source)
-SELECT e.id, e.type, e.src, s.name AS src_name, s.label AS src_label,
-       e.dst, d.name AS dst_name, d.label AS dst_label, d.fields AS dst_fields, d.scope
-FROM public.kg_edge e
-JOIN visible s ON s.id=e.src
-JOIN visible d ON d.id=e.dst;
+-- Never downgrade the independent approvals installed by ai_relationships.sql.
+DO $$
+BEGIN
+    IF to_regclass('public.kg_ai_edge_access') IS NULL THEN
+        CREATE OR REPLACE VIEW public.kg_ai_link WITH (security_barrier=true) AS
+        -- Compute the filtered projection once per traversal, not once per matching edge.
+        WITH visible AS MATERIALIZED (SELECT scope, id, name, label, fields FROM public.kg_ai_source)
+        SELECT e.id, e.type, e.src, s.name AS src_name, s.label AS src_label,
+               e.dst, d.name AS dst_name, d.label AS dst_label, d.fields AS dst_fields, d.scope
+        FROM public.kg_edge e
+        JOIN visible s ON s.id=e.src
+        JOIN visible d ON d.id=e.dst;
+    END IF;
+END $$;
 
 REVOKE ALL ON public.kg_ai_link FROM PUBLIC;
 

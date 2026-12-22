@@ -1,6 +1,6 @@
 # 园内发布和 AI 共享
 
-在 Builder 保存知识或通过稿件，会把内容放进园内图谱。**允许 AI 查询需要园方管理员单独批准当前版本**。例如一条案例引用两条资源，要让 AI 看到三条资料及关联，需要分别审核这三个节点。老师可继续通过网站使用未共享的资料。
+在 Builder 保存知识或通过稿件，会把内容放进园内图谱。**允许 AI 查询需要园方管理员单独批准当前版本**。例如一条案例引用两条资源，要让 AI 看到三条资料及关联，需要共享三个节点，再共享两条关系。老师可继续通过网站使用未共享的资料。
 
 | 管理员设置 | 已登录的园内网站 | 持有效令牌的 AI |
 | --- | --- | --- |
@@ -14,10 +14,13 @@
 
 功能默认关闭。管理员启用后，登录教师网站，打开顶部「AI 共享」，或从案例详情和审核通过后的「查看 AI 共享」进入。未保存的改动请先保存。待审稿仍在「待审核」，通过后新内容默认仅园内。
 
-1. 选择案例。清单包含该案例、直接关联的分次活动，以及案例或这些活动使用的资源，重复资源只显示一次。可按名称或 ID 缩小范围。展开检查名称、类型、ID、可共享字段及关联。箭头表示关系方向，当前只授权节点版本及其出向关系。两端均共享后，关系才可查。留意共用资源，操作也影响其他引用它的案例。
+1. 在「① 资料」里选择案例。清单包含该案例、直接关联的分次活动，以及案例或这些活动使用的资源，重复资源只显示一次。可按名称或 ID 缩小范围。展开检查名称、类型、ID、可共享字段及关联。留意共用资源，操作也影响其他引用它的案例。
 2. 正式库只有管理员能操作，教研员的审核权限不包含共享。DEMO 共用账号每次操作都需另填独立管理码。选择「授权 AI」或「撤回共享」，逐条勾选，或在总览、案例清单和搜索结果上方点击「全选 N 条」。N 是当前筛选和操作下可勾选的总数，已有部分勾选时会补齐。只想处理一个案例时，请先选定案例，避免选入其他资料。点「清空选择」可取消全部勾选。核对数量与脱敏情况后确认。更改筛选或刷新会取消所有勾选。未勾选的内容保持原状。页面不会授予 `public` 分类，该分类仍用命令行管理。
 3. **仅园内**的资料不会进入 AI 查询。**关键词可查**时已可按名称检索。启用[外部索引](ai-search.md)后等待后台补齐，刷新查看。**向量已就绪**指当前外发文本已有对应向量，实际检索模式仍取决于编码器和 MCP 配置。网页搜索使用独立索引。**人工排除**或**未通过共享检查**时，管理员应检查排除清单、字段格式、长度及个人信息，禁止绕过过滤。
 4. 任一版本过期或不再符合条件，整批回滚。网络异常时先刷新核对状态。撤回立即阻止后续查询，无法删除客户端之前取得的副本。
+5. 在「② 关系」核对方向、类型、两端名称、ID 和授权状态，按需授权或撤回。选定案例时显示直接关联及分次活动使用资源的关系。其他关系或资料可在总览按 ID 查找。两端均可查的待授权关系才可勾选授权。撤回关系不影响资料本身。人工排除导致暂停的关系仍可撤回。关系属性不对外提供。
+
+没有「② 关系」时先核对版本和迁移。旧库仍沿用出向关系随起点授权的规则，补关系会重置起点授权。
 
 ### 启用与关闭
 
@@ -27,8 +30,11 @@
 \set ON_ERROR_STOP on
 BEGIN;
 \i db/ai_sharing.sql
+\i db/ai_relationships.sql
 GRANT SELECT ON public.kg_ai_binding, public.kg_ai_status TO kg_web;
 GRANT EXECUTE ON FUNCTION public.kg_ai_share(text,text,jsonb) TO kg_web;
+GRANT SELECT ON public.kg_ai_edge_status TO kg_web;
+GRANT EXECUTE ON FUNCTION public.kg_ai_share_edges(text,text,jsonb) TO kg_web;
 COMMIT;
 ```
 
@@ -50,6 +56,34 @@ PY
 
 缺少或格式错误的摘要会让 DEMO 仅可查看。轮换时生成新码，替换摘要后重启目标 Web。正式账号不使用此码。回退时移除目标 Web 的开关和摘要，重启并核对接口已关闭，撤销本次新增的函数执行权与视图读取权，保留原有绑定权限和审批记录。关闭页面不会撤回已授予的 AI 权限，必要时另按当前版本撤回。
 
+### 从已有共享管理升级关系授权
+
+已启用 #59 的库保留现有绑定和角色。先在隔离副本演练，再逐库安排维护，暂停该库的交付和写入，核对无 pending、备份可恢复、图谱指纹及唯一绑定。只对目标库操作，禁止执行 init。使用合并提交的 SQL、库所有者和 psql，在仓库根目录运行。替换目标范围和 Web 角色，正式库另行授权和执行。只读 Web 省略 EXECUTE 授权。
+
+```sql
+\set ON_ERROR_STOP on
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+LOCK TABLE public.kg_node, public.kg_edge, public.kg_ai_access, public.kg_ai_withheld,
+           public.kg_ai_scope IN SHARE ROW EXCLUSIVE MODE;
+DO $$ BEGIN
+    IF (SELECT array_agg(scope) FROM public.kg_ai_binding) IS DISTINCT FROM ARRAY['demo']::text[]
+    THEN RAISE EXCEPTION 'Wrong scope'; END IF;
+END $$;
+CREATE TEMP TABLE before_links ON COMMIT DROP AS SELECT * FROM public.kg_ai_link;
+\i db/ai_relationships.sql
+GRANT SELECT ON public.kg_ai_edge_status TO kg_web;
+GRANT EXECUTE ON FUNCTION public.kg_ai_share_edges(text,text,jsonb) TO kg_web;
+DO $$ BEGIN
+    IF EXISTS (TABLE before_links EXCEPT TABLE public.kg_ai_link)
+       OR EXISTS (TABLE public.kg_ai_link EXCEPT TABLE before_links)
+    THEN RAISE EXCEPTION 'Visible relationships changed'; END IF;
+END $$;
+COMMIT;
+```
+
+首次只保留迁移前实际可见的关系。重复执行保留撤回决定。旧版已经撤销的案例授权不会自动恢复。核对节点版本、授权和向量不变，确认 Web 只能通过视图和函数管理，MCP 仍只读原有的 `kg_ai_link`，不得访问关系审批表、管理视图或函数。同步 Web、Builder 和 MCP 后按下文验收。若事务失败则回滚并检查，提交后应用故障仅回退程序，保留新表、触发器和过滤视图，暂停共享操作直至新版可用。禁止用旧 SQL 覆盖过滤策略。
+
 ## 迁移和最小权限
 
 新版 MCP 即使只开三个查询也必须迁移。缺表、权限不足、范围不符时工具拒绝查询，不能改回直读原表。首次升级会把存量节点设为仅园内，重复迁移保留现有审批和人工排除记录。
@@ -62,6 +96,8 @@ PY
 BEGIN;
 \i db/ai_search.sql
 INSERT INTO public.kg_ai_scope(scope) VALUES ('demo');
+\i db/ai_sharing.sql
+\i db/ai_relationships.sql
 REVOKE ALL ON public.kg_node, public.kg_triple, public.kg_edge FROM kg_mcp_reader;
 REVOKE ALL ON public.kg_ai_scope FROM kg_mcp_reader;
 GRANT SELECT ON public.kg_ai_binding, public.kg_ai_current, public.kg_ai_link TO kg_mcp_reader;
@@ -81,14 +117,14 @@ review_dir=$(mktemp -d)
 python scripts/ai_access.py demo review "$review_dir/review.json"
 ```
 
-逐条核对清单中的环境、ID、名称、子类型、可共享字段、关系类型和目标 ID。只保留确实批准的完整条目，另存为同目录的 `approved.json` 数组。不得修改条目字段。若出边指向未共享节点，当前关系隐藏，目标以后获批时关系可见。复核时也要考虑这一点。自动过滤只是一道保护，仍需确认脱敏和使用授权。`eligible=false` 代表命中过滤规则或人工排除，禁止批准。不要为凑齐样例数量放宽规则。
+逐条核对清单中的环境、ID、名称、子类型、可共享字段、关系类型和目标 ID。只保留确实批准的完整条目，另存为同目录的 `approved.json` 数组。不得修改条目字段。命令行只授权资料，列出的关系用于核对，关系另在 Builder 管理。自动过滤只是一道保护，仍需确认脱敏和使用授权。`eligible=false` 代表命中过滤规则或人工排除，禁止批准。不要为凑齐样例数量放宽规则。
 
 ```bash
 python scripts/ai_access.py demo agent "$review_dir/approved.json"
 ```
 
 - 同一批使用同一种设置。明确获准标记为可公开时才用 `public`。撤回时重新导出清单，保留要撤回的条目，使用 `internal`。任何条目过期、重复、环境错误或授权包含禁止共享记录，整批回滚。完成后安全清理本次清单。
-- 新增、修改（包括私有字段）、删除重建、改变出边会重置相关节点的授权。关系换源时旧源与新源均撤回。只更新向量或原样保存不影响授权。整表替换会清除已有授权。授权变更也会换版，不能重放撤回前的文件。
+- 新增、修改（包括私有字段）、删除重建会重置相关节点的授权。节点换版或重新授权使其两端涉及的关系授权失效，需另行核对。增删改关系只影响该关系。只更新向量或原样保存不影响授权。整表替换会清除已有授权。授权变更也会换版，不能重放撤回前的文件。
 - 紧急排除可继续向 `kg_ai_withheld(id)` 写入 ID。它优先于审批。移除排除前先将节点设为 `internal`，以免恢复旧批准。再导出新清单复核。引用的内容摘要和授权版本号用途不同。
 - 撤回提交后，所有新查询和后续索引读取立即过滤，旧向量在后台清理。已开始的查询可能仍使用原快照，已交付客户端的内容无法远程收回。个人历史稿件继续按本人身份管理，查询自己的稿件与读取图谱分开。
 
@@ -104,6 +140,6 @@ python scripts/ai_access.py demo agent "$review_dir/approved.json"
 
 - **全库**按当前版本统计，已发布总数等于受限、仅园内和已授权之和。受限包括人工排除及过滤未通过。仅园内可能是尚未批准，也可能是内容改动后授权已失效。核对脱敏字段后再决定是否重新授权。
 - **已授权**再分向量待处理和就绪。待处理期间仍能查关键词。园内语义搜索用固定词「活动」探测本库已有服务，忙碌或超时可稍后重试。探测不检查外部客户端的认证、网络或实际 MCP 调用。模型不可用时 AI 可退回关键词查询。
-- **按案例**查看是否有关联活动，活动内容空白的数量，以及直接关联中未共享的节点数（双向去重，含受限）。如有缺失，在案例中补录活动内容，按需逐项核对关联两端的共享。禁止为了清零而扩大授权。
+- **按案例**查看是否有关联活动、活动内容空白的数量、直接关联中未共享的节点数（双向去重，含受限）及不可查询的直接关系数。两端资料都已共享时，仍可能有待授权关系。按需核对，禁止为了清零而扩大授权。
 
 接口复用同源 POST /api/ai-sharing，单独提交 `{"check":"health"}`，DEMO 另带管理码字段 key。拒绝混用授权变更参数。返回计数、案例 ID 与状态和探测结果，不返回教学正文、管理码、版本凭据或命中资料。无需数据库迁移。

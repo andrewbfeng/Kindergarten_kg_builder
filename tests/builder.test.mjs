@@ -1646,3 +1646,89 @@ test('knowledge health is a separate read-only admin action with per-case guidan
     assert.deepEqual(calls,[{check:'health',key:'invalid'},{check:'health',key:'demo-test-key'},{check:'health'}]);
   } finally { await browser.close(); }
 });
+
+test('reviewing a supplement focuses the original case and separates mobile relationship decisions', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({viewport:{width:360,height:760}});
+    page.setDefaultTimeout(3000);
+    const html = await readFile(join(ROOT,'builder/index.html'),'utf8');
+    const flags = '<body data-cloud="true" data-account="OWNER" data-sharing="true" data-reviews="true">';
+    const main = {label:'Case',id:'dye',props:{name:'扎染',purpose:'观察'}};
+    const resource = {label:'Resource',id:'cloth',props:{name:'棉布'}};
+    const edge = {type:'USES_RESOURCE',id:'link',from:'dye',to:'cloth'};
+    const draft = {author:'T01',id:1,draft_id:'more',revision:1,graph:{nodes:[resource],edges:[edge]}};
+    const posts = [];
+    let published = false;
+    await page.route('https://kg.test/',r=>r.fulfill({contentType:'text/html',body:html.replace('<body>', flags)}));
+    await page.route('**/api/graph',r=>r.fulfill({json:{version:published?'2':'1',
+      graph:{nodes:published?[main,resource]:[main],edges:published?[edge]:[]}}}));
+    await page.route('**/api/reviews**',r=>{
+      if (r.request().method()==='POST') published=true;
+      return r.fulfill({json:{independent_links:true,reviewer:true,drafts:published?[]:[draft],more:false}});
+    });
+    await page.route('**/api/ai-sharing',r=>{
+      if (r.request().method()==='POST') {
+        posts.push(r.request().postDataJSON());
+        return r.fulfill({json:{changed:1}});
+      }
+      return r.fulfill({json:{manage:true,nodes:[
+        {label:'Case',id:'dye',name:'扎染',status:'ready',audience:'agent',links:[['USES_RESOURCE','cloth']]},
+        {label:'Resource',id:'cloth',name:'棉布',status:posts.length?'keyword':'internal',
+          audience:posts.length?'agent':'internal',revision:'v1',links:[]}],
+        edges:[{id:'link',type:edge.type,src:'dye',dst:'cloth',revision:'v'+posts.length,
+          status:['blocked','internal','shared','internal'][posts.length]}]}});
+    });
+    page.on('dialog',d=>d.accept());
+    await page.goto('https://kg.test/');
+    await page.click('#review-open');
+    await page.waitForSelector('[data-decision=approve]');
+    assert.match(await page.innerText('#review-dialog'),/新增资料 1 条.*新增关系 1 条.*单独授权/);
+    await page.click('[data-decision=approve]');
+    await page.click('#review-sharing');
+    await page.waitForSelector('#sharing-list article');
+    assert.equal(await page.inputValue('#sharing-case'),'dye');
+    assert.deepEqual(posts,[]);
+    await page.selectOption('#sharing-kind','edges');
+    const list = page.locator('#sharing-list');
+    assert.match(await list.innerText(),/扎染.*向量已就绪.*→.*棉布.*仅园内.*先共享/s);
+    assert.equal(await list.locator('input').count(),0);
+    await page.selectOption('#sharing-kind','nodes');
+    async function submit() {
+      await page.click('#sharing-all');
+      await page.click('#sharing-apply');
+      await page.waitForSelector('#sharing-list article');
+    }
+    await submit();
+    await page.selectOption('#sharing-kind','edges');
+    await submit();
+    assert.match(await list.innerText(),/已共享/);
+    await page.selectOption('#sharing-mode','internal');
+    await submit();
+    assert.deepEqual(posts,[
+      {audience:'agent',nodes:[{id:'cloth',revision:'v1'}]},
+      {audience:'agent',edges:[{id:'link',revision:'v1'}]},
+      {audience:'internal',edges:[{id:'link',revision:'v2'}]}]);
+    assert.ok(await page.locator('#sharing-dialog').evaluate(el=>el.scrollWidth<=el.clientWidth));
+  } finally { await browser.close(); }
+});
+
+test('resource supplement prompt checks identity and asks before submitting', async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const account of ['T01','DEMO']) {
+      const {page,requests} = await openGuide(browser,account);
+      await page.evaluate(()=>{navigator.clipboard.writeText=async t=>{window.copy=t;};});
+      await page.click('#agent-supplement-copy');
+      const task = await page.evaluate(()=>window.copy);
+      assert.match(task,account==='T01'?/正式库.*\/mcp-live/:/DEMO 演示库.*\/mcp。/);
+      assert.match(task,/check_connection.*原账号.*get_node.*search_nodes.*Case.*停止.*不要新建.*related_nodes.*USES_RESOURCE.*validate_draft.*明确确认.*save_draft/s);
+      assert.doesNotMatch(task,/kg_|Bearer|T01/);
+      await page.evaluate(()=>{navigator.clipboard.writeText=async ()=>{throw new Error('denied');};});
+      await page.click('#agent-supplement-copy');
+      assert.ok(await page.isVisible('#agent-supplement'));
+      assert.equal(await page.textContent('#agent-supplement'),task);
+      assert.deepEqual(requests,['GET']);
+    }
+  } finally { await browser.close(); }
+});
