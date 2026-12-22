@@ -148,6 +148,18 @@
   #sharing-list input[type=checkbox] { flex:0 0 17px; height:17px; margin:0; accent-color:var(--accent) }
   #sharing-list article:has(:checked) { background:#f0f5fc }
   #sharing-status { margin-right:auto; color:#205ebd; font-size:13px }
+  #models-dialog { width:min(510px,94vw); max-height:92dvh; padding:18px; border:0; border-radius:16px; color:var(--text); overflow-wrap:anywhere }
+  #models-dialog::backdrop { background:#14263b66 }
+  #models-dialog h2 { font-size:20px; margin:0 auto 0 0 }
+  #models-dialog .models-row { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:8px }
+  #models-dialog nav { margin:16px 0 4px }
+  #models-dialog nav button { flex:1; padding:8px }
+  #models-dialog fieldset { min-width:0; border:0; padding:0; margin:0 }
+  #models-dialog label { font-weight:600; display:block; margin:12px 0; font-size:14px }
+  #models-dialog :is(input:not([type=checkbox]),select) { display:block; width:100%; font-weight:400; font-size:16px; margin-top:5px; border:1px solid var(--line); padding:8px; border-radius:7px }
+  #models-dialog p { font-size:13px; color:#526579; line-height:1.55 }
+  #models-dialog #models-status { color:#205ebd; margin-bottom:0 }
+  #models-delete { margin-right:auto }
   #privacy-dialog, #health-dialog { width:min(540px,94vw); max-height:90dvh; padding:20px; border:0; border-radius:14px; color:var(--text); line-height:1.65 }
   #privacy-dialog::backdrop, #health-dialog::backdrop { background:#14263b66 }
   #privacy-dialog h2, #health-dialog h2 { margin:0 0 10px; font-size:19px }
@@ -247,6 +259,7 @@
     <button id="btn-png">导出图片</button>
     <button id="btn-sample">载入示例</button>
     <button id="btn-clear" class="danger">清空</button>
+    <button id="models-open" hidden>系统设置</button>
     <button id="sharing-open" hidden>AI 共享</button>
     <button id="review-open" hidden>待审核</button>
     <button id="mcp-open" hidden>MCP 令牌</button>
@@ -312,6 +325,43 @@
       <button class="primary" id="sharing-apply" disabled>确认</button>
     </footer>
   </div>
+</dialog>
+<dialog id="models-dialog" aria-labelledby="models-title">
+  <div class="models-row"><h2 id="models-title">系统设置</h2><button id="models-close" autofocus>关闭</button></div>
+  <div id="models-lock" hidden>
+    <label>DEMO 独立管理码<input type="password" id="models-code" autocomplete="off"></label>
+    <button id="models-unlock" class="primary">进入设置</button>
+  </div>
+  <div id="models-content" hidden>
+    <nav class="models-row">
+      <button id="models-profile-tab" class="on">AI 模型配置</button>
+      <button id="models-policy-tab">AI 审核设置</button>
+    </nav>
+    <fieldset id="models-form">
+      <section id="models-profile">
+        <label>模型配置<select id="models-profiles"></select></label>
+        <label>服务商或平台<input id="models-provider" type="text" maxlength="128" placeholder="例如 千问、教育局平台"></label>
+        <label>已获准的 API 地址<select id="models-url"></select></label>
+        <label>模型名称<input id="models-name" type="text" maxlength="128" placeholder="填写服务商提供的模型 ID"></label>
+        <label>API Key<input id="models-secret" type="password" maxlength="4096" autocomplete="new-password" spellcheck="false"></label>
+        <p id="models-help"></p>
+        <div class="models-row">
+          <button id="models-delete" class="danger">删除</button>
+          <button id="models-test">测试连接</button>
+          <button id="models-save" class="primary">保存模型</button>
+        </div>
+      </section>
+      <section id="models-review" hidden>
+        <label>隐私审核模型<select id="models-selected"></select></label>
+        <label>审核策略<select id="models-policy"><option value="standard">标准隐私检查</option>
+          <option value="context">重点检查上下文能否识别个人</option></select></label>
+        <label><input type="checkbox" id="models-enabled"> 启用 AI 辅助审核</label>
+        <p>仅在管理员逐条确认后发送待共享字段。模型给出建议，最终由管理员授权。关闭后仍可人工复核。</p>
+        <button id="models-apply" class="primary">保存审核设置</button>
+      </section>
+    </fieldset>
+  </div>
+  <p id="models-status" role="status"></p>
 </dialog>
 <dialog id="privacy-dialog" aria-labelledby="privacy-title">
   <form method="dialog"><button autofocus>关闭</button></form>
@@ -1396,6 +1446,133 @@ searchInput.oninput = () => { searchTerm = searchInput.value.trim(); refreshSear
 
 /* -------------------------------------------------------- pending reviews */
 let openSharing;
+function setupModels() {
+  const ui = id => document.getElementById('models-' + id);
+  const dialog = ui('dialog'), code = ui('code'), secret = ui('secret'), status = ui('status');
+  const list = ui('profiles'), url = ui('url'), selected = ui('selected'), enabled = ui('enabled');
+  let state, auth, pending;
+  const current = () => state.models.find(m => m.id === list.value);
+  function tab(review) {
+    ui('profile').hidden = review;
+    ui('review').hidden = !review;
+    ui('profile-tab').classList.toggle('on', !review);
+    ui('policy-tab').classList.toggle('on', review);
+    status.textContent = '';
+    if (review) secret.value = '';
+    else if (state) edit();
+  }
+  function validate() {
+    const keep = current()?.base_url === url.value;
+    ui('save').disabled = ui('test').disabled = !url.value || !ui('provider').value.trim()
+      || !ui('name').value.trim() || (!keep && !secret.value);
+    secret.placeholder = keep ? '已加密保存，留空保留原密钥' : '请输入该服务的密钥';
+    ui('help').textContent = '使用 OpenAI 兼容接口。测试仅发送合成样例。'
+      + (current()?.id === state.review.model_id && state.review.enabled ? '修改当前模型将关闭审核，需重新启用。' : '');
+  }
+  function edit() {
+    const m = current();
+    ui('delete').hidden = !m;
+    ui('provider').value = m?.provider || '';
+    ui('name').value = m?.model || '';
+    url.value = m?.base_url || state.endpoints[0];
+    secret.value = '';
+    status.textContent = '';
+    validate();
+  }
+  function render(data, action) {
+    const id = action === 'save' && !list.value ? data.models.at(-1).id : list.value;
+    state = data;
+    ui('lock').hidden = true;
+    ui('content').hidden = false;
+    const options = () => state.models.map(m => new Option(m.provider + ' · ' + m.model,m.id));
+    list.replaceChildren(new Option('＋ 新增模型',''),...options());
+    list.value = state.models.some(m=>m.id===id) ? id : state.models[0]?.id || '';
+    url.replaceChildren(...state.endpoints.map(v=>new Option(v,v)));
+    selected.replaceChildren(new Option('请选择模型',''),...options());
+    selected.value = state.review.model_id;
+    enabled.checked = state.review.enabled;
+    ui('policy').value = state.review.policy;
+    edit();
+    status.textContent = action === 'review' ? (enabled.checked ? '已启用 AI 辅助审核。' : '已关闭 AI 辅助审核。')
+      : action === 'delete' ? '已删除模型。' : action === 'save' ? '模型已保存。' + (enabled.checked ? '' : '审核未启用。')
+      : enabled.checked ? 'AI 辅助审核已开启。' : '当前使用人工复核。';
+  }
+  async function send(action, params={}) {
+    if (pending) return;
+    const controller = pending = new AbortController();
+    const timer = setTimeout(()=>controller.abort(),20000);
+    ui('form').disabled = ui('unlock').disabled = ui('profile-tab').disabled = ui('policy-tab').disabled = true;
+    status.textContent = action === 'test' ? '正在测试连接…' : '处理中…';
+    try {
+      const res = await fetch('/api/model-settings',{method:'POST',headers:{...accountHeaders,'Content-Type':'application/json'},
+        body:JSON.stringify({action,...auth,...params,revision:state?.revision}),signal:controller.signal});
+      const data = res.ok ? await res.json() : null;
+      if (pending !== controller || !dialog.open) return;
+      if (res.status===403) status.textContent = '未获授权，请核对独立管理码或重新登录。';
+      else if (res.status===409) status.textContent = '配置已变化，请关闭后重新打开。';
+      else if (res.status===400) status.textContent = '请检查服务地址、模型名称、密钥和审核选项。';
+      else if (!res.ok) status.textContent = '配置服务不可用，请联系管理员核对服务配置。';
+      else if (action==='test') status.textContent = data.ok ? '连接测试通过，未保存更改。' : '连接测试失败，请检查接口、模型、密钥及响应格式。';
+      else render(data, action);
+    } catch {
+      if (pending===controller) status.textContent = '无法确认结果，请关闭后重新打开核对。';
+    } finally {
+      clearTimeout(timer);
+      if (pending===controller) {
+        pending = null;
+        ui('form').disabled = ui('unlock').disabled = ui('profile-tab').disabled = ui('policy-tab').disabled = false;
+      }
+    }
+  }
+  function clear() {
+    pending?.abort();
+    pending = state = auth = null;
+    code.value = secret.value = ui('name').value = ui('provider').value = status.textContent = '';
+    for (const el of [list, url, selected]) el.replaceChildren();
+    ui('unlock').disabled = false;
+    ui('content').hidden = true;
+  }
+  ui('open').hidden = false;
+  ui('open').onclick = () => {
+    clear();
+    tab(false);
+    ui('lock').hidden = !demo;
+    dialog.showModal();
+    if (demo) code.focus();
+    else send('read');
+  };
+  ui('close').onclick = () => dialog.close();
+  dialog.onclose = clear;
+  window.addEventListener('pagehide',()=>{ dialog.close(); clear(); });
+  ui('unlock').onclick = () => {
+    auth = {key:code.value};
+    code.value = '';
+    send('read');
+  };
+  ui('profile-tab').onclick = () => tab(false);
+  ui('policy-tab').onclick = () => tab(true);
+  list.onchange = edit;
+  url.onchange = () => { secret.value = ''; validate(); };
+  ui('profile').oninput = () => { status.textContent = ''; validate(); };
+  function profile() {
+    return {provider:ui('provider').value.trim(),model:ui('name').value.trim(),base_url:url.value,
+      api_key:secret.value,...(current() ? {id:list.value} : {})};
+  }
+  ui('test').onclick = () => {
+    if (confirm('使用密钥向 ' + url.value + ' 发送合成测试样例？可能产生费用。')) send('test',{profile:profile()});
+  };
+  ui('save').onclick = () => send('save',{profile:profile()});
+  ui('delete').onclick = () => {
+    if (confirm('删除该模型和已保存的密钥？若审核正在使用它，将同时关闭审核。')) send('delete',{id:list.value});
+  };
+  ui('apply').onclick = () => {
+    const model = state.models.find(m=>m.id===selected.value);
+    if (enabled.checked && !model) { status.textContent = '请先保存并选择模型。'; return; }
+    if (enabled.checked && !confirm('确认园方已批准 ' + model.base_url + ' 的 ' + model.model + ' 接收待审核资料？')) return;
+    send('review',{review:{enabled:enabled.checked,model_id:selected.value,policy:ui('policy').value}});
+  };
+}
+
 function setupSharing() {
   const ui = id => document.getElementById('sharing-' + id);
   const dialog = ui('dialog'), list = ui('list'), filter = ui('case'), query = ui('query'), status = ui('status');
@@ -1586,13 +1763,13 @@ function setupSharing() {
     panel.showModal();
     async function inspect(check) {
       const ai = check === 'privacy';
-      if (ai && !confirm('将名称、类型和下列共享字段发送到管理员配置的审核模型。此条将转为单独复核，模型不能授权。确认发送？')) return;
+      if (ai && !confirm('将名称、类型和下列共享字段发送到' + (current.destination || '管理员配置的审核模型') + '。此条将转为单独复核，模型不能授权。确认发送？')) return;
       refresh ||= ai;
       grant.disabled = assess.disabled = true;
       hint.textContent = ai ? '正在请求模型建议…' : '正在读取待共享字段…';
       try {
         const res = await fetch('/api/ai-sharing', {method:'POST', headers:{...accountHeaders,'Content-Type':'application/json'},
-          body:JSON.stringify({check,id:current.id,revision:current.revision,...auth}), signal:AbortSignal.timeout(40000)});
+          body:JSON.stringify({check,id:current.id,revision:current.revision,model_revision:current.model_revision,...auth}), signal:AbortSignal.timeout(40000)});
         const result = res.ok ? await res.json() : null;
         if (!panel.open || panel.onclose !== cleanup) return;
         if (!result) {
@@ -2186,6 +2363,7 @@ document.getElementById('app-version').textContent = 'v' + APP_VERSION;
 setGraphActionsDisabled(cloud);
 if (cloud) {
   if (document.body.dataset.mcp === 'true') setupMcpToken();
+  if (document.body.dataset.models === 'true') setupModels();
   if (document.body.dataset.sharing === 'true') setupSharing();
   if (document.body.dataset.reviews === 'true') setupReviews();
   document.getElementById('account').textContent = demo ? '演示图谱 · Demo' : '正式图谱 · ' + (account === 'OWNER' ? '管理员' : '教师 ' + account);

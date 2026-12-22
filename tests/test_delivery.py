@@ -16,6 +16,7 @@ sys.path.insert(0, str(OPS))
 def test_package_pins_commit_files_and_policy(tmp_path, monkeypatch):
     import bundle
     assert "scripts/agent_api.py" in bundle.FILES
+    assert "scripts/model_settings.py" in bundle.FILES
     # Build a real committed fixture, including new runtime modules before the first commit.
     import shutil
     repo = tmp_path / "repo"

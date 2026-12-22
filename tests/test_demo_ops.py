@@ -44,6 +44,7 @@ def test_signed_demo_only(credentials, monkeypatch):
     assert client.get(route).headers["X-KG-Route"] == "demo"
     assert b'data-account="DEMO" data-search="true"' in client.get("/").data
     assert client.post("/login").status_code == 403
+    assert client.post("/api/model-settings", headers={"X-KG-Account": "DEMO"}).status_code == 404
     assert client.get("/api/ai-sharing", headers={"X-KG-Account": "DEMO"}).status_code == 404
     assert client.get("/api/graph", headers={"X-KG-Account": "OWNER"}).status_code == 401
     assert list(json.loads(os.environ["KG_ACCESS_HASHES"])) == ["DEMO"]
@@ -915,3 +916,16 @@ def test_code_only_timer_restores_both_units_without_init_or_index_restart(rollo
     assert events.count("systemctl stop example-demo demo-mcp") == 2
     assert events.count("systemctl start example-demo demo-mcp") == 2
     assert not any(e.startswith("init ") or "example-search" in e or "example-live" in e for e in events)
+
+
+def test_program_files_support_model_settings_and_older_releases(tmp_path):
+    import demo_ops as ops
+    (tmp_path / "scripts").mkdir()
+    web = tmp_path / "scripts/webapp.py"
+    for has_manifest in (False, True):
+        if has_manifest:
+            (tmp_path / "manifest.json").write_text("{}")
+        web.write_text("from reviews import validate_additions")
+        assert "scripts/model_settings.py" not in ops.program_files(tmp_path)
+        web.write_text("from model_settings import ModelSettings")
+        assert "scripts/model_settings.py" in ops.program_files(tmp_path)

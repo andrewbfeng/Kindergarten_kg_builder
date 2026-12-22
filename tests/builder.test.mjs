@@ -1828,9 +1828,9 @@ test('privacy preview separates manual approval from optional advice on a phone'
     const flags = '<body data-cloud="true" data-account="DEMO" data-sharing="true">';
     await page.route('https://kg.test/',r=>r.fulfill({contentType:'text/html',body:html.replace('<body>',flags)}));
     await page.route('**/api/graph',r=>r.fulfill({json:{version:'1',graph:{nodes:[],edges:[]}}}));
-    const posts = [];
+    const posts = [], confirmations = [];
     let enabled=false;
-    page.on('dialog',d=>d.accept());
+    page.on('dialog',d=>{ confirmations.push(d.message()); return d.accept(); });
     await page.route('**/api/ai-sharing',r=>{
       const n = {id:'show',revision:'v1',name:'小小画展',label:'Activity',links:[],audience:'internal',
         status:'restricted',manual_review:true,fields:null,checks:[{code:'person',field:'content'}]};
@@ -1840,7 +1840,8 @@ test('privacy preview separates manual approval from optional advice on a phone'
       if (!data.check) return r.fulfill({json:{changed:1}});
       const assessed=data.check==='privacy';
       return r.fulfill({json:{...n,fields:{content:'每个小朋友 <b>画画</b>'},model_enabled:enabled,
-        revision:assessed?'v3':'v1',hint:assessed?'context':null}});
+        revision:assessed?'v3':'v1',hint:assessed?'context':null,
+        model_revision:'rev-a',destination:'https://approved.test/v1 · sample'}});
     });
     await page.goto('https://kg.test/');
     await page.click('#sharing-open');
@@ -1868,7 +1869,73 @@ test('privacy preview separates manual approval from optional advice on a phone'
     await modal.getByText('已核实脱敏，授权此条',{exact:true}).click();
     await page.waitForSelector('#sharing-status:has-text("已授权")');
     assert.deepEqual(posts.map(p=>p.check || p.audience),['preview','preview','privacy','reviewed']);
+    assert.equal(posts[2].model_revision,'rev-a');
+    assert.match(confirmations[0],/approved\.test/);
     assert.deepEqual(posts.at(-1),{audience:'reviewed',key:'test',nodes:[{id:'show',revision:'v3'}]});
     assert.equal(await page.inputValue('#sharing-key'),'');
+  } finally { await browser.close(); }
+});
+
+test('model settings on mobile keep keys transient and require a separate review decision', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({viewport:{width:360,height:760}});
+    page.setDefaultTimeout(3000);
+    const html = await readFile(join(ROOT,'builder/index.html'),'utf8');
+    const flags = '<body data-cloud="true" data-account="DEMO" data-models="true" data-sharing="true">';
+    await page.route('https://kg.test/',r=>r.fulfill({contentType:'text/html',body:html.replace('<body>',flags)}));
+    await page.route('**/api/graph',r=>r.fulfill({json:{version:'1',graph:{nodes:[],edges:[]}}}));
+    const state={revision:'v1',endpoints:['https://review.test/v1','https://new.test/v1'],models:[],
+      review:{enabled:false,model_id:'',policy:'standard'}};
+    const requests=[],prompts=[];
+    page.on('dialog',async d=>{prompts.push(d.message());await d.accept();});
+    await page.route('**/api/model-settings',r=>{
+      const body=r.request().postDataJSON();
+      requests.push(body);
+      if(body.action==='test') return r.fulfill({json:{ok:true}});
+      if(body.action==='save'){
+        const {model,base_url,provider}=body.profile;
+        state.models=[{model,base_url,provider,id:'one'}];state.revision='v2';
+      }
+      if(body.action==='review') {
+        state.review=body.review; state.revision='v3';
+      }
+      return r.fulfill({json:state});
+    });
+    await page.goto('https://kg.test/');
+    await page.click('#models-open');
+    assert.equal(requests.length,0);
+    await page.fill('#models-code','dummy-code');
+    await page.click('#models-unlock');
+    await page.fill('#models-provider','校内服务');
+    await page.fill('#models-name','demo-model');
+    await page.fill('#models-secret','demo-only-secret');
+    await page.click('#models-test');
+    await page.locator('#models-status:has-text("测试通过")').waitFor();
+    await page.click('#models-save');
+    await page.locator('#models-status:has-text("已保存")').waitFor();
+    assert.equal(await page.inputValue('#models-secret'),'');
+    assert.equal(state.review.enabled,false);
+    await page.selectOption('#models-url',state.endpoints[1]);
+    assert.ok(await page.isDisabled('#models-test'));
+    await page.selectOption('#models-url',state.endpoints[0]);
+    await page.click('#models-policy-tab');
+    await page.selectOption('#models-selected','one');
+    await page.selectOption('#models-policy','context');
+    await page.check('#models-enabled');
+    await page.click('#models-apply');
+    await page.locator('#models-status:has-text("已启用")').waitFor();
+    assert.deepEqual(state.review,{enabled:true,model_id:'one',policy:'context'});
+    assert.ok(await page.locator('#models-dialog').evaluate(el=>el.scrollWidth<=el.clientWidth));
+    assert.deepEqual(requests.map(p=>p.action),['read','test','save','review']);
+    assert.equal(requests[3].revision,'v2');
+    assert.ok(requests.every(p=>p.key==='dummy-code'));
+    assert.ok(prompts.some(p=>p.includes('https://review.test/v1')));
+    assert.doesNotMatch(prompts.join(''),/demo-only-secret|dummy-code/);
+    await page.click('#models-close');
+    await page.click('#models-open');
+    assert.equal(await page.inputValue('#models-code'),'');
+    assert.equal(await page.inputValue('#models-secret'),'');
+    assert.doesNotMatch(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage])),/demo-only-secret|dummy-code/);
   } finally { await browser.close(); }
 });

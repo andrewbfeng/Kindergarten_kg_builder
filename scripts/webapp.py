@@ -12,6 +12,7 @@ from threading import Lock
 from urllib.parse import urlsplit
 
 from flask import Flask, abort, redirect, request, session
+from werkzeug.exceptions import ServiceUnavailable
 from werkzeug.security import check_password_hash
 
 import psycopg
@@ -45,9 +46,10 @@ class PrivacyReviewer:
             return None
         return cls(url, key, model, timeout)
 
-    def __init__(self, url, key, model, timeout):
+    def __init__(self, url, key, model, timeout, policy="standard", gate=None):
         self.url, self.key, self.model, self.timeout = url, key, model, timeout
-        self.gate = Gate(1)
+        self.policy = policy
+        self.gate = gate or Gate(1)
 
     def assess(self, item):
         content = {k: item[k] for k in ("name", "label", "subtype", "fields")}
@@ -58,6 +60,10 @@ class PrivacyReviewer:
                 '上下文或其他信息识别个人，uncertain 表示存疑，clear 表示未发现风险。'
                 '注意区分泛称、匿名代号与真实姓名。不复述原文。')},
             {"role": "user", "content": json.dumps(content, ensure_ascii=False)}]}
+        if self.policy == "context":
+            payload["messages"][0]["content"] += (
+                "重点核对时间、地点、班级、特殊经历和家庭信息的组合。即使用了代号，"
+                "若能推知个人，仍标记 context。")
         try:
             with self.gate.slot(), closing(http.client.HTTPSConnection(
                     self.url.netloc, timeout=self.timeout)) as client:
@@ -177,7 +183,13 @@ def create_app():
     client_scope = os.getenv("KG_AGENT_CLIENTS")
     mcp_scope = os.getenv("KG_MCP_SCOPE")
 
-    reviewer = PrivacyReviewer.configured()
+    model_scope = os.getenv("KG_MODEL_SETTINGS_SCOPE")
+    models = None
+    if model_scope in ("live", "demo"):
+        from model_settings import ModelSettings
+        models = ModelSettings(model_scope)
+    legacy_reviewer = None if model_scope else PrivacyReviewer.configured()
+    review_gate = Gate(1)
     sharing_scope = os.getenv("KG_AI_SHARING")
     demo_digest = os.getenv("KG_AI_DEMO_KEY_SHA256", "")
 
@@ -231,6 +243,8 @@ def create_app():
             flag += ' data-clients="true"'
         if sharing_enabled():
             flag += ' data-sharing="true"'
+            if models and model_scope == search_scope() and manages_sharing(account):
+                flag += ' data-models="true"'
         if drafts_enabled():
             flag += ' data-reviews="true"'
         return builder.replace('data-cloud="true"', f'data-cloud="true" data-account="{account}"{flag}', 1)
@@ -396,13 +410,33 @@ def create_app():
                 edges = cur.fetchall()
             return nodes, edges
 
+    def make_reviewer(profile, policy="standard"):
+        return PrivacyReviewer(urlsplit(profile["base_url"]), profile["api_key"], profile["model"],
+                               10, policy=policy, gate=review_gate)
+
+    def review_target():
+        if not models or model_scope != search_scope():
+            return legacy_reviewer, {}
+        try:
+            with database() as conn:
+                state = models.read(conn)
+            profile = models.selected(state)
+            if profile:
+                return make_reviewer(profile, state["review"]["policy"]), {
+                    "model_revision": state["revision"],
+                    "destination": profile["base_url"] + " · " + profile["model"]}
+        except (ServiceUnavailable, psycopg.Error, Busy):
+            pass  # Configuration failure must not disable manual review or enable legacy egress.
+        return None, {}
+
     def inspect_privacy(data):
-        if (data.keys() - {"check", "id", "revision", "key"} or
+        if (data.keys() - {"check", "id", "revision", "model_revision", "key"} or
                 not all(isinstance(data.get(k), str) and data[k] and "\x00" not in data[k]
                         for k in ("id", "revision"))):
             abort(400)
         assess = data["check"] == "privacy"
-        if assess and not reviewer:
+        reviewer, target = review_target()
+        if assess and (not reviewer or data.get("model_revision") != target.get("model_revision")):
             abort(409)
 
         def note(conn, revision, hint):
@@ -425,7 +459,51 @@ def create_app():
             item["hint"] = reviewer.assess(item)
             with database() as conn:
                 item["revision"] = note(conn, pending, item["hint"])
-        return dict(item, model_enabled=bool(reviewer))
+        return dict(item, model_enabled=bool(reviewer), **target)
+
+    def manages_sharing(account):
+        return account == "OWNER" or (account == "DEMO" and bool(re.fullmatch("[a-f0-9]{64}", demo_digest)))
+
+    def management_request():
+        account = session["account"]
+        if not manages_sharing(account) or request.headers.get("X-KG-Account") != account:
+            abort(403)
+        data = request.get_json()
+        if not isinstance(data, dict):
+            abort(400)
+        if account == "DEMO":
+            key = data.pop("key", None)
+            if (not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", key) or
+                    not secrets.compare_digest(hashlib.sha256(key.encode()).hexdigest(), demo_digest)):
+                abort(403)
+        return data
+
+    @app.post("/api/model-settings")
+    def model_settings():
+        if not models or not sharing_enabled() or model_scope != search_scope():
+            abort(404)
+        data = management_request()
+        fields = {"read": set(), "test": {"profile"}, "save": {"profile"},
+                  "review": {"review"}, "delete": {"id"}}
+        action = data.get("action")
+        if not isinstance(action, str) or action not in fields:
+            abort(400)
+        expected = {"action"} if action == "read" else {"action", "revision"} | fields[action]
+        if data.keys() != expected:
+            abort(400)
+        with database() as conn:
+            state = models.read(conn)
+            if action == "read":
+                return models.public(state)
+            if data.get("revision") != state["revision"]:
+                abort(409)
+            if action != "test":
+                return models.update(conn, state, data)
+            profile = models.profile(state, data.get("profile"))
+        # No graph reads or database connections while probing the provider.
+        result = make_reviewer(profile).assess(dict(name="连接测试", label="Activity",
+                                                    subtype=None, fields={"content":"观察纸风车。"}))
+        return {"ok": result != "unavailable"}
 
     @app.route("/api/ai-sharing", methods=["GET", "POST"])
     def ai_sharing():
@@ -434,18 +512,9 @@ def create_app():
         account = session["account"]
         if request.headers.get("X-KG-Account") != account:
             abort(403)
-        manage = account == "OWNER" or (account == "DEMO" and bool(re.fullmatch("[a-f0-9]{64}", demo_digest)))
+        manage = manages_sharing(account)
         if request.method == "POST":
-            if not manage:
-                abort(403)
-            data = request.get_json()
-            if not isinstance(data, dict):
-                abort(400)
-            if account == "DEMO":
-                key = data.get("key")
-                if (not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", key) or
-                        not secrets.compare_digest(hashlib.sha256(key.encode()).hexdigest(), demo_digest)):
-                    abort(403)
+            data = management_request()
             if data.get("check") in ("preview", "privacy"):
                 return inspect_privacy(data)
             if "check" in data:
@@ -491,7 +560,7 @@ def create_app():
                 return {"changed": changed}
         nodes, edges = sharing_rows()
         return {"nodes": nodes, "edges": edges, "manage": manage,
-                "model_enabled": bool(manage and reviewer and edges is not None)}
+                "model_enabled": bool(manage and edges is not None and review_target()[0])}
 
     def review_diff(conn, graph):
         if revision_scope != search_scope():

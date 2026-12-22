@@ -1,3 +1,4 @@
 -r requirements.txt
 Flask>=3.1,<4
 gunicorn>=23
+cryptography>=44

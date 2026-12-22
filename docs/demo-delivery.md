@@ -58,6 +58,12 @@ MCP 保留 `InaccessiblePaths=/srv/example-demo` 及所有原有私有目录限�
 5. 在 root 专用目录 /etc/kg-delivery（0700）以 0600 保存 github 和 mcp 两个文件。前者为仅此仓库的细粒度只读令牌（Contents、Actions、Attestations 读取及默认 Metadata），后者为已有的 DEMO MCP Bearer 值。用本机安全输入或安全存储传输，禁止粘贴到聊天、命令参数、仓库和日志。令牌轮换后同步更新。没有可用令牌则停止。不要使用正式令牌。
 6. 将 delivery.service 和 delivery.timer 转存为 /etc/systemd/system/kg-delivery@.service 与 kg-delivery.timer。替换所有 example 路径、虚拟环境和两个 MCP 单元名（无 .service 后缀），校验 ReadWritePaths 和 ReadOnlyPaths。需要指定一个已授权、可唯一检索的案例时在 %i 后加 --case 和本机 ID。首次保持 timer 禁用。
 
+## 从 #106 升级系统设置
+
+新增包文件、Web 依赖和数据库表。暂停轮询，核对无 pending，验证备份与原基线。按[系统设置手册](model-settings.md)在 DEMO 单独安装。使用同一合并提交的 Web 依赖、数据库脚本、demo_gate.py、bundle.py、demo_ops.py 和签名包。新包增加受保护的 scripts/model_settings.py，禁止混用新旧验包程序。升级前保存原运维文件和虚拟环境，失败时配对回退。自动包不含数据库迁移和运维脚本。
+
+管理员确认可接收待审资料的地址后才设置允许清单。保持模型关闭，不配置真实 API Key，不向外部发送测试或教学内容。使用隔离库与合成服务演练。核验正式服务、两库授权和向量未变，使用新基线执行 check 和 plan，全部通过后再 accept。继续暂停轮询，直到完成同策略双版本演练。
+
 ## 从 #104 升级隐私复核
 
 暂停轮询并确认无 pending。核实两库隔离、授权与可恢复备份，按下文 #101 同一流程人工更新 DEMO 基线。根据[共享检查迁移](ai-access.md#从-101-升级共享检查)替换 Web 角色并核对新增权限。默认不配置模型，不向外发送资料。只读验收「待人工复核」、DEMO 无管理码拒绝、历史可见节点与关系、授权版本和向量不变。不要在真实库发起模型请求、授权或修改。用隔离库合成资料验证泛称可逐条审批、混合联系方式拦截、拒绝批量、改稿失效和超时转人工。失败时暂停共享和模型，保留新表与过滤策略，按配对基线回退程序。正式库单独安排。
