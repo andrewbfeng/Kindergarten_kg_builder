@@ -58,6 +58,18 @@ MCP 保留 `InaccessiblePaths=/srv/example-demo` 及所有原有私有目录限�
 5. 在 root 专用目录 /etc/kg-delivery（0700）以 0600 保存 github 和 mcp 两个文件。前者为仅此仓库的细粒度只读令牌（Contents、Actions、Attestations 读取及默认 Metadata），后者为已有的 DEMO MCP Bearer 值。用本机安全输入或安全存储传输，禁止粘贴到聊天、命令参数、仓库和日志。令牌轮换后同步更新。没有可用令牌则停止。不要使用正式令牌。
 6. 将 delivery.service 和 delivery.timer 转存为 /etc/systemd/system/kg-delivery@.service 与 kg-delivery.timer。替换所有 example 路径、虚拟环境和两个 MCP 单元名（无 .service 后缀），校验 ReadWritePaths 和 ReadOnlyPaths。需要指定一个已授权、可唯一检索的案例时在 %i 后加 --case 和本机 ID。首次保持 timer 禁用。
 
+## 从 #114 升级办园理念子类型（#115）
+
+本体和数据库脚本受交付策略保护。暂停轮询，确认无 pending，核对两库隔离、可恢复备份、原注册表及图谱和共享指纹。按上文人工基线流程核验 main 合并提交与制品，另从同一提交取得 `db/philosophy_subtypes.sql`。只有新建库才需要初始化。
+
+在隔离库演练后，暂停目标环境写入并启用独立限时回退。核对目标库身份和绑定，确认原有四个子类型与旧版本一致。仅在 DEMO 库用架构所有者执行 `psql -X -v ON_ERROR_STOP=1 -1 -f db/philosophy_subtypes.sql`（通过安全连接配置指定目标库）。此脚本可重复执行，只追加 `kg_label` 中办园理念的三个子类型，遇到定义冲突会中止。核对以下结果与同版 `ontology/ontology.json` 中的 `labels.Philosophy.subtypes` 一致。
+
+```sql
+SELECT subtypes FROM public.kg_label WHERE label = 'Philosophy';
+```
+
+同步更新 DEMO 的 Builder、本体、Web 和 MCP，检查七个选项、可用的 `get_ontology`、两库图谱、授权、向量和正式服务均符合预期。check 和 plan 通过后再 accept，保持轮询暂停。失败时在恢复写入前回退程序和基线，并从已核验的原值恢复该行子类型。若已有新类型的节点或稿件，保留数据，停止切换并人工核对。正式环境另行安排。
+
 ## 从 #112 升级岗位名称检查
 
 按下方人工基线流程和[岗位名称检查升级](ai-access.md#从-112-升级岗位名称检查)执行。两份受保护 SQL 从同一合并提交单独取得，保持轮询暂停。确认原有自定义名称、匿名岗位、关系、向量和审批版本未变。写入测试只在隔离库执行，线上只读验收。

@@ -176,3 +176,17 @@ def test_resource_scope_is_independent_of_subtype(sample):
         for bad in ("false", 1, 0, [], None):
             node["props"]["is_community"] = bad
             assert any("is_community" in e for e in kg.validate(graph, draft=True))
+
+
+def test_philosophy_subtypes_keep_existing_fields_and_alignment_direction():
+    spec = kg.ONTOLOGY["labels"]["Philosophy"]
+    assert list(spec["subtypes"]) == [
+        "CoreValue", "EducationView", "PracticeRule", "CurriculumView",
+        "DevelopmentNeed", "DevelopmentGoal", "KeyExperience",
+    ]
+    assert [p["key"] for p in spec["properties"] if p.get("required")] == ["name", "statement"]
+    node = {"id": "experience", "label": "Philosophy", "subtype": "KeyExperience",
+            "props": {"name": "对照观察记录", "statement": "比较不同来源的记录，修正判断。"}}
+    case = {"id": "flowers", "label": "Case", "props": {"name": "花与昆虫", "purpose": "观察"}}
+    edge = {"id": "link", "type": "ALIGNS_WITH", "from": "experience", "to": "flowers"}
+    assert any("not allowed" in e for e in kg.validate({"nodes": [case, node], "edges": [edge]}))

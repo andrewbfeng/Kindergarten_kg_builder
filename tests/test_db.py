@@ -10,7 +10,7 @@ import os
 
 import pytest
 
-from conftest import SAMPLE_PATH, kg
+from conftest import ROOT, SAMPLE_PATH, kg, share_sample
 
 DSN = os.environ.get("KG_TEST_DSN")
 pytestmark = pytest.mark.skipif(not DSN, reason="set KG_TEST_DSN to a throw-away database to run DB tests")
@@ -147,3 +147,25 @@ def test_legacy_community_resource_survives_upgrade_and_export(db):
         subtype, props, content = cur.fetchone()
         assert subtype is None and props == {"name": "社区公园", "is_community": True}
         assert "园外" in content
+
+
+def test_upgrade_philosophy_registry_only(db):
+    import psycopg
+    share_sample(db)
+    keys = ["DevelopmentNeed", "DevelopmentGoal", "KeyExperience"]
+    db.execute("UPDATE kg_label SET subtypes=subtypes-%s::text[] WHERE label='Philosophy'", (keys,))
+    graph = kg.read_graph(db.cursor())
+    access = db.execute("SELECT * FROM kg_ai_access ORDER BY id").fetchall()
+    migration = (ROOT / "db/philosophy_subtypes.sql").read_text()
+    for _ in range(2):
+        db.execute(migration)
+        assert dict(db.execute("SELECT label,subtypes FROM kg_label")) == {
+            label: spec["subtypes"] for label, spec in kg.ONTOLOGY["labels"].items()}
+        assert kg.read_graph(db.cursor()) == graph
+        assert db.execute("SELECT * FROM kg_ai_access ORDER BY id").fetchall() == access
+
+    with db.transaction(force_rollback=True):
+        db.execute("""UPDATE kg_label SET subtypes=subtypes || '{"DevelopmentGoal":"其他含义"}'
+                      WHERE label='Philosophy'""")
+        with pytest.raises(psycopg.errors.RaiseException, match="Philosophy"):
+            db.execute(migration)

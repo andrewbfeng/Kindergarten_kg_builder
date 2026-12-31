@@ -685,3 +685,40 @@ def test_two_approvers_cannot_publish_duplicate_cases(school):
         results = [pool.submit(client.post, PATH, json=decision(draft)) for client, draft in zip(clients, drafts)]
         assert sorted(job.result().status_code for job in results) == [200, 409]
     assert len(clients[0].get(PATH).json["drafts"]) == 1
+
+
+def test_development_philosophies_are_reusable_and_private_after_review(school):
+    teacher, reviewer = login(school, "T01"), login(school, "T03")
+    token = issue(teacher)
+    schema = mcp(token, "get_ontology", label="Philosophy")["structuredContent"]
+    examples = [
+        ("ph-need", "DevelopmentNeed", "交往与参与", "需要交换发现的机会"),
+        ("ph-goal", "DevelopmentGoal", "中班·同伴合作", "能分工观察"),
+        ("ph-compare", "KeyExperience", "对照观察记录", "比较记录并修正判断"),
+    ]
+    nodes = [{"id": nid, "label": "Philosophy", "subtype": key, "props": {"name": name, "statement": text}}
+             for nid, key, name, text in examples]
+    expected = {n["id"]: n["subtype"] for n in nodes}
+    assert set(expected.values()) <= schema["labels"]["Philosophy"]["subtypes"].keys()
+    case = dict(CASE, id="flowers", props={"name": "中班·花与昆虫", "purpose": "观察昆虫"})
+    edges = [{"id": "link-" + nid, "type": "ALIGNS_WITH", "from": "flowers", "to": nid} for nid in expected]
+    edges.append({"id": "reuse", "type": "ALIGNS_WITH", "from": CASE["id"], "to": "ph-compare"})
+    draft = dict(draft_id="flowers", nodes=[case, CASE, *nodes], edges=edges)
+    bad = dict(draft, nodes=[dict(nodes[0], subtype="Unknown")], edges=[])
+    assert not mcp(token, "validate_draft", **bad)["structuredContent"]["valid"]
+    assert mcp(token, "save_draft", **bad)["isError"]
+    assert mcp(token, "validate_draft", **draft)["structuredContent"]["valid"]
+    assert not mcp(token, "save_draft", **draft)["isError"]
+    [row] = reviewer.get(PATH).json["drafts"]
+    assert reviewer.post(PATH, json=decision(row)).status_code == 200
+    data = teacher.get("/api/graph").json
+    assert teacher.put("/api/graph", json=data).status_code == 200
+    graph = teacher.get("/api/graph").json["graph"]
+    assert {n["id"]: n["subtype"] for n in graph["nodes"] if n["id"] in expected} == expected
+    assert all(dict(e, props={}) in graph["edges"] for e in edges)
+    for nid in expected:
+        assert mcp(token, "get_node", node_id=nid)["isError"]
+    with kg.connect() as conn:
+        share(conn, *expected)
+    for nid, key in expected.items():
+        assert mcp(token, "get_node", node_id=nid)["structuredContent"]["subtype"] == key

@@ -91,7 +91,10 @@
         "CoreValue": "核心价值 – top-level belief (e.g. 'Children first')",
         "EducationView": "教育观/儿童观 – how we see children and learning",
         "PracticeRule": "实践准则 – principal's rule of thumb for daily practice",
-        "CurriculumView": "课程观 – what our curriculum emphasises"
+        "CurriculumView": "课程观 – what our curriculum emphasises",
+        "DevelopmentNeed": "儿童发展需要 – 儿童成长中需要什么机会或支持？",
+        "DevelopmentGoal": "儿童发展目标 – 希望儿童逐渐能做到什么？",
+        "KeyExperience": "关键经验 – 儿童能在新情境里继续运用什么理解或方法？"
       },
       "properties": [
         {"key": "name", "zh": "理念名称", "type": "text", "required": true},
