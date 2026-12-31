@@ -71,9 +71,19 @@ Choose the subtype by what the resource is. Mark `is_community` true for outside
 Older records with subtype `Community` open with the box checked and the subtype left blank. Choose the appropriate subtype when editing. Other older resources default to 园内. IDs and relationships stay intact.
 
 ### 2.3 Philosophy 办园理念 (purple)
-Experience summarised by the principal. It guides what we do and how we do it.
+The kindergarten’s beliefs, development priorities and guidance for practice.
 
-Subtypes: **CoreValue** 核心价值 · **EducationView** 教育观/儿童观 · **PracticeRule** 实践准则 · **CurriculumView** 课程观.
+The four original subtypes are **CoreValue** 核心价值, **EducationView** 教育观/儿童观, **PracticeRule** 实践准则 and **CurriculumView** 课程观. Three further options describe child development.
+
+以中班“花与昆虫”为例，每行可单独建一条办园理念。
+
+| 子类型 | 怎么区分 | 理念名称 | 理念表述 |
+| --- | --- | --- | --- |
+| 儿童发展需要 `DevelopmentNeed` | 儿童需要什么机会或支持？ | 交往与参与 | 儿童需要与同伴交换发现、共同决策的机会。 |
+| 儿童发展目标 `DevelopmentGoal` | 希望儿童逐渐能做到什么？ | 中班·同伴合作 | 能与同伴分工观察，交流发现，并共同调整判断。 |
+| 关键经验 `KeyExperience` | 换个情境还能用什么方法？ | 对照不同来源的观察记录 | 比较自己与同伴的记录，可以发现差异并修正解释。 |
+
+全园育人目标和分龄目标都选“儿童发展目标”，用名称、表述或内涵解读说明层次。活动中实际发生的观察、分工和交流仍记在活动节点。案例或资源通过 `ALIGNS_WITH` 分别指向三条理念，其他案例可复用同一条关键经验。关联只表示体现理念，不能据此判断目标达成。
 
 Properties: name\*, statement\* (one-line principle), explanation, **do** (应该这样做), **dont** (不应该这样做), origin (who said it, when, the story behind it).
 

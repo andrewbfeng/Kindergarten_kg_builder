@@ -2089,3 +2089,61 @@ test('role warnings identify symbols, protect contact details and require a fres
     assert.match(prompts[4],/称呼/);
   } finally { await browser.close(); }
 });
+
+test('development philosophies survive editing, reload and JSON round-trip', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.goto(URL_);
+    const types = {DevelopmentNeed:'儿童发展需要', DevelopmentGoal:'儿童发展目标', KeyExperience:'关键经验'};
+    const names = ['核心价值','教育观/儿童观','实践准则','课程观', ...Object.values(types)];
+    const choices = page.locator('#f__subtype option:not([value=""])');
+    const ids = [];
+    for (const [key, name] of Object.entries(types)) {
+      await page.click('#btn-add-node');
+      await page.selectOption('#f__label', 'Philosophy');
+      assert.deepEqual((await choices.allTextContents()).map(s => s.split(' · ')[0]), names);
+      await page.selectOption('#f__subtype', key);
+      await page.fill('#f_name', name);
+      await page.fill('#f_statement', '交换观察记录');
+      await page.click('#m-save');
+      assert.ok((await page.innerText('#detail .subtype')).includes(name));
+      ids.push(await page.evaluate(() => selectedId));
+      await page.click('#btn-edit');
+      assert.equal(await page.inputValue('#f__subtype'), key);
+      await page.fill('#f_statement', '对照观察记录');
+      await page.click('#m-save');
+    }
+    await page.evaluate(() => select('cs-nap'));
+    await page.click('[data-add-rel="ALIGNS_WITH"]');
+    await page.selectOption('#e_other', ids[2]);
+    await page.click('#m-save');
+    await page.reload();
+    const [download] = await Promise.all([page.waitForEvent('download'), page.click('#btn-export')]);
+    const json = await readFile(await download.path(), 'utf8');
+    await page.evaluate(text => importGraph(text), json);
+    await page.click('#imp-replace');
+    const nodes = await page.evaluate(ids => ids.map(nodeById), ids);
+    assert.deepEqual(nodes.map(n => n.subtype), Object.keys(types));
+    assert.ok(nodes.every(n => n.props.statement === '对照观察记录'));
+    assert.deepEqual(await page.evaluate(() => graph.edges), JSON.parse(json).edges);
+    await page.evaluate(() => select('cs-nap'));
+    await page.click(`#detail [data-goto="${ids[2]}"]`);
+    assert.equal(await page.innerText('#detail h2'), '关键经验');
+  } finally {
+    await browser.close();
+  }
+});
+
+test('import rejects unknown philosophy subtypes before replacing the graph', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.goto(URL_);
+    await assert.rejects(page.evaluate(() => importGraph(JSON.stringify({
+      nodes:[{...nodeById('ph-rhythm'), subtype:'DevelopmentGola'}], edges:[]
+    }))), /办园理念子类型/);
+  } finally {
+    await browser.close();
+  }
+});
