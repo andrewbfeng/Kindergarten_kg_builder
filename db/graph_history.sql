@@ -17,7 +17,7 @@ INSERT INTO public.kg_history_start(scope) SELECT scope FROM public.kg_ai_bindin
 CREATE TABLE IF NOT EXISTS public.kg_graph_version (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     recorded timestamptz NOT NULL DEFAULT clock_timestamp(),
-    source text NOT NULL CHECK (source IN ('web','import','publication','revision','undo')),
+    source text NOT NULL,
     actor text NOT NULL,
     author text NOT NULL,
     draft_id text,
@@ -27,6 +27,15 @@ CREATE TABLE IF NOT EXISTS public.kg_graph_version (
     affected text[] NOT NULL,
     changes jsonb NOT NULL
 );
+-- Existing records keep their original deltas. Never invent fingerprints for them.
+ALTER TABLE public.kg_graph_version DROP CONSTRAINT IF EXISTS kg_graph_version_source_check;
+ALTER TABLE public.kg_graph_version ADD CONSTRAINT kg_graph_version_source_check
+    CHECK (source IN ('web','import','publication','revision','undo','restore'));
+ALTER TABLE public.kg_graph_version
+    ADD COLUMN IF NOT EXISTS restored_from bigint REFERENCES public.kg_graph_version,
+    ADD COLUMN IF NOT EXISTS parent_id bigint REFERENCES public.kg_graph_version,
+    ADD COLUMN IF NOT EXISTS before_hash text,
+    ADD COLUMN IF NOT EXISTS after_hash text;
 CREATE INDEX IF NOT EXISTS kg_version_author ON public.kg_graph_version(author,id);
 CREATE TABLE IF NOT EXISTS public.kg_undo_request (
     version_id bigint PRIMARY KEY REFERENCES public.kg_graph_version,
@@ -46,7 +55,7 @@ BEGIN
     SELECT v.id, v.author FROM public.kg_graph_version v
     JOIN public.kg_history_start h ON h.scope=target
     JOIN public.kg_ai_binding b ON b.scope=h.scope
-    WHERE v.id=version AND v.author=account AND v.source <> 'undo'
+    WHERE v.id=version AND v.author=account AND v.source NOT IN ('undo','restore')
       AND NOT EXISTS (SELECT FROM public.kg_graph_version WHERE undo_of=v.id)
     ON CONFLICT DO NOTHING;
     RETURN FOUND;

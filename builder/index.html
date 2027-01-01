@@ -186,8 +186,14 @@
   #history-dialog strong { font-size:17px }
   #history-list article { border:1px solid var(--line); border-radius:10px; padding:14px; margin-top:12px }
   #history-list button { margin:8px 6px 0 0 }
+  #history-list details:first-of-type { margin-top:12px }
   #history-list details { border-top:1px solid var(--line); padding:6px 0 }
   #history-list details div { white-space:pre-wrap; background:#f2f6fa; padding:10px; margin-top:6px }
+  .history-head { color:#076650; background:#e5f5ee; padding:3px 8px; font-size:12px; border-radius:6px; margin-left:6px }
+  .history-summary { margin:10px 0 4px; padding:8px 12px; background:#f1f6fe; border-radius:8px; font-variant-numeric:tabular-nums }
+  .history-warning { margin:10px 0; padding:10px; color:#992c1c; background:#fff2ed; border-left:3px solid #c64428 }
+  .history-warning label { display:block; margin-top:6px }
+  #history-list button:disabled { opacity:.5; cursor:not-allowed }
   #history-status { color:#305b86 }
   #review-dialog { width:min(640px,94vw); padding:18px; color:var(--text); border:0; border-radius:14px; overflow-wrap:anywhere }
   #review-dialog::backdrop { background:#14263b66 }
@@ -2055,7 +2061,7 @@ function setupSharing() {
 function setupHistory() {
   const ui = id => document.getElementById('history-' + id);
   const dialog = ui('dialog'), list = ui('list'), note = ui('status'), key = ui('key');
-  const sources = {web:'网页保存', import:'导入', publication:'投稿发布', revision:'修订发布', undo:'撤销'};
+  const sources = {web:'网页保存', import:'导入', publication:'投稿发布', revision:'修订发布', undo:'撤销', restore:'恢复'};
   const states = {pending:'待审核', approved:'已同意，待管理员执行', rejected:'已驳回'};
   const time = value => new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
   let busy = false;
@@ -2063,6 +2069,7 @@ function setupHistory() {
     const b = document.createElement('button');
     b.textContent = text; b.className = style; b.type = 'button'; b.onclick = run;
     parent.append(b);
+    return b;
   }
   async function request(action, params={}) {
     const res = await fetch('/api/history',{method:'POST',headers:{...accountHeaders,'Content-Type':'application/json'},
@@ -2071,41 +2078,46 @@ function setupHistory() {
       '暂时无法确认结果，请刷新历史核对。');
     return res.json();
   }
+  const count = c => '新增 ' + c.added + ' · 修改 ' + c.modified + ' · 删除 ' + c.deleted;
   function render(data) {
     ui('since').textContent = '记录始于 ' + time(data.started) + '（北京时间）';
-    const count = c => '新增 ' + c.added + ' · 修改 ' + c.modified + ' · 删除 ' + c.deleted;
     for (const v of data.versions) {
       const item = document.createElement('article');
       const state = v.undone_by ? '已由 V'+v.undone_by+' 撤销' : states[v.status] || '';
-      item.innerHTML = `<strong>V${v.id}　${sources[v.source]} ${v.undo_of?'V'+v.undo_of:''}</strong>
+      const source = sources[v.source] + (v.undo_of ? ' V'+v.undo_of : v.restored_from ? '到 V'+v.restored_from : '');
+      item.innerHTML = `<strong>V${v.id}　${esc(source)}</strong>
+        ${v.id===data.latest?'<span class="history-head">当前版本</span>':''}
         <small>${time(v.recorded)} · ${esc(v.author)}${v.draft_id?' · '+esc(v.draft_id)+' / r'+v.revision+' · 审核 '+esc(v.actor):''}</small>
-        <div>节点　${count(v.counts.nodes)}<br>关系　${count(v.counts.edges)}</div>
+        <div class="history-summary">节点　${count(v.counts.nodes)}<br>关系　${count(v.counts.edges)}</div>
         <b>${state} ${esc(v.reviewer)}</b>`;
-      button(item,'查看影响',()=>update('preview',{id:v.id},v,data));
+      const actions = document.createElement('div');
+      item.append(actions);
+      button(actions,'查看变更',()=>update('detail',{id:v.id},v,data),'on');
+      if (!v.undone_by && v.status!=='rejected') {
+        const label = v.status==='pending' && data.reviewer ? '审核撤销申请' :
+          data.admin ? '撤销本次变更' : '查看撤销影响';
+        button(actions,label,()=>update('preview',{id:v.id},v,data));
+      }
+      if (data.admin && v.id < data.latest)
+        button(actions,'恢复到此版本',()=>update('preview_restore',{id:v.id},v,data),'danger');
       list.append(item);
     }
     if (!data.versions.length) list.textContent = '暂无匹配的变更。';
     if (data.more) button(list,'更早的记录',()=>update('list',{before:data.versions.at(-1).id}));
   }
-  function preview(plan,v,rights) {
-    const id = v.id, share = plan.sharing;
-    const item = document.createElement('article');
-    item.innerHTML = `<strong>撤销 V${id} 的影响</strong>
-      <div>涉及已授权节点 ${share.nodes.length} 个，关系 ${share.edges.length} 条。恢复或改写后需重新授权。</div>
-      <small>${esc([...share.nodes,...share.edges].join('、'))}</small>`;
-    for (const message of plan.conflicts) {
-      const warning = document.createElement('div');
-      warning.className = 'err'; warning.textContent = message; item.append(warning);
-    }
-    for (const [kind,delta] of Object.entries(plan.changes)) {
+  function showChanges(item,changes,mode) {
+    const forward = mode==='detail';
+    for (const [kind,delta] of Object.entries(changes)) {
       for (const [name,[old,now]] of Object.entries(delta)) {
         const detail = document.createElement('details');
         const caption = document.createElement('summary');
-        const verb = !old ? '删除' : !now ? '恢复' : '还原';
+        const verb = forward ? (!old?'新增':!now?'删除':'修改') : (!old?'删除':!now?'恢复':'还原');
         caption.textContent = verb + (kind==='nodes'?'节点':'关系') + ' · ' +
           ((now || old).props?.name || RELS[(now || old).type]?.zh || '') + ' ' + name;
         detail.append(caption);
-        for (const [label,value] of [['原操作前',old],['原操作后',now]]) {
+        const pair = forward ? [['变更前',old],['变更后',now]] :
+          [[mode==='preview_restore'?'当前':'原操作后',now],['计划变更为',old]];
+        for (const [label,value] of pair) {
           const block = document.createElement('div');
           block.textContent = label + '\n' + (value ? JSON.stringify(value,null,2) : '无');
           detail.append(block);
@@ -2113,33 +2125,89 @@ function setupHistory() {
         item.append(detail);
       }
     }
+  }
+  function preview(plan,v,rights,mode) {
+    const id = v.id, restoring = mode==='preview_restore';
+    const item = document.createElement('article');
+    list.append(item);
+    if (mode==='detail') {
+      item.innerHTML = `<strong>V${id} 的变更</strong>
+        <small>只读记录，展示当时保存的内容。</small>
+        <div class="history-summary">节点　${count(v.counts.nodes)}<br>关系　${count(v.counts.edges)}</div>`;
+      button(item,'返回列表',()=>update());
+      showChanges(item,plan.changes,mode);
+      return;
+    }
+    const {sharing,totals,conflicts} = plan;
+    const impact = kind => {
+      const pairs = Object.values(plan.changes[kind]);
+      const remove = pairs.filter(([old])=>!old).length;
+      const restore = pairs.filter(([,now])=>!now).length;
+      return '删除 '+remove+' · 还原 '+(pairs.length-remove-restore)+' · 恢复 '+restore;
+    };
+    const title = restoring ? '恢复整张图谱到 V'+id : '撤销 V'+id+' 这次变更';
+    const scope = restoring ? '保留 V'+id+' 保存完成时的图谱，将覆盖其后 '+plan.later+' 次变更的结果。'
+      : '只撤销本次操作，保留后续无关修改。';
+    item.innerHTML = `<strong>${title}</strong><div>${scope}</div>
+      <div class="history-summary">${conflicts.length?'无法执行 · 以下为估算':'预览 · 尚未执行'}<br>
+      <div><b>节点　${totals.nodes.join(' → ')}</b>　${impact('nodes')}</div>
+      <div><b>关系　${totals.edges.join(' → ')}</b>　${impact('edges')}</div></div>
+      <div>涉及已授权节点 ${sharing.nodes.length} 个，关系 ${sharing.edges.length} 条。恢复或改写后需重新授权。</div>
+      <small>${esc([...sharing.nodes,...sharing.edges].join('、'))}</small>`;
+    for (const message of conflicts) {
+      const warning = document.createElement('div');
+      warning.className = 'err'; warning.textContent = message; item.append(warning);
+    }
+    let check;
+    if (plan.remove_all) {
+      const warning = document.createElement('div');
+      warning.className = 'history-warning';
+      warning.textContent = '将移除全部 '+totals.nodes[0]+' 个现有节点。' +
+        (totals.nodes[1] ? '操作后保留 '+totals.nodes[1]+' 个其他节点。' : '操作后图谱将为空。');
+      item.append(warning);
+      if (plan.token) {
+        const label = document.createElement('label');
+        check = document.createElement('input'); check.type='checkbox';
+        label.append(check,'我已核对全部节点的移除范围');
+        warning.append(label);
+      }
+    }
     button(item,'返回列表',()=>update());
     const action = (label,verb,style='') => button(item,label,()=>{
-      if (confirm(label+' V'+id+'？'+(verb==='undo'?'将生成新的图谱版本。':'')))
-        update(verb,verb==='undo'?{id,token:plan.token}:{id});
+      if (confirm(label+' V'+id+'？')) update(verb,{id});
     },style);
-    if (v.status==='pending' && rights.reviewer && (account!==v.author || demo)) {
+    if (!restoring && v.status==='pending' && rights.reviewer && (account!==v.author || demo)) {
       action('驳回申请','reject');
-      if (!plan.conflicts.length) action('同意申请','approve','primary');
+      if (!conflicts.length) action('同意申请','approve','primary');
     }
-    if (plan.token) action('确认撤销','undo','danger');
-    else if (!rights.admin && !plan.conflicts.length && !v.status && v.author===account)
+    if (plan.token) {
+      const confirmButton = button(item,restoring?'确认恢复':'确认撤销',()=>{
+        if (check && !check.checked) return;
+        if (confirm(title+'？\n节点 '+totals.nodes.join(' → ')+'，关系 '+totals.edges.join(' → ')+
+                    '。将生成新版本，原有历史保留。'))
+          update(restoring?'restore':'undo',{id,token:plan.token,...(check?{confirm_remove_all:true}:{})});
+      },'danger');
+      if (check) {
+        confirmButton.disabled = true;
+        check.onchange = ()=>{ confirmButton.disabled = !check.checked; };
+      }
+    } else if (!rights.admin && !conflicts.length && !v.status && v.author===account)
       action('申请撤销','request','primary');
-    list.append(item);
+    showChanges(item,plan.changes,mode);
   }
   async function update(action='list',params={},v,rights) {
     if (busy) return;
     busy = true; list.replaceChildren(); note.textContent = '正在读取…';
     try {
       let message = '';
-      if (action==='preview') {
+      if (['detail','preview','preview_restore'].includes(action)) {
         const plan = await request(action,params);
-        if (dialog.open) preview(plan,v,rights);
+        if (dialog.open) preview(plan,v,rights,action);
       } else {
         if (action!=='list') {
           const result = await request(action,params);
           message = states[result.status] || '已生成 V'+result.id+'，原始历史已保留。';
-          if (action==='undo') await readCloud();
+          if (action==='undo' || action==='restore') await readCloud();
           params = {};
         }
         const rows = await request('list',{query:ui('query').value.trim(),day:ui('day').value,...params});
