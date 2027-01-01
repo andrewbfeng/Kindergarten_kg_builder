@@ -67,23 +67,34 @@ BEGIN
             RAISE EXCEPTION 'Invalid role title' USING ERRCODE='P0059', DETAIL=issue;
         END IF;
     END IF;
-    UPDATE public.kg_ai_access a
-       SET audience=CASE WHEN custom_role OR target IN ('role','reviewed') THEN 'agent' ELSE target END,
-           scope=CASE WHEN custom_role OR target IN ('agent','role','reviewed') THEN target_scope END,
-           revision=CASE WHEN custom_role OR target='reviewed' THEN approval ELSE gen_random_uuid() END,
-           privacy_hint=NULL, reviewed_revision=CASE WHEN custom_role OR target='reviewed' THEN approval END,
-           teaching_reviewed=(target IN ('agent','reviewed','role_reviewed')),
-           role_name=CASE WHEN custom_role OR target='role' THEN r.role END
-      FROM jsonb_to_recordset(selection) r(id text, revision text, role text)
-      JOIN public.kg_ai_status s ON s.id=r.id AND s.scope=target_scope
-     WHERE a.id=r.id AND a.revision::text=r.revision
-       AND (a.scope IS NULL OR a.scope=target_scope)
-       AND ((target='agent' AND s.status='internal')
-            OR (target='reviewed' AND jsonb_array_length(selection)=1 AND s.manual_review)
-            OR (custom_role AND jsonb_array_length(selection)=1 AND cardinality(s.role_options)>0
-                AND (target='role_text' OR issue='person'))
-            OR (target='role' AND jsonb_array_length(selection)=1 AND r.role=ANY(s.role_options))
-            OR (target='internal' AND a.audience<>'internal'));
+    -- Revoking only removes access. Do not rescan the graph for publication eligibility.
+    IF target='internal' THEN
+        UPDATE public.kg_ai_access a
+           SET audience='internal', scope=NULL, revision=gen_random_uuid(),
+               privacy_hint=NULL, reviewed_revision=NULL, teaching_reviewed=false, role_name=NULL
+          FROM jsonb_to_recordset(selection) r(id text, revision text)
+          JOIN public.kg_node n ON n.id=r.id
+          JOIN public.kg_ai_binding b ON b.scope=target_scope
+         WHERE a.id=r.id AND a.revision::text=r.revision
+           AND a.scope=b.scope AND a.audience<>'internal';
+    ELSE
+        UPDATE public.kg_ai_access a
+           SET audience=CASE WHEN custom_role OR target IN ('role','reviewed') THEN 'agent' ELSE target END,
+               scope=CASE WHEN custom_role OR target IN ('agent','role','reviewed') THEN target_scope END,
+               revision=CASE WHEN custom_role OR target='reviewed' THEN approval ELSE gen_random_uuid() END,
+               privacy_hint=NULL, reviewed_revision=CASE WHEN custom_role OR target='reviewed' THEN approval END,
+               teaching_reviewed=(target IN ('agent','reviewed','role_reviewed')),
+               role_name=CASE WHEN custom_role OR target='role' THEN r.role END
+          FROM jsonb_to_recordset(selection) r(id text, revision text, role text)
+          JOIN public.kg_ai_status s ON s.id=r.id AND s.scope=target_scope
+         WHERE a.id=r.id AND a.revision::text=r.revision
+           AND (a.scope IS NULL OR a.scope=target_scope)
+           AND ((target='agent' AND s.status='internal')
+                OR (target='reviewed' AND jsonb_array_length(selection)=1 AND s.manual_review)
+                OR (custom_role AND jsonb_array_length(selection)=1 AND cardinality(s.role_options)>0
+                    AND (target='role_text' OR issue='person'))
+                OR (target='role' AND jsonb_array_length(selection)=1 AND r.role=ANY(s.role_options)));
+    END IF;
     GET DIAGNOSTICS changed = ROW_COUNT;
     IF changed=0 OR changed<>jsonb_array_length(selection) THEN
         RAISE EXCEPTION 'Sharing selection changed' USING ERRCODE='P0058';

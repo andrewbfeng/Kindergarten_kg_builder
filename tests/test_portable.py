@@ -1,4 +1,5 @@
 """A source and an empty receiving database, never a running site."""
+import base64
 import json
 import os
 from pathlib import Path
@@ -57,8 +58,16 @@ def test_install_and_restore_into_new_database_only(pair, sample, tmp_path):
         access = db.execute("SELECT * FROM kg_ai_access ORDER BY id").fetchall()
     report = portable.backup(src, "live", out, key)
     assert report["counts"]["kg_node"] == len(sample["nodes"])
-    assert b"T01" not in out.read_bytes() and out.stat().st_mode & 0o077 == 0
-    assert b"Device" not in Fernet(key).decrypt(out.read_bytes())
+    assert out.stat().st_mode & 0o077 == 0
+    # Short IDs can occur in random base64. Require one complete Fernet token
+    # without any extra plaintext, then check the authenticated payload.
+    encrypted = out.read_bytes()
+    assert base64.urlsafe_b64encode(base64.urlsafe_b64decode(encrypted)) == encrypted
+    payload = Fernet(key).decrypt(encrypted)
+    tables = json.loads(payload)["tables"]
+    assert "T01" in tables["kg_mcp_draft"]
+    assert "kg_mcp_token" not in tables and "kg_agent_client" not in tables
+    assert b"Device" not in payload
     assert "T01" not in json.dumps(report)
     with pytest.raises(FileExistsError):
         portable.backup(src, "live", out, key)

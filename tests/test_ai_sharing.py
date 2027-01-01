@@ -88,6 +88,40 @@ def test_batch_restores_search_then_edit_and_revoke_hide_current_version(app, mo
     assert rows(owner)["d1"]["status"] == "ready"
 
 
+def test_revoke_is_atomic_without_rescanning_teaching_content(app):
+    with psycopg.connect(kg.DSN) as conn, conn.transaction(force_rollback=True):
+        conn.execute("""INSERT INTO kg_node(id,label,name) VALUES
+                        ('a','Case','图案'),('b','Resource','白布')""")
+        chosen = conn.execute("""
+            UPDATE kg_ai_access SET scope='live', audience='agent', teaching_reviewed=true,
+                role_name='志愿者', reviewed_revision=revision, privacy_hint='clear'
+            WHERE id IN ('a','b') RETURNING id,revision::text
+        """).fetchall()
+        a, b = [dict(id=k, revision=v) for k, v in chosen]
+
+        def revoke(scope, items):
+            return conn.execute("SELECT kg_ai_share(%s,'internal',%s)",
+                                (scope, psycopg.types.json.Jsonb(items))).fetchone()[0]
+
+        for scope, items in [('demo', [a]), ('live', [a, a]), ('live', [a, dict(b, revision='old')])]:
+            with pytest.raises(psycopg.Error) as error, conn.transaction():
+                revoke(scope, items)
+            assert error.value.sqlstate == 'P0058'
+        # A withdrawal must not depend on the expensive content checks for new grants.
+        conn.execute("""
+            CREATE OR REPLACE FUNCTION kg_ai_risk(value text, teaching boolean)
+            RETURNS text LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'unexpected content scan'; END $$
+        """)
+        assert revoke('live', [a, b]) == 2
+        assert conn.execute("""
+            SELECT count(*) FROM kg_ai_access WHERE id IN ('a','b')
+              AND audience='internal' AND scope IS NULL AND NOT teaching_reviewed
+              AND role_name IS NULL AND reviewed_revision IS NULL AND privacy_hint IS NULL
+              AND revision::text NOT IN (%s,%s)
+        """, (a["revision"], b["revision"])).fetchone() == (2,)
+
+
 def test_stale_or_blocked_selection_rolls_back_and_checks_scope(app, school):
     assert login(school, "OWNER").get(API).status_code == 404
     owner = login(app, "OWNER")
