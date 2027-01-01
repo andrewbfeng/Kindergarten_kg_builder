@@ -5,6 +5,7 @@ import json
 import os
 import re
 import secrets
+import socket
 from collections import Counter, defaultdict
 from copy import deepcopy
 from contextlib import closing, contextmanager
@@ -197,6 +198,13 @@ def create_app():
     def sharing_enabled():
         return sharing_scope == mcp_scope == search_scope()
 
+    backup_scope = os.getenv("KG_BACKUP_SCOPE")
+    backup_socket = os.getenv("KG_BACKUP_SOCKET")
+
+    def backups_enabled():
+        return (backup_socket and backup_scope == mcp_scope == search_scope()
+                and (search_scope() == "live" or sharing_enabled()))
+
     history_scope = os.getenv("KG_GRAPH_HISTORY")
     if history_scope:
         if history_scope not in ("live", "demo") or history_scope != mcp_scope:
@@ -255,6 +263,8 @@ def create_app():
             flag += ' data-sharing="true"'
             if models and model_scope == search_scope() and manages_sharing(account):
                 flag += ' data-models="true"' if account == "OWNER" else ' data-models="verify"'
+        if backups_enabled() and manages_sharing(account):
+            flag += ' data-backups="true"' if account == "OWNER" else ' data-backups="verify"'
         if tracking():
             flag += ' data-history="true"'
         if drafts_enabled():
@@ -489,6 +499,34 @@ def create_app():
                     not secrets.compare_digest(hashlib.sha256(key.encode()).hexdigest(), demo_digest)):
                 abort(403)
         return data
+
+    @app.post("/api/backups")
+    def backups():
+        if not backups_enabled():
+            abort(404)
+        data = management_request()
+        action = data.get("action")
+        if action == "verify":
+            if (data.keys() != {"action", "id"} or not isinstance(data["id"], str)
+                    or not re.fullmatch("[a-f0-9]{32}", data["id"])):
+                abort(400)
+        elif action not in ("create", "status") or data.keys() != {"action"}:
+            abort(400)
+        try:
+            with socket.socket(socket.AF_UNIX) as sock:
+                sock.settimeout(3)
+                sock.connect(backup_socket)
+                payload = [backup_scope, action, data.get("id")]
+                sock.sendall(json.dumps(payload).encode() + b"\n")
+                with sock.makefile("rb") as response:
+                    result = json.loads(response.readline(2048))
+        except (OSError, ValueError):
+            abort(503)
+        if result == {"error":"refused"}:
+            abort(409)
+        if not isinstance(result, dict) or result.get("scope") != backup_scope:
+            abort(503)
+        return result
 
     @app.post("/api/model-settings")
     def model_settings():

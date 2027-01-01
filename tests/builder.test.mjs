@@ -1977,6 +1977,10 @@ test('owner sees settings without an approved service but cannot use a model', a
     await page.click('#models-policy-tab');
     assert.ok(await page.isDisabled('#models-enabled'));
     assert.ok(await page.isDisabled('#models-apply'));
+    await page.click('#models-backup-tab');
+    assert.match(await page.innerText('#models-backups'), /尚未启用/);
+    assert.ok(await page.isDisabled('#models-create'));
+    assert.ok(await page.isDisabled('#models-verify'));
     assert.ok(await page.isHidden('#models-unlock'));
   } finally { await browser.close(); }
 });
@@ -2237,4 +2241,89 @@ test('graph history separates forward changes from restoring the whole graph', a
     assert.deepEqual(calls.find(c=>c.action==='restore'),
       {action:'restore',id:7,token:'restore-proof',confirm_remove_all:true});
   } finally { await browser.close(); }
+});
+
+test('backup settings on mobile show a migration preview, integrity and a separate drill', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({viewport:{width:360,height:760}});
+    page.setDefaultTimeout(2500);
+    const html = await readFile(join(ROOT,'builder/index.html'),'utf8');
+    const flags = '<body data-cloud="true" data-account="OWNER" data-backups="true">';
+    await page.route('https://kg.test/',r=>r.fulfill({contentType:'text/html',body:html.replace('<body>',flags)}));
+    await page.route('**/api/graph',r=>r.fulfill({json:{version:'1',graph:{nodes:[],edges:[]}}}));
+    let latest=null, failed=null;
+    const calls=[], id='a'.repeat(32);
+    await page.route('**/api/backups',r=>{
+      const data=r.request().postDataJSON();
+      calls.push(data);
+      const running = data.action==='create'?'create':null;
+      if (running) latest={id,captured:'2027-01-01T03:00:00Z',verified:1798772400,nodes:244,edges:322,
+        versions:8,drafts:12,model_key:true,references:6,rebuild:true,compatible:true};
+      if (data.action==='verify') { failed='verify'; latest.verified=null; }
+      return r.fulfill({json:{scope:'live',latest,failed,running,drill:null}});
+    });
+    await page.goto('https://kg.test/');
+    await page.click('#models-open');
+    const panel=page.locator('#models-backups');
+    await panel.getByText(/暂无备份/).waitFor();
+    assert.ok(await page.isHidden('#models-profile-tab'));
+    assert.ok(await page.isDisabled('#models-verify'));
+    page.once('dialog',d=>d.dismiss());
+    await page.click('#models-create');
+    assert.deepEqual(calls,[{action:'status'}]);
+    page.once('dialog',d=>d.accept());
+    await page.click('#models-create');
+    await panel.getByText(/244/).waitFor();
+    await page.locator('#models-verify:enabled').waitFor({timeout:5000});
+    assert.deepEqual(calls,[{action:'status'},{action:'create'},{action:'status'}]);
+    await panel.getByText('迁移影响预览').click();
+    for(const word of ['322','6','主密钥','重新授权','重建','暂无恢复演练']) assert.ok((await panel.innerText()).includes(word));
+    assert.ok(await panel.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+    await page.click('#models-verify');
+    await panel.getByText(/校验失败/).waitFor();
+    assert.doesNotMatch(await panel.innerText(),/文件校验通过/);
+    assert.deepEqual(calls.at(-1),{action:'verify',id});
+    await page.click('#models-close');
+    await page.waitForFunction(()=>!document.querySelector('#models-backups').textContent.includes('244'));
+  } finally {await browser.close();}
+});
+
+test('DEMO backup tab shares manager verification, clears model secret and shows a drill receipt', async () => {
+  const browser=await chromium.launch();
+  try {
+    const page=await browser.newPage();
+    page.setDefaultTimeout(2500);
+    const html=await readFile(join(ROOT,'builder/index.html'),'utf8');
+    const flags='<body data-cloud="true" data-account="DEMO" data-sharing="true" data-models="verify" data-backups="verify">';
+    await page.route('https://kg.test/',r=>r.fulfill({contentType:'text/html',body:html.replace('<body>',flags)}));
+    await page.route('**/api/graph',r=>r.fulfill({json:{version:'1',graph:{nodes:[],edges:[]}}}));
+    await page.route('**/api/ai-sharing',r=>r.fulfill({json:{manage:true,edges:[],nodes:[]}}));
+    await page.route('**/api/model-settings',r=>r.fulfill({json:{revision:'v1',endpoints:['https://test.example'],models:[],
+      review:{enabled:false,model_id:'',policy:'standard'}}}));
+    const calls=[];
+    await page.route('**/api/backups',r=>{
+      calls.push(r.request().postDataJSON());
+      return r.fulfill({json:{scope:'demo',running:null,failed:null,latest:null,
+        drill:{id:'b'.repeat(32),completed:1798772400,seconds:26}}});
+    });
+    await page.goto('https://kg.test/');
+    await page.click('#sharing-open');
+    await page.fill('#sharing-key','dummy-code');
+    await page.click('#models-unlock');
+    await page.fill('#models-secret','sensitive');
+    await page.click('#models-backup-tab');
+    await page.locator('#models-backups').getByText(/26 秒/).waitFor();
+    assert.deepEqual(calls,[{action:'status',key:'dummy-code'}]);
+    assert.equal(await page.inputValue('#models-secret'),'');
+    await page.click('#models-policy-tab');
+    assert.ok(await page.isHidden('#models-backups'));
+    assert.ok(await page.isVisible('#models-review'));
+    await page.click('#models-close');
+    await page.route('**/api/model-settings',r=>r.fulfill({status:503}));
+    await page.fill('#sharing-key','dummy-code');
+    await page.click('#models-unlock');
+    await page.locator('#models-backups').getByText(/26 秒/).waitFor();
+    assert.ok(await page.isHidden('#models-profile-tab'));
+  } finally {await browser.close();}
 });

@@ -159,12 +159,17 @@
   #models-dialog h2 { font-size:20px; margin:0 auto 0 0 }
   #models-dialog .models-row { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:8px }
   #models-dialog nav { margin:16px 0 4px }
-  #models-dialog nav button { flex:1; padding:8px }
+  #models-dialog nav button { flex:1; min-width:0; font-size:14px; padding:7px 3px }
   #models-dialog fieldset { min-width:0; border:0; padding:0; margin:0 }
   #models-dialog label { font-weight:600; display:block; margin:12px 0; font-size:14px }
   #models-dialog :is(input:not([type=checkbox]),select) { display:block; width:100%; font-weight:400; font-size:16px; margin-top:5px; border:1px solid var(--line); padding:8px; border-radius:7px }
   #models-dialog p { font-size:13px; color:#526579; line-height:1.55 }
   #models-dialog #models-status { color:#205ebd; margin-bottom:0 }
+  #models-backups { margin-top:15px; font-size:14px; line-height:1.65 }
+  #models-backups .backup-card { padding:12px; border-radius:10px; background:#f0f6fd; margin:10px 0 }
+  #models-backups summary { color:#205ebd; font-weight:600; cursor:pointer }
+  #models-backups #models-progress { font-weight:600; color:#146b55 }
+  #models-backups #models-progress.err { color:#a32c19 }
   #models-delete { margin-right:auto }
   #privacy-dialog, #health-dialog { width:min(540px,94vw); max-height:90dvh; padding:20px; border:0; border-radius:14px; color:var(--text); line-height:1.65 }
   #privacy-dialog::backdrop, #health-dialog::backdrop { background:#14263b66 }
@@ -357,7 +362,25 @@
     <nav class="models-row">
       <button id="models-profile-tab" class="on">AI 模型配置</button>
       <button id="models-policy-tab">AI 审核设置</button>
+      <button id="models-backup-tab" hidden>备份与迁移</button>
     </nav>
+    <section id="models-backups" hidden>
+      <div class="models-row"><strong id="models-scope" style="margin-right:auto"></strong>
+        <button id="models-refresh">刷新</button></div>
+      <div id="models-progress" role="status"></div>
+      <div class="backup-card" id="models-summary"></div>
+      <div class="models-row">
+        <button id="models-verify" disabled>校验备份</button>
+        <button id="models-create" class="primary" disabled>创建加密备份</button>
+      </div>
+      <p id="models-drill"></p>
+      <details id="models-impact" hidden>
+        <summary>迁移影响预览</summary>
+        <p id="models-preview"></p>
+        <p>仅限同园同环境空库。请运维人员单独交接站点配置、证书和模型，恢复后各设备须重新授权。校验仅检查文件完整性，实际恢复需在隔离环境演练。</p>
+      </details>
+      <p>加密文件由园方运维保管。请另存异地副本，私钥离线保存。此处无法下载备份或覆盖现有库。</p>
+    </section>
     <fieldset id="models-form">
       <section id="models-profile">
         <label>模型配置<select id="models-profiles"></select></label>
@@ -1490,8 +1513,111 @@ function setupModels() {
   const dialog = ui('dialog'), secret = ui('secret'), status = ui('status');
   const list = ui('profiles'), url = ui('url'), selected = ui('selected'), enabled = ui('enabled');
   let state, auth, pending;
+  const hasModels = !!document.body.dataset.models;
+  const hasBackups = !!document.body.dataset.backups;
+  const progress = ui('progress'), panel = ui('backups');
+  ui('backup-tab').hidden = false;
+  ui('refresh').hidden = !hasBackups;
+  let backupRequest, pollTimer, backupId;
+  const date = value => new Date(typeof value==='number' ? value*1000 : value)
+    .toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
+
+  function resetBackup() {
+    clearTimeout(pollTimer);
+    backupRequest?.abort();
+    backupRequest = backupId = null;
+    for (const id of ['summary','preview','progress','drill']) ui(id).textContent = '';
+    ui('impact').open = false;
+    ui('impact').hidden = panel.hidden = true;
+    ui('backup-tab').classList.remove('on');
+    ui('form').hidden = false;
+  }
+
+  function showBackup({latest:b, drill, running, failed}) {
+    const busy = !!running;
+    backupId = b?.id;
+    ui('summary').textContent = b ? '最近备份 · ' + date(b.captured) + '（北京时间）' : '暂无备份';
+    if (b) {
+      const counts = document.createElement('div');
+      counts.textContent = b.nodes+' 个节点 · '+b.edges+' 条关系 · '+b.drafts+' 份稿件 · '+b.versions+' 个版本';
+      const check = document.createElement('div');
+      check.textContent = b.verified ? '文件校验通过 · '+date(b.verified) : '文件完整性未确认，请勿使用';
+      ui('summary').append(counts,check);
+      ui('preview').textContent = '备份编号 '+b.id+'。'+
+        (!b.compatible ? '版本不兼容，请用原版本恢复。' : '')+
+        '含 '+b.references+' 个外部媒体引用字段，文件需另行迁移。'+
+        (b.model_key ? '模型配置需原主密钥。' : '')+
+        (b.rebuild ? '模型已变化，需重建向量。' : '目标模型不一致时需重建向量。');
+    }
+    ui('impact').hidden = !b;
+    ui('drill').textContent = drill ? '上次恢复演练通过 · '+date(drill.completed)+'，耗时'+(drill.seconds?' '+drill.seconds+' 秒':'不足 1 秒')+'。'+
+      (drill.id===b?.id ? '对应当前备份。' : '对应其他备份。') : '暂无恢复演练记录';
+    progress.classList.toggle('err',!!failed);
+    progress.textContent = running==='create' ? '正在加密备份…' : running==='verify' ? '正在校验文件…'
+      : failed==='create' ? '备份创建失败，请联系运维。' : failed==='verify' ? '校验失败，请勿使用该备份。' : '';
+    ui('verify').disabled = !b || busy;
+    ui('create').disabled = busy;
+    if (busy) pollTimer = setTimeout(()=>backup('status'), 1500);
+  }
+
+  async function backup(action) {
+    if (backupRequest || pending) return;
+    clearTimeout(pollTimer);
+    secret.value = status.textContent = '';
+    ui('form').hidden = true;
+    panel.hidden = false;
+    for (const tab of ['profile','policy','backup']) ui(tab+'-tab').classList.toggle('on',tab==='backup');
+    ui('scope').textContent = (demo ? 'DEMO' : '正式库')+' · 备份与迁移';
+    if (!hasBackups) {
+      ui('summary').textContent = '尚未启用网页备份。请运维人员配置独立备份服务和园方接收公钥。';
+      return;
+    }
+    const controller = backupRequest = new AbortController();
+    const timeout = setTimeout(()=>controller.abort(),8000);
+    ui('create').disabled = ui('verify').disabled = true;
+    progress.textContent = '正在查询…';
+    try {
+      const response = await fetch('/api/backups',{method:'POST',headers:{...accountHeaders,'Content-Type':'application/json'},
+        body:JSON.stringify({action,...auth,id:action==='verify'?backupId:undefined}),signal:controller.signal});
+      const data = response.ok ? await response.json() : null;
+      if (backupRequest!==controller || !dialog.open) return;
+      if ([401,403].includes(response.status)) {
+        if (demo) document.getElementById('sharing-status').textContent = '未获授权，请核对独立管理码或重新登录。';
+        dialog.close();
+        return;
+      }
+      if (!response.ok && demo && ui('content').hidden) {
+        document.getElementById('sharing-status').textContent = '备份服务暂不可用，请联系运维。';
+        dialog.close();
+        return;
+      }
+      ui('title').textContent = '系统设置';
+      ui('content').hidden = false;
+      if (!response.ok) {
+        progress.classList.add('err');
+        progress.textContent = response.status===409 ? '任务未受理，请刷新。备份间隔至少 5 分钟，存储已满时请联系运维。'
+          : '备份服务不可用，请联系运维。';
+        return;
+      }
+      showBackup(data);
+    } catch {
+      if (backupRequest===controller) {
+        if (ui('content').hidden) status.textContent = '无法加载备份状态，请关闭后重试。';
+        else progress.textContent = '无法确认结果，请刷新核对。';
+      }
+    } finally {
+      clearTimeout(timeout);
+      if (backupRequest===controller) backupRequest=null;
+    }
+  }
+  ui('backup-tab').onclick = ui('refresh').onclick = () => backup('status');
+  ui('create').onclick = () => {
+    if (confirm('为'+(demo?'DEMO':'正式库')+'创建加密备份？将包含园内资料、稿件和历史记录。')) backup('create');
+  };
+  ui('verify').onclick = () => backup('verify');
   const current = () => state.models.find(m => m.id === list.value);
   function tab(review) {
+    resetBackup();
     ui('profile').hidden = review;
     ui('review').hidden = !review;
     ui('profile-tab').classList.toggle('on', !review);
@@ -1544,7 +1670,7 @@ function setupModels() {
     if (pending) return;
     const controller = pending = new AbortController();
     const timer = setTimeout(()=>controller.abort(),20000);
-    ui('form').disabled = ui('unlock').disabled = ui('profile-tab').disabled = ui('policy-tab').disabled = true;
+    ui('form').disabled = ui('unlock').disabled = ui('profile-tab').disabled = ui('policy-tab').disabled = ui('backup-tab').disabled = true;
     status.textContent = action === 'test' ? '正在测试连接…' : '处理中…';
     try {
       const res = await fetch('/api/model-settings',{method:'POST',headers:{...accountHeaders,'Content-Type':'application/json'},
@@ -1570,24 +1696,25 @@ function setupModels() {
       clearTimeout(timer);
       if (pending===controller) {
         pending = null;
-        ui('form').disabled = ui('unlock').disabled = ui('profile-tab').disabled = ui('policy-tab').disabled = false;
+        ui('form').disabled = ui('unlock').disabled = ui('profile-tab').disabled = ui('policy-tab').disabled = ui('backup-tab').disabled = false;
       }
     }
   }
   function clear() {
     pending?.abort();
+    resetBackup();
     pending = state = auth = null;
     secret.value = ui('name').value = ui('provider').value = status.textContent = '';
     for (const el of [list, url, selected]) el.replaceChildren();
     enabled.checked = false;
     ui('policy').value = 'standard';
     ui('help').textContent = secret.placeholder = '';
-    ui('unlock').disabled = false;
+    ui('unlock').disabled = ui('backup-tab').disabled = false;
     ui('content').hidden = true;
   }
   const entry = ui(demo ? 'unlock' : 'open');
   entry.hidden = demo;
-  entry.onclick = () => {
+  entry.onclick = async () => {
     clear();
     tab(false);
     if (demo) {
@@ -1599,7 +1726,12 @@ function setupModels() {
       ui('title').textContent = '管理员验证';
     }
     dialog.showModal();
-    send('read');
+    ui('profile-tab').hidden = ui('policy-tab').hidden = !hasModels;
+    if (hasModels) await send('read');
+    if (dialog.open && hasBackups && !state && !pending) {
+      ui('profile-tab').hidden = ui('policy-tab').hidden = true;
+      backup('status');
+    }
   };
   ui('close').onclick = () => dialog.close();
   dialog.onclose = clear;
@@ -1649,7 +1781,7 @@ function setupSharing() {
     apply.disabled = !size || (demo && !key.value);
     health.disabled = busy || (demo && !key.value);
     document.getElementById('models-unlock').hidden = !demo || !manage || busy || !key.value
-      || document.body.dataset.models !== 'verify';
+      || (document.body.dataset.models !== 'verify' && document.body.dataset.backups !== 'verify');
     for (const button of list.querySelectorAll('[data-privacy]'))
       button.disabled = busy || (demo && !key.value);
     for (const button of list.querySelectorAll('[data-role]')) {
@@ -2667,8 +2799,8 @@ document.getElementById('app-version').textContent = 'v' + APP_VERSION;
 setGraphActionsDisabled(cloud);
 if (cloud) {
   if (document.body.dataset.mcp === 'true') setupMcpToken();
-  if ((account === 'OWNER' && document.body.dataset.models === 'true') ||
-      (demo && document.body.dataset.models === 'verify')) setupModels();
+  const settings = [document.body.dataset.models,document.body.dataset.backups];
+  if ((account === 'OWNER' && settings.includes('true')) || (demo && settings.includes('verify'))) setupModels();
   if (document.body.dataset.sharing === 'true') setupSharing();
   if (document.body.dataset.history === 'true') setupHistory();
   if (document.body.dataset.reviews === 'true') setupReviews();

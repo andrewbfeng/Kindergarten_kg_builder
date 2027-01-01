@@ -5,3 +5,4 @@ shellcheck-py>=0.9
 
 -r requirements-web.txt
 -r requirements-mcp.txt
+pyrage>=1.4,<2
