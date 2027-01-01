@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 from collections import Counter, defaultdict
+from copy import deepcopy
 from contextlib import closing, contextmanager
 from datetime import timedelta
 from threading import Lock
@@ -196,6 +197,15 @@ def create_app():
     def sharing_enabled():
         return sharing_scope == mcp_scope == search_scope()
 
+    history_scope = os.getenv("KG_GRAPH_HISTORY")
+    if history_scope:
+        if history_scope not in ("live", "demo") or history_scope != mcp_scope:
+            raise ValueError("KG_GRAPH_HISTORY must match KG_MCP_SCOPE")
+        import graph_history
+
+    def tracking():
+        return history_scope == search_scope()
+
     draft_scope = os.getenv("KG_MCP_DRAFTS")
     revision_scope = os.getenv("KG_MCP_REVISIONS")
     reviewers = {"OWNER", "DEMO"}
@@ -245,6 +255,8 @@ def create_app():
             flag += ' data-sharing="true"'
             if models and model_scope == search_scope() and manages_sharing(account):
                 flag += ' data-models="true"' if account == "OWNER" else ' data-models="verify"'
+        if tracking():
+            flag += ' data-history="true"'
         if drafts_enabled():
             flag += ' data-reviews="true"'
         return builder.replace('data-cloud="true"', f'data-cloud="true" data-account="{account}"{flag}', 1)
@@ -577,6 +589,20 @@ def create_app():
             cur.execute(EDITABLE_SQL, (revision_scope, ids))
             return revision_diff(graph["updates"], cur.fetchall())
 
+    @app.post("/api/history")
+    def history():
+        if not tracking():
+            abort(404)
+        account = session["account"]
+        if request.headers.get("X-KG-Account") != account:
+            abort(403)
+        data = management_request() if account == "DEMO" else request.get_json()
+        if not isinstance(data, dict):
+            abort(400)
+        with database() as conn:
+            return graph_history.handle(conn, data, search_scope(), account, account in reviewers,
+                                        valid_graph, apply_changes)
+
     @app.route("/api/reviews", methods=["GET", "POST"])
     def review_queue():
         if not drafts_enabled():
@@ -620,13 +646,13 @@ def create_app():
                 cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
                 cur.execute("LOCK TABLE kg_node, kg_edge IN SHARE ROW EXCLUSIVE MODE")
             cur.execute("""
-                SELECT author, graph FROM public.kg_mcp_draft
+                SELECT author, graph, draft_id FROM public.kg_mcp_draft
                 WHERE id=%s AND revision=%s AND status='pending' FOR UPDATE
             """, (data["id"], data["revision"]))
             row = cur.fetchone()
             if not row:
                 abort(409)
-            author, draft_graph = row
+            author, draft_graph, draft_id = row
             if author == account and account != "DEMO":
                 if account != "OWNER" or data.get("confirm_self_review") is not True:
                     abort(403)
@@ -637,6 +663,8 @@ def create_app():
                 if not revise:
                     cur.execute("LOCK TABLE kg_node, kg_edge IN SHARE ROW EXCLUSIVE MODE")
                 current = kg.read_graph(cur)
+                if tracking():
+                    before = deepcopy(current)
                 try:
                     if revise:
                         diff = review_diff(conn, draft_graph)
@@ -669,6 +697,9 @@ def create_app():
                         """, (json.dumps(change["after"]), kg.node_content(node), change["id"]))
                 else:
                     kg.upsert_graph(cur, draft_graph)
+                if tracking():
+                    graph_history.record(cur, search_scope(), before, account, "revision" if revise else "publication",
+                                         author=author, draft_id=draft_id, revision=data["revision"])
                 status = "approved"
             cur.execute("""
                 UPDATE public.kg_mcp_draft SET status=%s, reviewer=%s, decided_at=now()
@@ -727,6 +758,9 @@ def create_app():
             if account.startswith("T") and len(current["nodes"]) > 1 and not data["graph"]["nodes"]:
                 abort(403)
             apply_changes(cur, current, data["graph"])
+            if tracking():
+                source = "import" if data.get("source") == "import" else "web"
+                graph_history.record(cur, search_scope(), current, account, source)
             return {"version": version(kg.read_graph(cur))}
 
     return app

@@ -31,10 +31,13 @@ def program_files(root):
     source = web.read_text()
     if (root / "manifest.json").is_file():
         from bundle import NAMES
+        if "import graph_history" not in source:
+            NAMES = tuple(n for n in NAMES if n != "scripts/graph_history.py")
         if "from model_settings import" not in source:
             return tuple(n for n in NAMES if n != "scripts/model_settings.py")
         return NAMES
-    return FILES + tuple(f"scripts/{module}.py" for module in ("reviews", "service_guard", "model_settings")
+    extra = ("scripts/graph_history.py",) if "import graph_history" in source else ()
+    return FILES + extra + tuple(f"scripts/{module}.py" for module in ("reviews", "service_guard", "model_settings")
                          if f"from {module} import" in source)
 
 

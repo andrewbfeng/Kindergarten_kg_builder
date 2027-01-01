@@ -23,8 +23,8 @@ READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 # Cumulative grants. The service still controls which tools are enabled.
 READ = {"search_nodes", "get_node", "related_nodes", "search_knowledge", "check_connection",
         "get_teaching_context", "get_ontology"}
-GRANTS = {"read": READ, "drafts": READ | {"list_drafts"},
-          "write": READ | {"list_drafts", "validate_draft", "save_draft", "propose_revision"}}
+GRANTS = {"read": READ, "drafts": READ | {"list_drafts", "list_versions"},
+          "write": READ | {"list_drafts", "list_versions", "request_undo", "validate_draft", "save_draft", "propose_revision"}}
 
 
 def audit(state, operation, result):
@@ -140,6 +140,17 @@ def register_drafts(server, source, scope, revisions):
         续建优先传 summary_only=true，按 pending、approved、rejected 分页，next_after 为空时结束。
         摘要仅列节点、关系结构及修订目标。同账号可用 approved 新增稿的 nodes 中的 ID 补交关系。"""
         return await service(ctx).list_drafts(status, after, limit, summary_only)
+
+    if scope and os.getenv("KG_GRAPH_HISTORY") == scope:
+        @server.tool(annotations=READ_ONLY)
+        async def list_versions(ctx: Context, before: After = 0, limit: Limit = 10) -> dict[str, object]:
+            """仅查询本人已发布变更摘要，按版本倒序。下一页传 next_before。不含教学正文。"""
+            return await service(ctx).list_versions(before, limit)
+
+        @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))
+        async def request_undo(ctx: Context, version: After) -> dict[str, object]:
+            """经本人确认后，提交本人版本的撤销申请。仍需人工处理，不会直接修改图谱。"""
+            return await service(ctx).request_undo(version)
 
 
 async def token_account(pool, digest):
