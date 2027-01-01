@@ -23,6 +23,9 @@ def snapshot(c):
                    db.execute("SELECT id,label,name,fields FROM kg_ai_current")}
         ready, = db.execute("SELECT count(embedding) FROM kg_ai_current").fetchone()
         links = set(db.execute("SELECT src,type,dst FROM kg_ai_link"))
+        history = False
+        if db.execute("SELECT to_regclass('public.kg_history_start') IS NOT NULL").fetchone()[0]:
+            history = db.execute("SELECT scope FROM kg_history_start").fetchall() == [("demo",)]
         edge_access = None
         if db.execute("SELECT to_regclass('public.kg_ai_edge_access') IS NOT NULL").fetchone()[0]:
             edge_access = set(db.execute("SELECT id,revision,scope,src_revision,dst_revision FROM kg_ai_edge_access"))
@@ -32,7 +35,7 @@ def snapshot(c):
         raise RuntimeError("Access mismatch")
     if not ready or ready != len(visible):
         raise RuntimeError("AI index not ready")
-    return dict(visible=visible, hidden=published-visible.keys(), links=links, access=access, edge_access=edge_access)
+    return dict(history=history, visible=visible, hidden=published-visible.keys(), links=links, access=access, edge_access=edge_access)
 
 
 def post(c, token, path, request, expected):
@@ -62,7 +65,12 @@ def probe(state, case, rpc, access="write"):
     tools = rpc("/mcp", request, 200)["tools"]
     excluded = {"read": {"save_draft", "propose_revision", "list_drafts", "validate_draft"},
                 "drafts": {"save_draft", "propose_revision", "validate_draft"}, "write": set()}[access]
-    if label != "Case" or {t["name"] for t in tools} != TOOLS - excluded:
+    expected = TOOLS - excluded
+    if state.get("history") and access != "read":
+        expected.add("list_versions")
+        if access == "write":
+            expected.add("request_undo")
+    if label != "Case" or {t["name"] for t in tools} != expected:
         raise RuntimeError("Wrong case or tool list")
 
     def call(name, negative=False, **arguments):

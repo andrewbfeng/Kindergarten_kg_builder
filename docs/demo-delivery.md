@@ -130,3 +130,7 @@ journalctl -u kg-delivery@check.service -u kg-delivery@plan.service -n 80 --no-p
 - 主机重启会丢失临时回退计时器。如存在 pending.json 或回退失败，停用轮询，核对状态和备份后用同一配置执行 `demo_ops.py CONFIG rollback` 并检查两项 DEMO 服务，禁止直接删除 pending 或自动覆盖数据库。已经 accept 后如需降版，按人工维护流程回切已验证的旧链接并重新验收。
 
 如已启用[独立客户端授权](agent-clients.md)，十一工具检查适用于可写授权。只读令牌需显式设置 --access read，含稿件读取权限时设置 --access drafts。
+
+## 图谱变更历史与撤销（#118）
+
+首次启用需人工升级基线和网关。按[图谱变更历史手册](graph-history.md)单独迁移目标库，先演练再切换。

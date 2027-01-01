@@ -11,7 +11,7 @@ import tarfile
 AUTO = ("builder/index.html", "web/login.html", "scripts/webapp.py", "scripts/kg_mcp.py",
         "scripts/agent_api.py", "scripts/knowledge.py", "scripts/reviews.py", "scripts/service_guard.py")
 FIXED = ("db/schema.sql", "ontology/ontology.json", "scripts/kg.py", "scripts/search_service.py",
-         "scripts/model_settings.py")
+         "scripts/model_settings.py", "scripts/graph_history.py")
 FILES = AUTO + FIXED
 NAMES = (*FILES, "manifest.json")
 LIMIT = 8 * 1024 * 1024

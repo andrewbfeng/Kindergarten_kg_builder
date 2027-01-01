@@ -414,3 +414,21 @@ class KnowledgeService:
                 row["revision_targets"] = [u["id"] for u in graph.get("updates", [])]
             return {"drafts": rows, "next_after": rows[-1]["id"] if len(drafts) > limit else None,
                     "notice": "仅含本人已保存的历史稿件，不代表当前图谱。未保存的关系请从原对话或备份找回。"}
+
+    @validate_call
+    async def list_versions(self, before: After = 0, limit: Limit = 10) -> dict[str, object]:
+        rows = await self._rows("""
+            SELECT id,recorded,source,counts,status,undone_by
+            FROM public.kg_version_summary WHERE scope=%s AND author=%s AND id<%s
+            ORDER BY id DESC LIMIT %s
+        """, (self._search_scope, self._author(), before or 2**63-1, limit+1))
+        return {"versions": rows[:limit], "next_before": rows[limit-1]["id"] if len(rows) > limit else None}
+
+    @validate_call
+    async def request_undo(self, version: After) -> dict[str, object]:
+        async with self._transaction(write=True, error="撤销申请暂不可用，请核对申请状态") as conn:
+            cur = await conn.execute("SELECT public.kg_request_undo(%s,%s,%s)",
+                                     (self._search_scope, self._author(), version))
+            if not (await cur.fetchone())[0]:
+                raise ValueError("无法申请，请核对本人的版本及申请状态")
+            return {"status": "pending"}

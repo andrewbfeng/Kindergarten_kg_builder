@@ -178,6 +178,17 @@
   #health-counts span { padding:8px; background:#eff5ff; color:#214f96; border-radius:6px; font-weight:600 }
   #health-cases { width:100% }
   #health-result { white-space:pre-line; padding:12px; border-left:3px solid #2f6fde; background:var(--bg) }
+  #history-dialog { width:min(660px,94vw); max-height:88dvh; padding:18px; border:0; border-radius:14px; color:var(--text); overflow-wrap:anywhere; line-height:1.65 }
+  #history-dialog::backdrop { background:#14263b66 }
+  #history-dialog > div:first-child, #history-filter { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:12px }
+  #history-filter input { padding:8px; min-width:0; max-width:100%; flex:1 1 150px; border:1px solid var(--line); border-radius:6px }
+  #history-dialog small { display:block; color:var(--muted) }
+  #history-dialog strong { font-size:17px }
+  #history-list article { border:1px solid var(--line); border-radius:10px; padding:14px; margin-top:12px }
+  #history-list button { margin:8px 6px 0 0 }
+  #history-list details { border-top:1px solid var(--line); padding:6px 0 }
+  #history-list details div { white-space:pre-wrap; background:#f2f6fa; padding:10px; margin-top:6px }
+  #history-status { color:#305b86 }
   #review-dialog { width:min(640px,94vw); padding:18px; color:var(--text); border:0; border-radius:14px; overflow-wrap:anywhere }
   #review-dialog::backdrop { background:#14263b66 }
   #review-dialog h2 { margin:0 auto 0 0; font-size:19px }
@@ -267,6 +278,7 @@
     <button id="btn-clear" class="danger">清空</button>
     <button id="models-open" hidden>系统设置</button>
     <button id="sharing-open" hidden>AI 共享</button>
+    <button id="history-open" hidden>变更历史</button>
     <button id="review-open" hidden>待审核</button>
     <button id="mcp-open" hidden>MCP 令牌</button>
     <form class="cloud-only" method="post" action="/logout"><button>退出</button></form>
@@ -385,6 +397,18 @@
   <label>按案例检查<select id="health-cases"></select></label>
   <p id="health-result" role="status"></p>
   <small>本次只读检查覆盖全库已发布知识。数据变化后请关闭并重新检查。</small>
+</dialog>
+<dialog id="history-dialog" aria-label="图谱变更历史">
+  <div><strong>图谱变更历史</strong><button id="history-close">关闭</button></div>
+  <form id="history-filter">
+    <input id="history-query" aria-label="按账号、节点 ID 或稿号查询" placeholder="账号、节点 ID 或稿号" maxlength="128">
+    <input id="history-day" type="date" aria-label="变更日期（北京时间）">
+    <input id="history-key" type="password" autocomplete="off" aria-label="独立管理码" placeholder="独立管理码">
+    <button>查询 / 刷新</button>
+  </form>
+  <small id="history-since"></small>
+  <div id="history-status" role="status"></div>
+  <div id="history-list"></div>
 </dialog>
 <dialog id="review-dialog" aria-labelledby="review-title">
   <footer><h2 id="review-title">待审核稿件</h2><button id="review-refresh">刷新</button><button id="review-close" autofocus>关闭</button></footer>
@@ -521,6 +545,7 @@ function save() {
 }
 
 const syncStatus = document.getElementById('sync'), retry = document.getElementById('retry');
+let importPending = false;
 let revision = '', dirty = false, saving = false, reading = false;
 function syncNote(text, action) {
   syncStatus.textContent = text;
@@ -548,10 +573,11 @@ async function saveCloud() {
       const snapshot = JSON.stringify(graph);
       const res = await fetch('/api/graph', {
         method:'PUT', headers:{...accountHeaders, 'Content-Type':'application/json'},
-        body:JSON.stringify({version:revision, graph}), signal:AbortSignal.timeout(20000)
+        body:JSON.stringify({version:revision, graph, ...(importPending ? {source:'import'} : {})}), signal:AbortSignal.timeout(20000)
       });
       if (!res.ok) return syncFailed(res.status);
       revision = (await res.json()).version;
+      importPending = false;
       dirty = JSON.stringify(graph) !== snapshot;
     }
     syncNote('已保存到云端');
@@ -1343,6 +1369,7 @@ function applyImport(g, merge) {
     const keys = new Set(graph.edges.map(e => e.type + e.from + e.to));
     for (const e of g.edges) if (!keys.has(e.type + e.from + e.to)) graph.edges.push(e);
   } else { graph = g; pos.clear(); }
+  importPending = cloud;
   selectedId = null; closeModal(); changed(); setTimeout(fit, 900);
 }
 document.getElementById('btn-import').onclick = () => {
@@ -2025,6 +2052,117 @@ function setupSharing() {
   ui('open').onclick = () => openSharing();
 }
 
+function setupHistory() {
+  const ui = id => document.getElementById('history-' + id);
+  const dialog = ui('dialog'), list = ui('list'), note = ui('status'), key = ui('key');
+  const sources = {web:'网页保存', import:'导入', publication:'投稿发布', revision:'修订发布', undo:'撤销'};
+  const states = {pending:'待审核', approved:'已同意，待管理员执行', rejected:'已驳回'};
+  const time = value => new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
+  let busy = false;
+  function button(parent, text, run, style='') {
+    const b = document.createElement('button');
+    b.textContent = text; b.className = style; b.type = 'button'; b.onclick = run;
+    parent.append(b);
+  }
+  async function request(action, params={}) {
+    const res = await fetch('/api/history',{method:'POST',headers:{...accountHeaders,'Content-Type':'application/json'},
+      body:JSON.stringify({action,...params,...(demo ? {key:key.value} : {})}),signal:AbortSignal.timeout(15000)});
+    if (!res.ok) throw Error(({403:'请核对权限和管理码。',409:'版本或申请已变化，请刷新后重新预览。'})[res.status] ||
+      '暂时无法确认结果，请刷新历史核对。');
+    return res.json();
+  }
+  function render(data) {
+    ui('since').textContent = '记录始于 ' + time(data.started) + '（北京时间）';
+    const count = c => '新增 ' + c.added + ' · 修改 ' + c.modified + ' · 删除 ' + c.deleted;
+    for (const v of data.versions) {
+      const item = document.createElement('article');
+      const state = v.undone_by ? '已由 V'+v.undone_by+' 撤销' : states[v.status] || '';
+      item.innerHTML = `<strong>V${v.id}　${sources[v.source]} ${v.undo_of?'V'+v.undo_of:''}</strong>
+        <small>${time(v.recorded)} · ${esc(v.author)}${v.draft_id?' · '+esc(v.draft_id)+' / r'+v.revision+' · 审核 '+esc(v.actor):''}</small>
+        <div>节点　${count(v.counts.nodes)}<br>关系　${count(v.counts.edges)}</div>
+        <b>${state} ${esc(v.reviewer)}</b>`;
+      button(item,'查看影响',()=>update('preview',{id:v.id},v,data));
+      list.append(item);
+    }
+    if (!data.versions.length) list.textContent = '暂无匹配的变更。';
+    if (data.more) button(list,'更早的记录',()=>update('list',{before:data.versions.at(-1).id}));
+  }
+  function preview(plan,v,rights) {
+    const id = v.id, share = plan.sharing;
+    const item = document.createElement('article');
+    item.innerHTML = `<strong>撤销 V${id} 的影响</strong>
+      <div>涉及已授权节点 ${share.nodes.length} 个，关系 ${share.edges.length} 条。恢复或改写后需重新授权。</div>
+      <small>${esc([...share.nodes,...share.edges].join('、'))}</small>`;
+    for (const message of plan.conflicts) {
+      const warning = document.createElement('div');
+      warning.className = 'err'; warning.textContent = message; item.append(warning);
+    }
+    for (const [kind,delta] of Object.entries(plan.changes)) {
+      for (const [name,[old,now]] of Object.entries(delta)) {
+        const detail = document.createElement('details');
+        const caption = document.createElement('summary');
+        const verb = !old ? '删除' : !now ? '恢复' : '还原';
+        caption.textContent = verb + (kind==='nodes'?'节点':'关系') + ' · ' +
+          ((now || old).props?.name || RELS[(now || old).type]?.zh || '') + ' ' + name;
+        detail.append(caption);
+        for (const [label,value] of [['原操作前',old],['原操作后',now]]) {
+          const block = document.createElement('div');
+          block.textContent = label + '\n' + (value ? JSON.stringify(value,null,2) : '无');
+          detail.append(block);
+        }
+        item.append(detail);
+      }
+    }
+    button(item,'返回列表',()=>update());
+    const action = (label,verb,style='') => button(item,label,()=>{
+      if (confirm(label+' V'+id+'？'+(verb==='undo'?'将生成新的图谱版本。':'')))
+        update(verb,verb==='undo'?{id,token:plan.token}:{id});
+    },style);
+    if (v.status==='pending' && rights.reviewer && (account!==v.author || demo)) {
+      action('驳回申请','reject');
+      if (!plan.conflicts.length) action('同意申请','approve','primary');
+    }
+    if (plan.token) action('确认撤销','undo','danger');
+    else if (!rights.admin && !plan.conflicts.length && !v.status && v.author===account)
+      action('申请撤销','request','primary');
+    list.append(item);
+  }
+  async function update(action='list',params={},v,rights) {
+    if (busy) return;
+    busy = true; list.replaceChildren(); note.textContent = '正在读取…';
+    try {
+      let message = '';
+      if (action==='preview') {
+        const plan = await request(action,params);
+        if (dialog.open) preview(plan,v,rights);
+      } else {
+        if (action!=='list') {
+          const result = await request(action,params);
+          message = states[result.status] || '已生成 V'+result.id+'，原始历史已保留。';
+          if (action==='undo') await readCloud();
+          params = {};
+        }
+        const rows = await request('list',{query:ui('query').value.trim(),day:ui('day').value,...params});
+        if (dialog.open) render(rows);
+      }
+      note.textContent = message;
+      dialog.scrollTop = 0;
+    } catch(e) { note.textContent = e.message; }
+    finally { busy=false; }
+  }
+  key.hidden = !demo;
+  ui('filter').onsubmit = e => { e.preventDefault(); update(); };
+  ui('close').onclick = ()=>dialog.close();
+  dialog.onclose = ()=>{ ui('filter').reset(); list.replaceChildren(); ui('since').textContent=''; };
+  ui('open').hidden = false;
+  ui('open').onclick = ()=>{
+    if (busy || dirty || saving || !revision) return alert('请等图谱同步完成后再试。');
+    dialog.showModal();
+    if (demo) note.textContent = 'DEMO 为共用账号。请填写独立管理码后查询。';
+    else update();
+  };
+}
+
 function setupReviews() {
   const open = document.getElementById('review-open'), dialog = document.getElementById('review-dialog');
   const list = document.getElementById('review-list'), status = document.getElementById('review-status');
@@ -2464,6 +2602,7 @@ if (cloud) {
   if ((account === 'OWNER' && document.body.dataset.models === 'true') ||
       (demo && document.body.dataset.models === 'verify')) setupModels();
   if (document.body.dataset.sharing === 'true') setupSharing();
+  if (document.body.dataset.history === 'true') setupHistory();
   if (document.body.dataset.reviews === 'true') setupReviews();
   document.getElementById('account').textContent = demo ? '演示图谱 · Demo' : '正式图谱 · ' + (account === 'OWNER' ? '管理员' : '教师 ' + account);
   document.getElementById('first-case').onclick = () => openNodeForm(null, 'Case');

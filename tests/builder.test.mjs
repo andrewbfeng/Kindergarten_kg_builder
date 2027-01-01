@@ -2147,3 +2147,44 @@ test('import rejects unknown philosophy subtypes before replacing the graph', as
     await browser.close();
   }
 });
+
+test('graph history previews changes and conflicts before undo on mobile', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({viewport:{width:390,height:844}});
+    page.setDefaultTimeout(3000);
+    const html = await readFile(join(ROOT,'builder/index.html'),'utf8');
+    const calls = [];
+    const v = {id:104, actor:'T03', author:'T01', draft_id:'visit', revision:1, source:'publication',
+      recorded:'2026-11-01T02:30:00Z', counts:{nodes:{added:1,modified:0,deleted:0},edges:{added:0,modified:0,deleted:0}}};
+    let conflict = true;
+    await page.route('https://kg.test/', r => r.fulfill({contentType:'text/html',
+      body:html.replace('<body>', '<body data-cloud="true" data-account="OWNER" data-history="true">')}));
+    await page.route('**/api/graph', r => r.fulfill({json:{version:'1',graph:{nodes:[],edges:[]}}}));
+    await page.route('**/api/history', r => {
+      const req = r.request().postDataJSON();
+      calls.push(req);
+      const plan = {changes:{nodes:{bird:[null,{label:'Case',props:{name:'<img src=x>观察鸟'}}]},edges:{}},
+        sharing:{nodes:['bird'],edges:[]},conflicts:conflict?['关系 later 仍需节点 bird']:[],token:conflict?null:'proof'};
+      const list = {versions:[v],started:v.recorded,admin:true,reviewer:true};
+      return r.fulfill({json:req.action==='list'?list:req.action==='preview'?plan:{id:106}});
+    });
+    await page.goto('https://kg.test/');
+    await page.click('#history-open');
+    const dialog = page.locator('#history-dialog');
+    await dialog.getByText('查看影响').click();
+    await dialog.getByText(/later/).waitFor();
+    assert.equal(await dialog.locator('img').count(),0);
+    assert.equal(await dialog.getByText('确认撤销').count(),0);
+    assert.ok(await dialog.evaluate(el=>el.scrollWidth <= el.clientWidth));
+    await dialog.getByText('返回列表').click();
+    conflict = false;
+    await dialog.getByText('查看影响').click();
+    await dialog.locator('summary').filter({hasText:'观察鸟'}).waitFor();
+    assert.deepEqual(calls.map(c=>c.action),['list','preview','list','preview']);
+    page.once('dialog', d=>d.accept());
+    await dialog.getByText('确认撤销').click();
+    await dialog.getByText(/已生成 V106/).waitFor();
+    assert.deepEqual(calls.find(c=>c.action==='undo'),{action:'undo',id:104,token:'proof'});
+  } finally { await browser.close(); }
+});
