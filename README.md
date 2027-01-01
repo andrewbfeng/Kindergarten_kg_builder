@@ -102,3 +102,7 @@ Edit `ontology/ontology.json`, then run `python scripts/sync_builder.py` and `py
 教师可使用[三套工作流](skills/README.md)。自研系统接入见[只读 API 与 OpenAPI](docs/agent-api.md)。
 
 应用开发者可使用[Python SDK 和命令行](sdk/README.md)。各客户端支持情况见[验证记录](docs/client-validation.md)。
+
+## 独立交付与迁移
+
+新园空库安装、同园加密备份及异机恢复见[园所交付手册](docs/portable.md)。
