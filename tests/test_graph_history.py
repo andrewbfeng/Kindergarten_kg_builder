@@ -249,7 +249,13 @@ def test_demo_history_key_and_scope(site, monkeypatch):
         vid = call(demo_user, key=key)["versions"][0]["id"]
         token = call(demo_user, "preview", id=vid, key=key)["token"]
         call(demo_user, "undo", 403, id=vid, token=token, key="wrong")
-        call(demo_user, "undo", id=vid, token=token, key=key)
+        call(demo_user, "undo", 409, id=vid, token=token, key=key)
+        call(demo_user, "undo", id=vid, token=token, key=key, confirm_remove_all=True)
+        call(demo_user, "preview_restore", 403, id=vid)
+        plan = call(demo_user, "preview_restore", id=vid, key=key)
+        call(demo_user, "restore", 403, id=vid, key="wrong", token=plan["token"])
+        call(demo_user, "restore", id=vid, key=key, token=plan["token"])
+        assert "demo-only" in demo_user.get(GRAPH).text
         assert call(login(site, "OWNER"))["versions"] == []
     finally:
         import psycopg
@@ -288,3 +294,161 @@ def test_double_confirmation_and_changed_sharing(site):
                               [owner, login(site, "OWNER")]))
     assert sorted(codes) == [200, 409]
     assert len(call(owner)["versions"]) == 2
+
+
+def test_view_changes_is_forward_and_counts_only_changed_ids(site):
+    owner = login(site, "OWNER")
+    original = owner.get(GRAPH).json["graph"]
+    count = len(original["nodes"])
+    assert count > 0
+    add(owner, {"id": "cloth", "label": "Resource", "props": {"name": "棉布"}})
+    [v] = call(owner)["versions"]
+    vid = v["id"]
+    detail = call(owner, "detail", id=vid)
+    assert set(detail) == {"changes"}
+    assert list(detail["changes"]["nodes"]) == ["cloth"]
+    assert detail["changes"]["nodes"]["cloth"][0] is None
+    plan = preview(owner, vid)
+    assert plan["totals"]["nodes"] == [count + 1, count]
+    assert plan["totals"]["edges"] == [len(original["edges"])] * 2
+    assert not plan["remove_all"]
+    assert len(owner.get(GRAPH).json["graph"]["nodes"]) == count + 1
+    assert call(owner)["versions"] == [v]
+
+
+def test_restore_uses_end_of_selected_version_and_preserves_previous_head(site):
+    owner, teacher = login(site, "OWNER"), login(site, "T01")
+    publish(teacher, owner)
+    [first] = call(owner)["versions"]
+    vid = first["id"]
+    target = owner.get(GRAPH).json["graph"]
+    stable = rows(owner)["rs-sink"]
+    data = owner.get(GRAPH).json
+    next(n for n in data["graph"]["nodes"] if n["id"] == "rain")["props"]["name"] = "新标题"
+    assert owner.put(GRAPH, json=data).status_code == 200
+    add(teacher, {"id":"new", "label":"Resource", "props":{"name":"新材料"}},
+        edges=[{"id":"later","type":"USES_RESOURCE","from":"rain","to":"new"}])
+    head = call(owner)["versions"][0]["id"]
+    assert owner.post(API, json=batch([rows(owner)["rain"]])).status_code == 200
+    current = owner.get(GRAPH).json["graph"]
+    plan = call(owner, "preview_restore", id=vid)
+    assert plan["latest"] == head and plan["later"] == 2
+    assert plan["totals"]["nodes"] == [len(current["nodes"]), len(target["nodes"])]
+    assert set(plan["changes"]["nodes"]) == {"new","rain"}
+    assert list(plan["changes"]["edges"]) == ["later"]
+    assert plan["sharing"]["nodes"] == ["rain"] and not plan["conflicts"]
+    assert owner.get(GRAPH).json["graph"] == current
+    restore = call(owner, "restore", id=vid, token=plan["token"])
+    assert owner.get(GRAPH).json["graph"] == target
+    assert rows(owner)["rain"]["status"] == "internal" and rows(owner)["rs-sink"] == stable
+    history = call(owner)
+    assert history["latest"] == restore["id"] and len(history["versions"]) == 4
+    assert history["versions"][0]["restored_from"] == vid
+    assert history["versions"][0]["source"] == "restore"
+    assert not history["versions"][-1]["undone_by"]
+    assert not call(owner, "preview_restore", id=restore["id"])["token"]
+    back = call(owner, "preview_restore", id=head)
+    call(owner, "restore", id=head, token=back["token"])
+    assert owner.get(GRAPH).json["graph"] == current
+    assert rows(owner)["rain"]["status"] == "internal"
+
+
+def test_restore_requires_admin_specific_fresh_preview_and_intact_chain(site):
+    owner, teacher, reviewer = [login(site, a) for a in ("OWNER","T01","T03")]
+    add(teacher, {"id":"first","label":"Resource","props":{"name":"一"}})
+    vid = call(owner)["versions"][0]["id"]
+    add(owner, {"id":"second","label":"Resource","props":{"name":"二"}})
+    call(reviewer, "detail", 404, id=vid)
+    plan = call(owner, "preview_restore", id=vid)
+    for user in (teacher, reviewer):
+        call(user, "preview_restore", 403, id=vid)
+        call(user, "restore", 403, id=vid, token=plan["token"])
+    call(owner, "undo", 409, id=vid, token=plan["token"])
+    call(owner, "restore", 409, id=vid, token=preview(owner,vid)["token"])
+    add(teacher, {"id":"third","label":"Resource","props":{"name":"三"}})
+    call(owner, "restore", 409, id=vid, token=plan["token"])
+    plan = call(owner, "preview_restore", id=vid)
+    assert plan["token"]
+    # Simulate an out-of-band edit even to an object outside this delta.
+    with kg.connect() as conn:
+        conn.execute("""UPDATE kg_node SET props='{"name":"旁路改动"}' WHERE id='rs-sink'""")
+    bad = call(owner, "preview_restore", id=vid)
+    assert not bad["token"] and bad["conflicts"]
+    call(owner, "restore", 409, id=vid, token=plan["token"])
+    assert len(call(owner)["versions"]) == 3
+
+
+def test_restore_import_deletions_and_protect_empty_target(site):
+    owner = login(site, "OWNER")
+    data = owner.get(GRAPH).json
+    data.update(graph=dict(nodes=[],edges=[]), source="import")
+    assert owner.put(GRAPH, json=data).status_code == 200
+    empty_id = call(owner)["versions"][0]["id"]
+    add(owner, {"id":"only","label":"Resource","props":{"name":"唯一节点"}})
+    previous = call(owner)["versions"][0]["id"]
+    plan = call(owner, "preview_restore", id=empty_id)
+    assert plan["remove_all"] and plan["totals"]["nodes"] == [1,0]
+    call(owner, "restore", 409, id=empty_id, token=plan["token"])
+    call(owner, "restore", id=empty_id, token=plan["token"], confirm_remove_all=True)
+    assert owner.get(GRAPH).json["graph"] == dict(nodes=[],edges=[])
+    plan = call(owner, "preview_restore", id=previous)
+    assert plan["totals"]["nodes"] == [0,1]
+    call(owner, "restore", id=previous, token=plan["token"])
+    assert "only" in rows(owner)
+
+
+def test_restore_checks_legacy_chain_after_repeated_migration(site):
+    owner = login(site, "OWNER")
+    for name in ("a", "b", "c"):
+        add(owner, {"id":name,"label":"Resource","props":{"name":name}})
+    history = call(owner)
+    newest, middle, oldest = [v["id"] for v in history["versions"]]
+    with kg.connect() as db:
+        db.execute("""ALTER TABLE kg_graph_version DROP COLUMN parent_id, DROP COLUMN restored_from,
+                       DROP COLUMN before_hash, DROP COLUMN after_hash""")
+        db.execute(SQL.read_text())
+        db.execute(SQL.read_text())
+    assert call(owner) == history
+    plan = call(owner, "preview_restore", id=oldest)
+    assert plan["later"] == 2 and plan["token"]
+    with kg.connect() as db:
+        db.execute("DELETE FROM kg_graph_version WHERE id=%s", (middle,))
+    broken = call(owner, "preview_restore", id=oldest)
+    assert broken["conflicts"] and not broken["token"]
+    call(owner, "restore", 409, id=oldest, token=plan["token"])
+    assert call(owner)["latest"] == newest
+    # A malformed delta must produce a safe, readable conflict.
+    with kg.connect() as db:
+        db.execute("UPDATE kg_graph_version SET changes='{}' WHERE id=%s", (newest,))
+    broken = call(owner, "preview_restore", id=oldest)
+    assert broken["conflicts"] and not broken["token"]
+
+
+def test_restore_expiry_failure_and_double_submit(site, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from itsdangerous import TimestampSigner
+    owner = login(site, "OWNER")
+    add(owner, {"id":"v1","label":"Resource","props":{"name":"材料"}})
+    vid = call(owner)["latest"]
+    baseline = owner.get(GRAPH).json["graph"]
+    add(owner, {"id":"v2","label":"Resource","props":{"name":"观察"}})
+    before = owner.get(GRAPH).json["graph"]
+    params = dict(action="restore", id=vid, token=call(owner,"preview_restore",id=vid)["token"])
+    with monkeypatch.context() as m:
+        now = TimestampSigner("test").get_timestamp()
+        m.setattr(TimestampSigner,"get_timestamp",lambda self:now+301)
+        call(owner, code=409, **params)
+    with kg.connect() as db:
+        db.execute("ALTER TABLE kg_graph_version ADD CONSTRAINT fail_restore CHECK (source <> 'restore') NOT VALID")
+    try:
+        call(owner, code=503, **params)
+        assert owner.get(GRAPH).json["graph"] == before
+    finally:
+        with kg.connect() as db:
+            db.execute("ALTER TABLE kg_graph_version DROP CONSTRAINT fail_restore")
+    with ThreadPoolExecutor(2) as pool:
+        codes = list(pool.map(lambda client: client.post(HISTORY,json=params).status_code,
+                              [owner, login(site,"OWNER")]))
+    assert sorted(codes) == [200,409]
+    assert owner.get(GRAPH).json["graph"] == baseline
+    assert len(call(owner)["versions"]) == 3
