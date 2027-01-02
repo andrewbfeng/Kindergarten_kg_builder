@@ -452,3 +452,24 @@ def test_restore_expiry_failure_and_double_submit(site, monkeypatch):
     assert sorted(codes) == [200,409]
     assert owner.get(GRAPH).json["graph"] == baseline
     assert len(call(owner)["versions"]) == 3
+
+def test_undone_approval_no_longer_supplies_private_endpoint(site):
+    owner = login(site, "OWNER")
+    token = publish(login(site, "T01"), owner)
+    vid = call(owner)["versions"][0]["id"]
+    link = dict(draft_id="link", nodes=[{"id":"act","label":"Activity","props":{"name":"观察"}}],
+                edges=[{"id":"step","from":"rain","to":"act","type":"HAS_ACTIVITY"}])
+    assert mcp(token, "validate_draft", **link)["structuredContent"]["valid"]
+    assert not mcp(token, "save_draft", **link)["isError"]
+    undo(owner, vid)
+    assert mcp(token, "list_drafts", status="approved")["structuredContent"]["drafts"]
+    for payload in (dict(link, revision=1), dict(link, draft_id="other")):
+        report = mcp(token, "validate_draft", **payload)["structuredContent"]
+        assert not report["valid"] and report["issues"][0]["index"] == 1
+        assert "端点" in report["issues"][0]["message"]
+        assert mcp(token, "save_draft", **payload)["isError"]
+    [draft] = mcp(token, "list_drafts")["structuredContent"]["drafts"]
+    assert draft["revision"] == 1 and draft["draft_id"] == "link"
+    undo(owner, call(owner)["versions"][0]["id"])
+    assert mcp(token, "validate_draft", **dict(link, revision=1))["structuredContent"]["valid"]
+    assert mcp(token, "get_node", node_id="rain")["isError"]

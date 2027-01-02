@@ -117,7 +117,7 @@ def register_drafts(server, source, scope, revisions):
         nodes 例 [{"id":"rain","label":"Case","props":{"name":"观察雨","purpose":"认识自然"}}]。
         edges 例 [{"id":"link","type":"USES_RESOURCE","from":"rain","to":"rs-music"}]。
         仅补关系用 nodes=[]。端点可用本稿新节点、AI 可查节点或同账号已通过新增稿中的节点 ID。
-        用 list_drafts(status="approved") 核对 graph.nodes，勿重复建节点或提交个人信息。"""
+        用 list_drafts(status="approved") 核对 graph.nodes。已撤销或删除的节点须重新核实，勿重复建节点或提交个人信息。"""
         return await service(ctx).save_draft(draft_id, nodes, edges, revision)
 
     if revisions:
@@ -138,7 +138,7 @@ def register_drafts(server, source, scope, revisions):
         """仅查询本人稿件，默认待审核。下一页将上一页最后一条的 id 传入 after。
         approved 表示已通过并发布到园内。历史稿不代表当前内容或 AI 共享状态。
         续建优先传 summary_only=true，按 pending、approved、rejected 分页，next_after 为空时结束。
-        摘要仅列节点、关系结构及修订目标。同账号可用 approved 新增稿的 nodes 中的 ID 补交关系。"""
+        摘要仅列节点、关系结构及修订目标。同账号仅可引用当前仍有效的新增节点。曾经通过的节点可能已撤销或删除，补关系先用 validate_draft。"""
         return await service(ctx).list_drafts(status, after, limit, summary_only)
 
     if scope and os.getenv("KG_GRAPH_HISTORY") == scope:

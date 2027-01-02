@@ -641,6 +641,22 @@ def create_app():
             return graph_history.handle(conn, data, search_scope(), account, account in reviewers,
                                         valid_graph, apply_changes)
 
+    def missing_endpoints(cur, drafts):
+        # Only report IDs already in this page. Each draft must stand alone.
+        refs = {}
+        for row in drafts:
+            graph = row["graph"]
+            if "updates" in graph:
+                continue
+            endpoints = {edge[k] for edge in graph["edges"] for k in ("from", "to")}
+            refs[row["id"]] = endpoints.difference(node["id"] for node in graph["nodes"])
+        ids = set().union(*refs.values())
+        if not ids:
+            return {}
+        cur.execute("SELECT id FROM public.kg_node WHERE id=ANY(%s)", (list(ids),))
+        current = {row["id"] for row in cur.fetchall()}
+        return {str(key): sorted(values - current) for key, values in refs.items() if values - current}
+
     @app.route("/api/reviews", methods=["GET", "POST"])
     def review_queue():
         if not drafts_enabled():
@@ -668,6 +684,7 @@ def create_app():
                         except ValueError as error:
                             row["conflict"] = str(error)
                 return {"drafts": rows[:10], "more": len(rows) > 10, "reviewer": reviewer,
+                        "missing_endpoints": missing_endpoints(cur, rows[:10]),
                         "independent_links": sharing_enabled() and independent_links(conn)}
         if not reviewer:
             abort(403)
