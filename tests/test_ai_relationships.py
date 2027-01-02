@@ -174,3 +174,76 @@ def test_web_role_can_revoke_a_temporarily_hidden_link(upgraded):
         db.execute("RESET ROLE")
         db.execute("DELETE FROM kg_ai_withheld WHERE id=%s", (dst,))
         assert not db.execute("SELECT 1 FROM kg_ai_link WHERE id=%s", (key,)).fetchone()
+
+
+def test_curriculum_cross_draft_recheck_and_shared_traversal(upgraded, curriculum):
+    reviewer = login(upgraded, "T03")
+    token = issue(login(upgraded, "T01"))
+    schema = mcp(token, "get_ontology", label="Philosophy")["structuredContent"]
+    assert schema["relationships"]["RESPONDS_TO"]["toSubtype"] == "DevelopmentNeed"
+    assert any(f["key"] == "domain" and f["subtype"] == "DevelopmentGoal"
+               for f in schema["labels"]["Philosophy"]["properties"])
+    first = dict(draft_id="base", nodes=curriculum["nodes"][1:], edges=[])
+    assert not mcp(token, "save_draft", **first)["isError"]
+    [row] = reviewer.get(PATH).json["drafts"]
+    assert reviewer.post(PATH, json=decision(row)).status_code == 200
+    draft = dict(draft_id="links", nodes=curriculum["nodes"][:1], edges=curriculum["edges"])
+    assert mcp(token, "validate_draft", **draft)["structuredContent"]["valid"]
+    bad = dict(draft, edges=[draft["edges"][0], dict(draft["edges"][1], **{"from":"vision"})])
+    issues = mcp(token, "validate_draft", **bad)["structuredContent"]["issues"]
+    assert [i["index"] for i in issues] == [2] and "关键经验" in issues[0]["message"]
+    assert "关系 2" in issues[0]["message"]
+    assert mcp(token, "save_draft", **bad)["isError"]
+    assert not mcp(token, "save_draft", **draft)["isError"]
+    [row] = reviewer.get(PATH).json["drafts"]
+    with kg.connect() as conn:
+        conn.execute("UPDATE kg_node SET subtype='CoreValue' WHERE id='need'")
+    assert not mcp(token, "validate_draft", **draft, revision=1)["structuredContent"]["valid"]
+    response = reviewer.post(PATH, json=decision(row))
+    assert response.status_code == 409 and "关系 1" in response.json["error"]
+    with kg.connect() as conn:
+        assert not conn.execute("SELECT 1 FROM kg_node WHERE id='goal'").fetchone()
+        conn.execute("UPDATE kg_node SET subtype='DevelopmentNeed' WHERE id='need'")
+    assert reviewer.post(PATH, json=decision(row)).status_code == 200
+    owner = login(upgraded, "OWNER")
+    shared = rows(owner)
+    assert owner.post(API, json=batch([shared[n["id"]] for n in curriculum["nodes"]])).status_code == 200
+
+    def related(key, kind):
+        return mcp(token, "related_nodes", node_id=key, relation=kind)["structuredContent"]["edges"]
+    assert related("goal", "SUPPORTS_GOAL") == []
+    links = edge_rows(owner)
+    assert owner.post(API, json=select(*(links[e["id"]] for e in draft["edges"]))).status_code == 200
+    for e in draft["edges"]:
+        assert related(e["from"], e["type"]) == related(e["to"], e["type"])
+        assert related(e["from"], e["type"])[0]["dst"] == e["to"]
+    assert mcp(token, "get_node", node_id="goal")["structuredContent"]["props"]["domain"] == ["社会", "语言"]
+    for domain, count in [("社会", 1), ("科学", 0)]:
+        assert len(mcp(token, "search_nodes", query="分工", domain=domain)["structuredContent"]["nodes"]) == count
+    assert mcp(token, "search_nodes", domain="语言")["structuredContent"]["nodes"][0]["id"] == "goal"
+    assert owner.post(API, json=batch([rows(owner)["goal"]], "internal")).status_code == 200
+    assert related("exp", "SUPPORTS_GOAL") == related("need", "RESPONDS_TO") == []
+
+
+def test_curriculum_reused_id_has_one_private_reference_and_two_hop_context(upgraded, curriculum):
+    from psycopg.types.json import Jsonb
+    owner = login(upgraded, "OWNER")
+    token = issue(login(upgraded, "T01"))
+    graph = dict(nodes=curriculum["nodes"] + [
+        {"id":"lesson","label":"Case","props":{"name":"合作练习","purpose":"分工"}}],
+        edges=curriculum["edges"] + [dict(id="aim",type="ALIGNS_WITH",**{"from":"lesson","to":"goal"})])
+    with kg.connect() as db:
+        kg.upsert_graph(db.cursor(), graph)
+        for key, subtype in [("old","CoreValue"),("new","DevelopmentGoal")]:
+            db.execute("""INSERT INTO kg_mcp_draft(author,draft_id,status,graph,reviewer,decided_at)
+                          VALUES ('T01',%s,'approved',%s,'OWNER',now())""",
+                       (key, Jsonb({"nodes":[dict(graph["nodes"][0],subtype=subtype)],"edges":[]})))
+        assert db.execute("SELECT subtype FROM kg_mcp_current_additions WHERE id='goal'").fetchall() == [
+            ("DevelopmentGoal",)]
+    shared = rows(owner)
+    assert owner.post(API, json=batch([shared[n["id"]] for n in graph["nodes"]])).status_code == 200
+    links = edge_rows(owner)
+    assert owner.post(API, json=select(links["aim"],links["responds_to"])).status_code == 200
+    report = mcp(token, "get_teaching_context", topic="合作练习")["structuredContent"]
+    assert {e["type"] for e in report["relations"]} == {"ALIGNS_WITH","RESPONDS_TO"}
+    assert {n["id"] for n in report["philosophies"]} == {"goal","need"}

@@ -20,9 +20,12 @@ REVOKE ALL ON public.kg_mcp_draft FROM PUBLIC;
 -- Narrow reference check for the MCP service. Never expose node fields or
 -- infer ownership from an edge, a revision or a draft that was not approved.
 CREATE OR REPLACE VIEW public.kg_mcp_current_additions WITH (security_barrier=true) AS
-SELECT d.author, n.id, n.label
+SELECT d.author, n.id, n.label,
+       -- One concordant record suffices even after deletion and republication of the same ID.
+       max(n.subtype) FILTER (WHERE n.label='Philosophy' AND n.subtype=item->>'subtype') AS subtype
 FROM public.kg_mcp_draft d
 CROSS JOIN LATERAL jsonb_array_elements(d.graph->'nodes') item
 JOIN public.kg_node n ON n.id = item->>'id' AND n.label = item->>'label'
-WHERE d.status='approved' AND NOT (d.graph ? 'updates');
+WHERE d.status='approved' AND NOT (d.graph ? 'updates')
+GROUP BY d.author,n.id,n.label;
 REVOKE ALL ON public.kg_mcp_current_additions FROM PUBLIC;

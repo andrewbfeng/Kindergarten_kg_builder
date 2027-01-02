@@ -58,6 +58,10 @@ MCP 保留 `InaccessiblePaths=/srv/example-demo` 及所有原有私有目录限�
 5. 在 root 专用目录 /etc/kg-delivery（0700）以 0600 保存 github 和 mcp 两个文件。前者为仅此仓库的细粒度只读令牌（Contents、Actions、Attestations 读取及默认 Metadata），后者为已有的 DEMO MCP Bearer 值。用本机安全输入或安全存储传输，禁止粘贴到聊天、命令参数、仓库和日志。令牌轮换后同步更新。没有可用令牌则停止。不要使用正式令牌。
 6. 将 delivery.service 和 delivery.timer 转存为 /etc/systemd/system/kg-delivery@.service 与 kg-delivery.timer。替换所有 example 路径、虚拟环境和两个 MCP 单元名（无 .service 后缀），校验 ReadWritePaths 和 ReadOnlyPaths。需要指定一个已授权、可唯一检索的案例时在 %i 后加 --case 和本机 ID。首次保持 timer 禁用。
 
+## 从 #127 升级课程关系（#128）
+
+按[课程关系升级手册](curriculum.md#管理员升级和验收)完成受保护文件核验、隔离演练、增量迁移与人工基线切换。签名包仅供运行，迁移从匹配合并提交的完整源码执行。真实待审稿保持不变。
+
 ## 从 #114 升级办园理念子类型（#115）
 
 本体和数据库脚本受交付策略保护。暂停轮询，确认无 pending，核对两库隔离、可恢复备份、原注册表及图谱和共享指纹。按上文人工基线流程核验 main 合并提交与制品，另从同一提交取得 `db/philosophy_subtypes.sql`。只有新建库才需要初始化。

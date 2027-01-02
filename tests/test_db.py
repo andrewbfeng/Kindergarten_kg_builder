@@ -169,3 +169,59 @@ def test_upgrade_philosophy_registry_only(db):
                       WHERE label='Philosophy'""")
         with pytest.raises(psycopg.errors.RaiseException, match="Philosophy"):
             db.execute(migration)
+
+
+def test_curriculum_upgrade_and_direct_writes(db, curriculum):
+    import psycopg
+    with db.transaction(force_rollback=True):
+        db.execute("DELETE FROM kg_rel_type WHERE rel_type=ANY(%s)", ([e["type"] for e in curriculum["edges"]],))
+        db.execute("""UPDATE kg_label SET subtypes=subtypes-'EducationVision',
+                      properties=properties - (jsonb_array_length(properties)-1) WHERE label='Philosophy'""")
+        kg.migrate_curriculum(db.cursor())
+        kg.upsert_graph(db.cursor(), curriculum)
+        before = kg.read_graph(db.cursor())
+        kg.migrate_curriculum(db.cursor())
+        assert before == kg.read_graph(db.cursor())
+        assert db.execute("SELECT subtypes,properties FROM kg_label WHERE label='Philosophy'").fetchone() == tuple(
+            kg.ONTOLOGY["labels"]["Philosophy"][k] for k in ("subtypes", "properties"))
+        for statement in [
+            "UPDATE kg_node SET subtype='CoreValue' WHERE id='need'",
+            "UPDATE kg_node SET label='Resource' WHERE id='exp'",
+            "UPDATE kg_node SET props=props || '{\"domain\":[\"体育\"]}' WHERE id='goal'",
+            "UPDATE kg_node SET props=props || '{\"domain\":[\"健康\"]}' WHERE id='need'",
+            "UPDATE kg_edge SET dst='goal',src='need' WHERE type='RESPONDS_TO'",
+            "INSERT INTO kg_edge(id,type,src,dst) VALUES ('bad','FULFILLS_VISION','goal','exp')",
+            "INSERT INTO kg_edge(id,type,src,dst) VALUES ('bad','SUPPORTS_GOAL','need','goal')",
+        ]:
+            with pytest.raises(psycopg.errors.RaiseException), db.transaction():
+                db.execute(statement)
+        db.execute("UPDATE kg_rel_type SET zh='冲突' WHERE rel_type='RESPONDS_TO'")
+        with pytest.raises(ValueError):
+            kg.migrate_curriculum(db.cursor())
+
+
+def test_course_site_upgrade_atomic_and_scope_bound(db, curriculum):
+    share_sample(db, "demo")
+    for name in ("ai_sharing", "ai_relationships", "mcp_drafts"):
+        db.execute((ROOT / "db" / (name + ".sql")).read_text())
+    try:
+        db.execute("INSERT INTO kg_mcp_draft(author,draft_id,graph) VALUES ('DEMO','course',%s) ON CONFLICT DO NOTHING",
+                   (json.dumps(curriculum),))
+        def snapshot():
+            return [db.execute(f"SELECT * FROM {table} ORDER BY id").fetchall()
+                    for table in ("kg_node", "kg_edge", "kg_ai_access", "kg_ai_edge_access", "kg_mcp_draft")]
+        before = snapshot()
+        with pytest.raises(ValueError, match="Scope"):
+            kg.cmd_curriculum(argparse.Namespace(scope="live"))
+        for _ in range(2):
+            kg.cmd_curriculum(argparse.Namespace(scope="demo"))
+            assert snapshot() == before
+    finally:
+        db.execute("DROP TABLE kg_ai_edge_access CASCADE")
+        db.execute((ROOT / "db/ai_search.sql").read_text())
+
+
+def test_course_links_stay_private_before_independent_approval_upgrade(db, curriculum):
+    kg.upsert_graph(db.cursor(), curriculum)
+    share_sample(db)
+    assert not db.execute("SELECT id FROM kg_ai_link WHERE src='goal'").fetchall()

@@ -12,7 +12,7 @@ FIELDS = {
     "Activity": ["category", "organization", "question", "content"],
     "Resource": ["is_community", "description", "quantity", "specs", "age_suitability",
                  "safety_notes", "availability", "condition", "tags"],
-    "Philosophy": ["statement", "explanation", "do", "dont", "origin"],
+    "Philosophy": ["statement", "explanation", "do", "dont", "origin", "domain"],
     "TheorySupport": ["author", "key_points", "citation", "year", "credibility", "tags"],
     "GuidingPrinciple": ["issuer", "level", "doc_number", "requirement", "strength",
                          "check_method", "effective_date", "tags"],
@@ -52,6 +52,8 @@ def draft_ontology(label, revisions):
     return {
         "labels": labels, "relationships": kg.ONTOLOGY["relationships"],
         "guidance": ("required 为发布必填，multi 使用数组，mindmap 使用 [{title, ideas: [文字]}]。"
+                     "关系另核对 fromSubtype 和 toSubtype，字段 subtype 限定适用子类型。"
+                     "目标回应需要、经验支撑目标、目标落实愿景。PART_OF 只表示层级，经验与需要可经目标追溯。"
                      "活动目标和过程写入 Activity.content，探究问题写入 question，勿只保留名称或猜测字段。"
                      "资源从 Case 关联，按 from → to 方向提交。HAS_ACTIVITY 的 sequence 用字符串。"
                      "分批补关系可引用本稿节点、AI 可查节点或同账号 list_drafts(status='approved') "
@@ -129,7 +131,7 @@ def field_hint(props, spec):
     return ""
 
 
-def validate_additions(graph, existing, triples, *, publish=False):
+def validate_additions(graph, existing, triples, *, publish=False, first_index=1):
     """Check reference labels at submission and the current graph at publication."""
     nodes, edges = graph["nodes"], graph["edges"]
     if not nodes and not edges:
@@ -149,6 +151,10 @@ def validate_additions(graph, existing, triples, *, publish=False):
                 raise ValueError(hint + "活动字段无效，请查 get_ontology。目标与过程写入 props.content，"
                                  "不要使用 purpose 或 process，也不要删减为仅有名称")
             raise ValueError(hint + "节点字段无效，请用 get_ontology 检查 ID、名称、类型和可共享属性")
+        if label == "Philosophy" and "domain" in props:
+            field = next(p for p in kg.ONTOLOGY["labels"][label]["properties"] if p["key"] == "domain")
+            if not kg.valid_domain(props["domain"], n.get("subtype"), field):
+                raise ValueError(f"节点 {index}。仅儿童发展目标可选填 domain，使用不重复的发展领域数组")
         if n["id"] in existing:
             raise ValueError("节点 ID 已发布")
         if publish and any(f.get("required") and not props.get(f["key"], "").strip()
@@ -157,7 +163,7 @@ def validate_additions(graph, existing, triples, *, publish=False):
     edge_ids = {row[0] for row in triples}
     links = {tuple(row[1:]) for row in triples}
     labels = dict(existing)
-    labels.update((n["id"], n["label"]) for n in nodes)
+    labels.update((n["id"], (n["label"], n.get("subtype"))) for n in nodes)
     missing = set()
     for e in edges:
         kind = e.get("type")
@@ -184,11 +190,15 @@ def validate_additions(graph, existing, triples, *, publish=False):
                 "请核对 ID、本稿节点、同账号 list_drafts(status='approved') 的新增节点或 AI 共享范围。历史节点可能已撤销或删除，请老师核实，勿自动重建。")
         examples = "、".join(sorted(missing)[:5]) + ("…" if len(missing) > 5 else "")
         raise ValueError(f"{len(missing)} 个关系端点不可用（{examples}）。{hint}")
-    refs = [{"id": key, "label": label, "props": {"name": key}} for key, label in existing.items()]
+    used = {key for e in edges for key in (e["from"], e["to"])}
+    refs = [{"id": key, "label": existing[key][0], "subtype": existing[key][1], "props": {"name": key}}
+            for key in used.intersection(existing)]
     if kg.validate({"nodes": nodes + refs, "edges": edges}, draft=True):
-        for e in edges:
+        for index, e in enumerate(edges, first_index):
             spec = kg.ONTOLOGY["relationships"][e["type"]]
-            src, dst = labels[e["from"]], labels[e["to"]]
+            (src, start), (dst, end) = labels[e["from"]], labels[e["to"]]
+            if problem := kg.subtype_error(spec, start, end):
+                raise ValueError(f"关系 {index}（{e['id']}）子类型或方向不符。{problem}，请核对 get_ontology")
             if (src not in spec["from"] or dst not in spec["to"] or
                     spec.get("sameLabel") and src != dst):
                 raise ValueError(f"关系 {e['id']} 的端点类型或方向错误，请用 get_ontology 核对 {e['type']}")
@@ -207,7 +217,7 @@ def addition_issues(graph, existing, triples):
             validate_additions({"nodes": graph["nodes"], "edges": []}, existing, triples)
         summary = str(error)
     labels = dict(existing)
-    labels.update((n["id"], n["label"]) for n in graph["nodes"])
+    labels.update((n["id"], (n["label"], n.get("subtype"))) for n in graph["nodes"])
     seen = list(triples)
     issues = []
     for index, edge in enumerate(graph["edges"], 1):
@@ -216,7 +226,7 @@ def addition_issues(graph, existing, triples):
             break
         refs = {k: labels[k] for k in (edge.get("from"), edge.get("to")) if valid_id(k) and k in labels}
         try:
-            validate_additions({"nodes": [], "edges": [edge]}, refs, seen)
+            validate_additions({"nodes": [], "edges": [edge]}, refs, seen, first_index=index)
         except ValueError as error:
             issues.append({"index": index, "message": str(error)})
         else:

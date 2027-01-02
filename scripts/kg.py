@@ -68,6 +68,21 @@ def valid_mindmap(value) -> bool:
     )
 
 
+def subtype_error(spec, source_subtype, target_subtype):
+    if not spec.get("fromSubtype"):
+        return ""
+    start, end = spec["fromSubtype"], spec["toSubtype"]
+    if source_subtype == start and target_subtype == end:
+        return ""
+    names = ONTOLOGY["labels"]["Philosophy"]["subtypes"]
+    return f"{spec['zh']} 需要 {names[start].split(' – ')[0]} → {names[end].split(' – ')[0]}"
+
+
+def valid_domain(value, subtype, field):
+    return (subtype == field["subtype"] and isinstance(value, list)
+            and all(item in field["options"] for item in value) and len(set(value)) == len(value))
+
+
 def validate(graph: dict, *, draft: bool = False) -> list[str]:
     """Return a list of problems; empty list means the graph fits the ontology."""
     errors: list[str] = []
@@ -93,6 +108,8 @@ def validate(graph: dict, *, draft: bool = False) -> list[str]:
         for p in spec["properties"]:
             key = p["key"]
             value = props.get(key)
+            if p.get("subtype") and key in props and not valid_domain(value, subtype, p):
+                errors.append(f"{nid}: invalid {key} for {subtype}")
             if p["type"] == "boolean" and key in props and not isinstance(value, bool):
                 errors.append(f"{nid}: expected a boolean for {key}")
             if p["type"] == "mindmap" and key in props and not valid_mindmap(value):
@@ -124,6 +141,10 @@ def validate(graph: dict, *, draft: bool = False) -> list[str]:
             errors.append(f"edge {eid}: ({s['label']})-[{rt}]->({d['label']}) not allowed by ontology")
         if spec.get("sameLabel") and s["label"] != d["label"]:
             errors.append(f"edge {eid}: {rt} must connect the same label")
+        if problem := subtype_error(spec, s.get("subtype"), d.get("subtype")):
+            errors.append(f"edge {eid}: {problem}")
+        if e["from"] == e["to"]:
+            errors.append(f"edge {eid}: self-loop")
         key = (rt, e["from"], e["to"])
         if key in seen:
             errors.append(f"edge {eid}: duplicate {key}")
@@ -171,19 +192,76 @@ def register_ontology(cur) -> None:
             (label, s["zh"], s["definition"], json.dumps(s["subtypes"], ensure_ascii=False),
              json.dumps(s["properties"], ensure_ascii=False)))
     for rt, s in ONTOLOGY["relationships"].items():
-        cur.execute(
-            """INSERT INTO kg_rel_type (rel_type, zh, meaning, from_labels, to_labels, same_label, properties)
-               VALUES (%s,%s,%s,%s,%s,%s,%s)
-               ON CONFLICT (rel_type) DO UPDATE SET zh=EXCLUDED.zh, meaning=EXCLUDED.meaning,
-                   from_labels=EXCLUDED.from_labels, to_labels=EXCLUDED.to_labels,
-                   same_label=EXCLUDED.same_label, properties=EXCLUDED.properties""",
-            (rt, s["zh"], s["meaning"], s["from"], s["to"], bool(s.get("sameLabel")),
-             json.dumps(s["properties"], ensure_ascii=False)))
+        register_relation(cur, rt, s)
+
+
+def register_relation(cur, rt, s):
+    cur.execute(
+        """INSERT INTO kg_rel_type (rel_type, zh, meaning, from_labels, to_labels, same_label, properties,
+                                 from_subtype, to_subtype)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
+           ON CONFLICT (rel_type) DO UPDATE SET zh=EXCLUDED.zh, meaning=EXCLUDED.meaning,
+               from_labels=EXCLUDED.from_labels, to_labels=EXCLUDED.to_labels,
+               same_label=EXCLUDED.same_label, properties=EXCLUDED.properties,
+               from_subtype=EXCLUDED.from_subtype, to_subtype=EXCLUDED.to_subtype""",
+        (rt, s["zh"], s["meaning"], s["from"], s["to"], bool(s.get("sameLabel")),
+         json.dumps(s["properties"], ensure_ascii=False), s.get("fromSubtype"), s.get("toSubtype")))
+
+
+def migrate_curriculum(cur):
+    """Only extend the #116 registry. No node, edge or approval rewrites."""
+    cur.execute("LOCK TABLE kg_node, kg_edge, kg_rel_type IN SHARE ROW EXCLUSIVE MODE")
+    cur.execute("SELECT subtypes, properties FROM kg_label WHERE label='Philosophy' FOR UPDATE")
+    row = cur.fetchone()
+    spec = ONTOLOGY["labels"]["Philosophy"]
+    if not row or not {"DevelopmentNeed", "DevelopmentGoal", "KeyExperience"} <= row[0].keys():
+        raise ValueError("Apply #116 before the curriculum upgrade")
+    subtypes, fields = row
+    vision = spec["subtypes"]["EducationVision"]
+    domain = next(p for p in spec["properties"] if p["key"] == "domain")
+    existing = [p for p in fields if p["key"] == "domain"]
+    if subtypes.get("EducationVision", vision) != vision or existing and existing != [domain]:
+        raise ValueError("Conflicting Philosophy registry")
+    if not existing:
+        # Never begin projecting a formerly unregistered property under an old AI approval.
+        cur.execute("SELECT 1 FROM kg_node WHERE label='Philosophy' AND props ? 'domain' LIMIT 1")
+        if cur.fetchone():
+            raise ValueError("Review legacy Philosophy domain fields before upgrade")
+        fields.append(domain)
+    if not existing or "EducationVision" not in subtypes:
+        subtypes["EducationVision"] = vision
+        cur.execute("UPDATE kg_label SET subtypes=%s,properties=%s WHERE label='Philosophy'",
+                    (json.dumps(subtypes), json.dumps(fields)))
+    cur.execute((ROOT / "db/curriculum.sql").read_text(encoding="utf-8"))
+    for key, rule in ONTOLOGY["relationships"].items():
+        if "fromSubtype" not in rule:
+            continue
+        cur.execute("""SELECT zh, meaning, from_labels, to_labels, same_label, properties,
+                              from_subtype, to_subtype FROM kg_rel_type WHERE rel_type=%s""", (key,))
+        current = cur.fetchone()
+        if not current:
+            register_relation(cur, key, rule)
+        elif current != (rule["zh"], rule["meaning"], rule["from"], rule["to"], False,
+                         rule["properties"], rule["fromSubtype"], rule["toSubtype"]):
+            raise ValueError(f"Conflicting relationship {key}")
+
+
+def cmd_curriculum(args):
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute("SET LOCAL search_path=public,pg_temp")
+        cur.execute("SET LOCAL lock_timeout='5s'")
+        cur.execute("SELECT scope FROM public.kg_ai_binding")
+        if cur.fetchall() != [(args.scope,)]:
+            raise ValueError("Scope mismatch")
+        migrate_curriculum(cur)
+        for name in ("ai_search", "mcp_drafts"):
+            cur.execute((ROOT / "db" / (name + ".sql")).read_text(encoding="utf-8"))
 
 
 def cmd_init(_args) -> None:
     with connect() as conn, conn.cursor() as cur:
         cur.execute(SCHEMA_PATH.read_text(encoding="utf-8"))
+        cur.execute((ROOT / "db/curriculum.sql").read_text(encoding="utf-8"))
         register_ontology(cur)
     print("schema created, ontology registered")
 
@@ -345,6 +423,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("init", help="create schema and register ontology")
+    p = sub.add_parser("migrate-curriculum", help="extend a bound teacher site with course relations")
+    p.add_argument("--scope", choices=("demo", "live"), required=True)
     p = sub.add_parser("validate", help="check a graph JSON against the ontology")
     p.add_argument("file")
     p = sub.add_parser("load", help="load a graph JSON into Postgres (upsert)")
@@ -368,7 +448,7 @@ def main() -> None:
     elif args.cmd == "cypher":
         sys.stdout.write(to_cypher(load_json(args.file)))
     else:
-        {"init": cmd_init, "load": cmd_load, "export": cmd_export,
+        {"init": cmd_init, "migrate-curriculum": cmd_curriculum, "load": cmd_load, "export": cmd_export,
          "embed": cmd_embed, "search": cmd_search}[args.cmd](args)
 
 

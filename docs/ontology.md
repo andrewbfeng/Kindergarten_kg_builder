@@ -17,7 +17,7 @@
 **Rule of thumb: property or node?**
 - If the value is used only by this one instance, make it a **property**. Examples: a case's origin, purpose and reflections.
 - If several instances share it, or you want to ask "who else uses this?", make it a **node** and link to it. Examples: a nap room, a national guideline, Vygotsky's theory.
-- You can turn common goals (e.g. the five domains of the 指南) into their own `Goal` nodes. That only needs a new label and a new relationship, with no table changes.
+- A development goal is a reusable Philosophy node. Its domains are optional classifications. Link it to the school’s own vision independently.
 
 ## 2. The six node classes
 
@@ -73,7 +73,7 @@ Older records with subtype `Community` open with the box checked and the subtype
 ### 2.3 Philosophy 办园理念 (purple)
 The kindergarten’s beliefs, development priorities and guidance for practice.
 
-The four original subtypes are **CoreValue** 核心价值, **EducationView** 教育观/儿童观, **PracticeRule** 实践准则 and **CurriculumView** 课程观. Three further options describe child development.
+The four original subtypes are **CoreValue** 核心价值, **EducationView** 教育观/儿童观, **PracticeRule** 实践准则 and **CurriculumView** 课程观. Four additional subtypes describe child development and school aspirations.
 
 以中班“花与昆虫”为例，每行可单独建一条办园理念。
 
@@ -82,8 +82,11 @@ The four original subtypes are **CoreValue** 核心价值, **EducationView** 教
 | 儿童发展需要 `DevelopmentNeed` | 儿童需要什么机会或支持？ | 交往与参与 | 儿童需要与同伴交换发现、共同决策的机会。 |
 | 儿童发展目标 `DevelopmentGoal` | 希望儿童逐渐能做到什么？ | 中班·同伴合作 | 能与同伴分工观察，交流发现，并共同调整判断。 |
 | 关键经验 `KeyExperience` | 换个情境还能用什么方法？ | 对照不同来源的观察记录 | 比较自己与同伴的记录，可以发现差异并修正解释。 |
+| 园本育人愿景 `EducationVision` | 园所希望儿童形成什么品质？ | 乐于合作 | 愿意倾听并与他人合作。 |
 
-全园育人目标和分龄目标都选“儿童发展目标”，用名称、表述或内涵解读说明层次。活动中实际发生的观察、分工和交流仍记在活动节点。案例或资源通过 `ALIGNS_WITH` 分别指向三条理念，其他案例可复用同一条关键经验。关联只表示体现理念，不能据此判断目标达成。
+只有儿童发展目标可以选填 `domain`（健康、语言、社会、科学、艺术，可多选）。详见[课程关系示例、投稿与升级](curriculum.md)。
+
+全园育人目标和分龄目标都选“儿童发展目标”，用名称、表述或内涵解读说明层次。活动中实际发生的观察、分工和交流仍记在活动节点。案例或资源通过 `ALIGNS_WITH` 指向相关理念，其他案例可复用同一条关键经验。关联只表示体现理念，不能据此判断目标达成。
 
 Properties: name\*, statement\* (one-line principle), explanation, **do** (应该这样做), **dont** (不应该这样做), origin (who said it, when, the story behind it).
 
@@ -134,6 +137,9 @@ Store protected addresses such as `s3://archive/bridge.jpg` or `https://example.
 | **GOVERNED_BY** | 遵循 | Case / Resource / Philosophy → GuidingPrinciple | how | Must comply with this bottom line |
 | **ALIGNS_WITH** | 体现理念 | Case / Resource → Philosophy | how | Lies within the scope of the philosophy |
 | **SUPPORTED_BY** | 理论支撑 | Case / Philosophy / Resource → TheorySupport | step, rationale | The theory justifies the case, or one *step* of it |
+| **RESPONDS_TO** | 回应需要 | DevelopmentGoal → DevelopmentNeed | — | Which need does this goal address? |
+| **SUPPORTS_GOAL** | 支撑目标 | KeyExperience → DevelopmentGoal | — | Which goal does this experience support? |
+| **FULFILLS_VISION** | 落实愿景 | DevelopmentGoal → EducationVision | — | Which school aspiration does this goal put into practice? |
 | **PART_OF** | 属于/子项 | X → X (same class, except Activity) | — | Hierarchy: clause→document, sub-belief→core value, nap case→daily routine |
 | **RELATED_TO** | 相关 | Case → Case | relation (变式/前置/后续/替代) | Variants, follow-ups and alternatives |
 

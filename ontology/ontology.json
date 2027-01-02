@@ -1,5 +1,5 @@
 {
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Kindergarten knowledge graph ontology. Labels = node classes (Neo4j labels), subtypes = sub-nodes / categories, properties = attributes, relationships = typed edges with allowed source/target labels.",
   "labels": {
     "Case": {
@@ -94,7 +94,8 @@
         "CurriculumView": "课程观 – what our curriculum emphasises",
         "DevelopmentNeed": "儿童发展需要 – 儿童成长中需要什么机会或支持？",
         "DevelopmentGoal": "儿童发展目标 – 希望儿童逐渐能做到什么？",
-        "KeyExperience": "关键经验 – 儿童能在新情境里继续运用什么理解或方法？"
+        "KeyExperience": "关键经验 – 儿童能在新情境里继续运用什么理解或方法？",
+        "EducationVision": "园本育人愿景 – 园所希望儿童逐步形成什么品质？"
       },
       "properties": [
         {"key": "name", "zh": "理念名称", "type": "text", "required": true},
@@ -102,7 +103,8 @@
         {"key": "explanation", "zh": "内涵解读", "type": "longtext"},
         {"key": "do", "zh": "应该这样做", "type": "longtext"},
         {"key": "dont", "zh": "不应该这样做", "type": "longtext"},
-        {"key": "origin", "zh": "来源/提出人", "type": "text", "hint": "principal, year, story behind it"}
+        {"key": "origin", "zh": "来源/提出人", "type": "text", "hint": "principal, year, story behind it"},
+        {"key": "domain", "zh": "发展领域", "type": "enum", "subtype": "DevelopmentGoal", "options": ["健康", "语言", "社会", "科学", "艺术"], "multi": true}
       ]
     },
     "TheorySupport": {
@@ -197,6 +199,27 @@
         {"key": "step", "zh": "支撑哪个环节", "type": "text"},
         {"key": "rationale", "zh": "理由", "type": "text"}
       ]
+    },
+    "RESPONDS_TO": {
+      "zh": "回应需要", "inverse": "由这些目标回应",
+      "from": ["Philosophy"], "fromSubtype": "DevelopmentGoal",
+      "to": ["Philosophy"], "toSubtype": "DevelopmentNeed",
+      "meaning": "儿童发展目标回应儿童需要的机会或支持。例如，分工协商回应交往与参与的需要。",
+      "properties": []
+    },
+    "SUPPORTS_GOAL": {
+      "zh": "支撑目标", "inverse": "由这些经验支撑",
+      "from": ["Philosophy"], "fromSubtype": "KeyExperience",
+      "to": ["Philosophy"], "toSubtype": "DevelopmentGoal",
+      "meaning": "关键经验有助于目标达成。例如，比较不同方案有助于协商。是否达成还需观察证据。",
+      "properties": []
+    },
+    "FULFILLS_VISION": {
+      "zh": "落实愿景", "inverse": "由这些目标落实",
+      "from": ["Philosophy"], "fromSubtype": "DevelopmentGoal",
+      "to": ["Philosophy"], "toSubtype": "EducationVision",
+      "meaning": "儿童发展目标落实园所的育人方向。例如，分工协商落实乐于合作的愿景。",
+      "properties": []
     },
     "PART_OF": {
       "zh": "属于/子项",

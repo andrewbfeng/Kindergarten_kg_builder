@@ -149,7 +149,7 @@ def test_cypher_stores_nested_case_network_as_json(sample):
 
 def test_philosophy_fields_and_examples(sample):
     fields = kg.ONTOLOGY["labels"]["Philosophy"]["properties"]
-    assert [p["key"] for p in fields] == ["name", "statement", "explanation", "do", "dont", "origin"]
+    assert [p["key"] for p in fields] == ["name", "statement", "explanation", "do", "dont", "origin", "domain"]
     for node in sample["nodes"]:
         if node["label"] == "Philosophy":
             assert not {"priority", "tags"}.intersection(node["props"])
@@ -182,7 +182,7 @@ def test_philosophy_subtypes_keep_existing_fields_and_alignment_direction():
     spec = kg.ONTOLOGY["labels"]["Philosophy"]
     assert list(spec["subtypes"]) == [
         "CoreValue", "EducationView", "PracticeRule", "CurriculumView",
-        "DevelopmentNeed", "DevelopmentGoal", "KeyExperience",
+        "DevelopmentNeed", "DevelopmentGoal", "KeyExperience", "EducationVision",
     ]
     assert [p["key"] for p in spec["properties"] if p.get("required")] == ["name", "statement"]
     node = {"id": "experience", "label": "Philosophy", "subtype": "KeyExperience",
@@ -190,3 +190,22 @@ def test_philosophy_subtypes_keep_existing_fields_and_alignment_direction():
     case = {"id": "flowers", "label": "Case", "props": {"name": "花与昆虫", "purpose": "观察"}}
     edge = {"id": "link", "type": "ALIGNS_WITH", "from": "experience", "to": "flowers"}
     assert any("not allowed" in e for e in kg.validate({"nodes": [case, node], "edges": [edge]}))
+
+
+def test_curriculum_directions_and_domain(curriculum):
+    assert kg.validate(curriculum) == []
+    goal, need, *_ = curriculum["nodes"]
+    for e in curriculum["edges"]:
+        reverse = {**e, "from": e["to"], "to": e["from"]}
+        for bad in (reverse, dict(e, to="exp"), dict(e, to=e["from"])):
+            assert kg.validate(dict(curriculum, edges=[bad]), draft=True)
+        assert kg.validate(dict(curriculum, edges=[e, dict(e, id="again")]))
+    for bad in ("语言", ["社会", "新领域"], ["社会", "社会"], None):
+        goal["props"]["domain"] = bad
+        assert kg.validate(curriculum)
+    del goal["props"]["domain"]
+    assert not kg.validate(curriculum)
+    need["props"]["domain"] = ["语言"]
+    assert kg.validate(curriculum)
+    del need["props"]["domain"]
+    assert not kg.validate(dict(curriculum, edges=[dict(curriculum["edges"][0], type="PART_OF")]))

@@ -473,3 +473,14 @@ def test_undone_approval_no_longer_supplies_private_endpoint(site):
     undo(owner, call(owner)["versions"][0]["id"])
     assert mcp(token, "validate_draft", **dict(link, revision=1))["structuredContent"]["valid"]
     assert mcp(token, "get_node", node_id="rain")["isError"]
+
+
+def test_course_history_preserves_ids_and_domains(site, curriculum):
+    owner = login(site, "OWNER")
+    original = owner.get(GRAPH).json["graph"]
+    add(owner, *curriculum["nodes"], edges=curriculum["edges"])
+    expected = owner.get(GRAPH).json["graph"]
+    undo(owner, call(owner)["versions"][0]["id"])
+    assert owner.get(GRAPH).json["graph"] == original
+    undo(owner, call(owner)["versions"][0]["id"])
+    assert owner.get(GRAPH).json["graph"] == expected

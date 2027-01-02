@@ -730,7 +730,8 @@ def create_app():
                         if any(n["label"] == "Case" for n in draft_graph["nodes"]):
                             cur.execute("SELECT id,name FROM public.kg_node WHERE label='Case'")
                             ensure_distinct_cases(draft_graph["nodes"], cur.fetchall())
-                        validate_additions(draft_graph, {n["id"]: n["label"] for n in current["nodes"]},
+                        validate_additions(draft_graph, {n["id"]: (n["label"], n.get("subtype"))
+                                                         for n in current["nodes"]},
                                            [(e["id"], e["type"], e["from"], e["to"]) for e in current["edges"]],
                                            publish=True)
                         for key in ("nodes", "edges"):
@@ -810,6 +811,14 @@ def create_app():
                 return {"graph": current, "version": tag}, 200, {"ETag": f'"{tag}"'}
             if data.get("version") != tag:
                 return {"error": "conflict"}, 409
+            # A pre-upgrade tab would discard an unknown domain on node edit.
+            if request.headers.get("X-KG-Ontology") != kg.ONTOLOGY["version"] and (
+                any(n["label"] == "Philosophy" and
+                    ("domain" in n["props"] or n["subtype"] == "EducationVision") for n in current["nodes"])
+                or any(kg.ONTOLOGY["relationships"].get(e["type"], {}).get("fromSubtype")
+                       for e in current["edges"])
+            ):
+                return {"error": "课程关系已升级，请重新载入新版编辑器"}, 409
             if account.startswith("T") and len(current["nodes"]) > 1 and not data["graph"]["nodes"]:
                 abort(403)
             apply_changes(cur, current, data["graph"])
