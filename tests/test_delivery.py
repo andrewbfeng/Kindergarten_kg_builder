@@ -18,6 +18,7 @@ def test_package_pins_commit_files_and_policy(tmp_path, monkeypatch):
     assert "scripts/agent_api.py" in bundle.FILES
     assert "scripts/model_settings.py" in bundle.FILES
     assert "scripts/graph_history.py" in bundle.FILES
+    assert "db/curriculum.sql" in bundle.FIXED
     # Build a real committed fixture, including new runtime modules before the first commit.
     import shutil
     repo = tmp_path / "repo"
@@ -40,6 +41,8 @@ def test_package_pins_commit_files_and_policy(tmp_path, monkeypatch):
     assert doc["sha"] == sha and doc["version"]
     assert (folder / "scripts/kg_mcp.py").is_file()
     assert bundle.verify(folder, sha) == doc
+    import demo_ops
+    assert set(demo_ops.program_files(folder)) == set(bundle.NAMES)
     with pytest.raises(ValueError):
         bundle.install(output.read_bytes(), "0" * 40, tmp_path / "bad")
     with pytest.raises(ValueError):

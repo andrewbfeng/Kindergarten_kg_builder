@@ -197,7 +197,7 @@ def test_receiver_role_boundary_and_history_transfer(pair, tmp_path):
                       VALUES ('T01','only','approved','{"nodes":[{"id":"n","label":"Activity"},
                       {"id":"absent","label":"Activity"}],"edges":[]}', 'OWNER', now())""")
         db.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(mcp)))
-        assert db.execute("SELECT * FROM kg_mcp_current_additions").fetchall() == [("T01","n","Activity")]
+        assert db.execute("SELECT * FROM kg_mcp_current_additions").fetchall() == [("T01","n","Activity",None)]
         assert db.execute("SELECT count(*) FROM kg_ai_current").fetchone() == (0,)
         assert not db.execute("SELECT has_table_privilege('kg_node','SELECT')").fetchone()[0]
         assert not db.execute("SELECT has_table_privilege('kg_node','DELETE')").fetchone()[0]
@@ -219,3 +219,18 @@ def test_model_mismatch_requires_explicit_rebuild(pair, tmp_path, monkeypatch):
     portable.restore(dest, "live", out, key, rebuild=True)
     with psycopg.connect(dest) as db:
         assert db.execute("SELECT id,embedding FROM kg_node").fetchone() == ("n", None)
+
+
+def test_course_portable_round_trip(pair, curriculum, tmp_path):
+    src, dest = pair
+    key = Fernet.generate_key()
+    out = tmp_path / "course.kgb"
+    portable.install(src, "demo")
+    with psycopg.connect(src) as db:
+        kg.upsert_graph(db.cursor(), curriculum)
+        before = kg.read_graph(db.cursor())
+    portable.backup(src, "demo", out, key)
+    portable.restore(dest, "demo", out, key)
+    with psycopg.connect(dest) as db:
+        assert kg.read_graph(db.cursor()) == before
+        assert not db.execute("SELECT * FROM kg_ai_link").fetchall()

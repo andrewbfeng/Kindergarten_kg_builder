@@ -29,14 +29,22 @@ def program_files(root):
     if web.resolve() != web or not web.is_file():
         raise ValueError("Invalid webapp file")
     source = web.read_text()
+    kg = root / "scripts/kg.py"
+    if kg.resolve() != kg or not kg.is_file():
+        raise ValueError("Invalid kg file")
+    curriculum = "db/curriculum.sql" in kg.read_text()
     if (root / "manifest.json").is_file():
         from bundle import NAMES
+        if not curriculum:
+            NAMES = tuple(n for n in NAMES if n != "db/curriculum.sql")
         if "import graph_history" not in source:
             NAMES = tuple(n for n in NAMES if n != "scripts/graph_history.py")
         if "from model_settings import" not in source:
             return tuple(n for n in NAMES if n != "scripts/model_settings.py")
         return NAMES
     extra = ("scripts/graph_history.py",) if "import graph_history" in source else ()
+    if curriculum:
+        extra += ("db/curriculum.sql",)
     return FILES + extra + tuple(f"scripts/{module}.py" for module in ("reviews", "service_guard", "model_settings")
                          if f"from {module} import" in source)
 
@@ -473,7 +481,13 @@ def deploy(c, name, *, code_unit=None):
     new = release(c, name)
     if not current.is_symlink() or current.resolve() != old or new == old:
         raise ValueError("Expected a different release and a valid current symlink")
-    if (old / "db/schema.sql").read_bytes() != (new / "db/schema.sql").read_bytes():
+    # Legacy switch runs init. Program-only switches never apply SQL.
+    def schema(root):
+        files = program_files(root)
+        return tuple((root / name).read_bytes() for name in files
+                     if name == "db/schema.sql" or (code_unit is None and name == "db/curriculum.sql"))
+
+    if schema(old) != schema(new):
         raise ValueError("Schema changes require a reviewed migration")
     check_routing(c)
     check_layout(c)

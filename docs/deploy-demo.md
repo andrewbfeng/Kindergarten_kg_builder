@@ -56,6 +56,7 @@ Python 3.11+、与服务端匹配的 PostgreSQL 客户端、已装 pgvector 和 
    当前版与候选版均需能加载网关和私有搜索服务。旧版未支持 `KG_SEARCH_SOCKET` 时，
    `runtime_dir` 需设为旧版使用的 `kg-search`。切勿让两个单元共用同一运行目录启动模型。
 5. 已有环境先备份程序、数据库、现有服务定义和 Nginx 配置，再安装新的模板。
+   从旧本体升级到 0.3.0 时按[课程关系迁移清单](curriculum.md)单独迁移，禁止在已有站点用 `init` 升级。
    旧版程序目录如缺少 `db/schema.sql`，从对应提交补齐。保留原程序和原数据卷。
    清点并移走会覆盖新配置的旧 DEMO drop-in。不要清除正式站点的文件或配置。
    首次切流、模板替换和跨架构迁移需要人工回退预案。下文的自动回退只覆盖接管后的版本切换。
@@ -100,7 +101,7 @@ systemd-analyze verify "$STAGE/$ROUTER_UNIT.service" "$STAGE/$WEB_UNIT.service" 
 在服务器解包至新建版本目录，禁止覆盖现有版本。确认 Web 依赖与模型兼容。
 
 ```bash
-git archive --format=tar "$VERSION" builder/index.html web/login.html db/schema.sql \
+git archive --format=tar "$VERSION" builder/index.html web/login.html db/schema.sql db/curriculum.sql \
   ontology/ontology.json scripts/kg.py scripts/webapp.py scripts/reviews.py scripts/service_guard.py scripts/search_service.py > "$STAGE/release.tar"
 sha256sum "$STAGE/release.tar"
 ```

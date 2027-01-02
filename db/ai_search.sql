@@ -217,6 +217,9 @@ WITH allowed(label, keys) AS (VALUES
                jsonb_object_agg(f.key, f.value) AS fields
         FROM jsonb_each(CASE WHEN jsonb_typeof(n.props) = 'object' THEN n.props END) f
         WHERE f.key = ANY(a.keys)
+           OR (n.label='Philosophy' AND n.subtype='DevelopmentGoal' AND f.key='domain'
+               AND jsonb_typeof(f.value)='array'
+               AND f.value <@ '["健康","语言","社会","科学","艺术"]'::jsonb)
     ) p
 ), reviewed AS (
     SELECT p.*, a.audience, a.teaching_reviewed, a.role_name, a.privacy_hint, a.reviewed_revision=a.revision AS acknowledged,
@@ -287,7 +290,9 @@ BEGIN
                e.dst, d.name AS dst_name, d.label AS dst_label, d.fields AS dst_fields, d.scope
         FROM public.kg_edge e
         JOIN visible s ON s.id=e.src
-        JOIN visible d ON d.id=e.dst;
+        JOIN visible d ON d.id=e.dst
+        -- These relationships require a separate grant in ai_relationships.sql.
+        WHERE e.type NOT IN ('RESPONDS_TO','SUPPORTS_GOAL','FULFILLS_VISION');
     END IF;
 END $$;
 

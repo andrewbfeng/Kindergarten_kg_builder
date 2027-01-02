@@ -264,3 +264,22 @@ def test_only_resource_scope_accepts_a_boolean(client, monkeypatch):
     assert client.put("/api/graph", json=data).status_code == 400
     resource.update(label="Philosophy", subtype="CoreValue", props={"name": "探索", "is_community": True})
     assert client.put("/api/graph", json=data).status_code == 400
+
+
+@pytest.mark.skipif(not os.getenv("KG_TEST_DSN"), reason="needs disposable database")
+def test_course_graph_rejects_incompatible_editor_and_invalid_subtype(client, monkeypatch, curriculum):
+    monkeypatch.setattr(kg, "DSN", os.environ["KG_TEST_DSN"])
+    kg.cmd_init(None)
+    with kg.connect() as conn:
+        conn.execute("TRUNCATE kg_edge, kg_chunk, kg_node")
+        kg.upsert_graph(conn.cursor(), curriculum)
+    login(client)
+    saved = client.get("/api/graph").json
+    headers = {"X-KG-Ontology": kg.ONTOLOGY["version"]}
+    old = client.get("/api/graph").json
+    next(n for n in old["graph"]["nodes"] if n["id"] == "goal")["props"].pop("domain")
+    assert client.put("/api/graph", json=old).status_code == 409
+    next(n for n in old["graph"]["nodes"] if n["id"] == "need")["subtype"] = "CoreValue"
+    assert client.put("/api/graph", json=old, headers=headers).status_code == 400
+    assert client.get("/api/graph").json == saved
+    assert client.put("/api/graph", json=saved, headers=headers).status_code == 200

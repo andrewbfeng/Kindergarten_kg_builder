@@ -143,21 +143,26 @@ class KnowledgeService:
             return await cur.fetchall()
 
     @validate_call
-    async def search_nodes(self, query: Text, label: Text | None = None, limit: Limit = 10) -> dict[str, list[dict]]:
+    async def search_nodes(self, query: Text | None = None, label: Text | None = None, limit: Limit = 10,
+                           domain: Literal["健康", "语言", "社会", "科学", "艺术"] | None = None) -> dict[str, list[dict]]:
         """按完整 ID 或关键词检索已共享的名称和教学内容。补录先用 label=Case 和核心名称核对主节点。
-        已知 ID 用 get_node。未命中或多项匹配请老师核对，勿自动新建案例。
+        domain 按发展领域精确筛选儿童发展目标，可单独使用。已知 ID 用 get_node。未命中或多项匹配请老师核对，勿自动新建案例。
         label 可选 Case、Activity、Resource、Philosophy、TheorySupport、GuidingPrinciple。
         """
+        if not query and not domain:
+            raise ValueError("请填写关键词或发展领域")
         result = await self._rows("""
             SELECT id, name, label, subtype FROM public.kg_ai_current
             WHERE (%(label)s::text IS NULL OR label = %(label)s)
-              AND (id=%(q)s OR strpos(lower(name), lower(%(q)s)) > 0 OR EXISTS (
+              AND (%(domain)s::text IS NULL OR (label='Philosophy' AND subtype='DevelopmentGoal'
+                   AND (fields->'domain') ? %(domain)s))
+              AND (%(q)s::text IS NULL OR id=%(q)s OR strpos(lower(name), lower(%(q)s)) > 0 OR EXISTS (
                   SELECT FROM jsonb_each_text(fields) p
                   WHERE strpos(lower(p.value), lower(%(q)s)) > 0
               ))
             ORDER BY (id=%(q)s) DESC, (strpos(lower(name), lower(%(q)s)) > 0) DESC, id
             LIMIT %(limit)s
-        """, dict(q=query, label=label, limit=limit))
+        """, dict(q=query, label=label, limit=limit, domain=domain))
         return {"nodes": result}
 
     @validate_call
@@ -194,7 +199,8 @@ class KnowledgeService:
                     FROM public.kg_ai_link
                     WHERE src=ANY(%(ids)s) AND scope=%(scope)s AND dst_label <> 'Case'
                       AND type IN ('HAS_ACTIVITY','USES_RESOURCE','GOVERNED_BY',
-                                   'SUPPORTED_BY','ALIGNS_WITH','PART_OF')
+                                   'SUPPORTED_BY','ALIGNS_WITH','PART_OF',
+                                   'RESPONDS_TO','SUPPORTS_GOAL','FULFILLS_VISION')
                       AND (%(ages)s::text[] IS NULL OR dst_label <> 'Resource'
                            OR NOT dst_fields ? 'age_suitability' OR dst_fields->'age_suitability' = '[]'::jsonb
                            OR dst_fields->'age_suitability' ?| %(ages)s::text[])
@@ -273,7 +279,8 @@ class KnowledgeService:
     async def related_nodes(self, node_id: Text, relation: Text | None = None, limit: Limit = 10) -> dict[str, list[dict]]:
         """列出直接关联的节点，方向为 src 到 dst。
         relation 可选 HAS_ACTIVITY、USES_RESOURCE、GOVERNED_BY、ALIGNS_WITH、
-        SUPPORTED_BY、PART_OF、RELATED_TO。
+        SUPPORTED_BY、PART_OF、RELATED_TO、RESPONDS_TO、SUPPORTS_GOAL、FULFILLS_VISION。
+        先从经验查 SUPPORTS_GOAL，再对所得目标查 RESPONDS_TO。间接关联仅供推断。
         """
         result = await self._rows("""
             SELECT src, src_name, src_label, type, dst, dst_name, dst_label
@@ -313,17 +320,17 @@ class KnowledgeService:
         endpoints = [e[k] for e in edges for k in ("from", "to") if valid_id(e.get(k))]
         ids = node_ids + endpoints
         edge_ids = [e["id"] for e in edges if valid_id(e.get("id"))]
-        refs = await conn.execute("SELECT id,label FROM public.kg_ai_current WHERE id = ANY(%s)", (ids,))
-        labels = dict(await refs.fetchall())
+        refs = await conn.execute("SELECT id,label,subtype FROM public.kg_ai_current WHERE id = ANY(%s)", (ids,))
+        labels = {key: (label, subtype) for key, label, subtype in await refs.fetchall()}
         missing = set(endpoints).difference(node_ids, labels)
         if missing:
             # Approved drafts outlive undo and deletion. Only the current
             # intersection can supply a reference, never private node content.
             own = await conn.execute("""
-                SELECT id, label FROM public.kg_mcp_current_additions
+                SELECT id, label, subtype FROM public.kg_mcp_current_additions
                 WHERE author=%s AND id=ANY(%s)
             """, (author, list(missing)))
-            labels.update(await own.fetchall())
+            labels.update({key: (label, subtype) for key, label, subtype in await own.fetchall()})
         triples = await conn.execute("""
             SELECT id,type,src,dst FROM public.kg_ai_link
             WHERE id = ANY(%s) OR (src = ANY(%s) AND dst = ANY(%s))

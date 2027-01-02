@@ -340,6 +340,31 @@ def test_timer_can_recover_an_interrupted_deployment_once(rollout):
     assert current.resolve().name == "first" and events.count("init first") == 1
 
 
+def test_curriculum_requires_reviewed_migration_before_legacy_init(rollout):
+    import demo_ops as ops
+    cfg, current, events = rollout
+    new = current.parent / "releases/second"
+    (new / "scripts/kg.py").write_text('ROOT / "db/curriculum.sql"')
+    (new / "db/curriculum.sql").write_text("migration")
+    with pytest.raises(ValueError, match="reviewed migration"):
+        ops.deploy(cfg, "second")
+    assert not events and current.resolve().name == "first"
+
+
+def test_curriculum_sql_only_required_for_new_releases(rollout):
+    import demo_ops as ops
+    _, current, _ = rollout
+    root = current.resolve()
+    for manifest in (False, True):
+        if manifest:
+            (root / "manifest.json").write_text("{}")
+        kg = root / "scripts/kg.py"
+        kg.write_text("legacy")
+        assert "db/curriculum.sql" not in ops.program_files(root)
+        kg.write_text('ROOT / "db/curriculum.sql"')
+        assert "db/curriculum.sql" in ops.program_files(root)
+
+
 def test_refuse_unverified_backup_and_unsafe_release(rollout, monkeypatch):
     import demo_ops as ops
     cfg, current, events = rollout
@@ -921,6 +946,7 @@ def test_code_only_timer_restores_both_units_without_init_or_index_restart(rollo
 def test_program_files_support_model_settings_and_older_releases(tmp_path):
     import demo_ops as ops
     (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts/kg.py").write_text("legacy")
     web = tmp_path / "scripts/webapp.py"
     for has_manifest in (False, True):
         if has_manifest:

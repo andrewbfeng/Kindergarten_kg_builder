@@ -2099,7 +2099,7 @@ test('development philosophies survive editing, reload and JSON round-trip', asy
   try {
     const page = await browser.newPage();
     await page.goto(URL_);
-    const types = {DevelopmentNeed:'儿童发展需要', DevelopmentGoal:'儿童发展目标', KeyExperience:'关键经验'};
+    const types = {DevelopmentNeed:'儿童发展需要', DevelopmentGoal:'儿童发展目标', KeyExperience:'关键经验', EducationVision:'园本育人愿景'};
     const names = ['核心价值','教育观/儿童观','实践准则','课程观', ...Object.values(types)];
     const choices = page.locator('#f__subtype option:not([value=""])');
     const ids = [];
@@ -2375,4 +2375,106 @@ test('pending drafts show lost endpoints and precise relation positions before p
     assert.doesNotMatch(status,/关联方向/);
     assert.deepEqual(calls,[{action:'approve',id:20,revision:1}]);
   } finally {await browser.close();}
+});
+
+test('curriculum links use subtype and direction, preserve old hierarchies and round-trip', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(4000);
+    await page.goto(URL_);
+    const data = {
+      nodes:['DevelopmentGoal','DevelopmentNeed','KeyExperience','EducationVision'].map(subtype =>
+        ({id:subtype, label:'Philosophy', subtype, props:{name:subtype,statement:'分工'}})),
+      edges:[{id:'old',type:'PART_OF',from:'DevelopmentGoal',to:'DevelopmentNeed'}]
+    };
+    await page.evaluate(data => importGraph(JSON.stringify(data)), data);
+    await page.click('#imp-replace');
+    const selectNode = id => page.evaluate(id => select(id), id);
+    await selectNode('DevelopmentGoal');
+    assert.match(await page.innerText('#detail'), /建议.*回应需要/);
+    const marks = await page.evaluate(() => {
+      const text = [], fill = ctx.fillText;
+      ctx.fillText = s => text.push(s);
+      try { draw(); } finally { ctx.fillText = fill; }
+      return text;
+    });
+    for (const mark of ['目标','需要','愿景','经验']) assert.ok(marks.includes(mark),mark);
+    await page.click('#btn-edit');
+    await page.check('#f_domain input[value="社会"]');
+    await page.check('#f_domain input[value="语言"]');
+    await page.click('#m-save');
+    for (const [type, target] of [['RESPONDS_TO:out','DevelopmentNeed'],['SUPPORTS_GOAL:in','KeyExperience'],
+                                  ['FULFILLS_VISION:out','EducationVision']]) {
+      await page.click('[data-add-rel=""]');
+      assert.equal(await page.locator('#e_type option[value="RESPONDS_TO:in"]').count(),0);
+      await page.selectOption('#e_type', type);
+      assert.deepEqual(await page.locator('#e_other option').evaluateAll(os=>os.map(o=>o.value)),['NEW:Philosophy',target]);
+      await page.selectOption('#e_other', target);
+      await page.click('#m-save');
+    }
+    await page.reload();
+    await selectNode('DevelopmentNeed');
+    assert.match(await page.innerText('#detail'), /由这些目标回应/);
+    await page.click('#btn-edit');
+    assert.equal(await page.isVisible('#f_domain'),false);
+    await page.selectOption('#f__subtype','CoreValue');
+    await page.click('#m-save');
+    assert.match(await page.innerText('#form-err'),/回应需要/);
+    await page.click('#m-cancel');
+    await page.selectOption('#goal-domain','社会');
+    assert.deepEqual(await page.evaluate(()=>visible().nodes.map(n=>n.id)),['DevelopmentGoal']);
+    await page.selectOption('#goal-domain','');
+    const [download] = await Promise.all([page.waitForEvent('download'),page.click('#btn-export')]);
+    const saved = JSON.parse(await readFile(await download.path(),'utf8'));
+    assert.deepEqual(saved.nodes[0].props.domain,['语言','社会']);
+    assert.equal(saved.edges.length,4);
+    assert.equal(saved.edges[2].from,'KeyExperience');
+    await page.evaluate(data=>importGraph(JSON.stringify(data)),saved);
+    await page.click('#imp-replace');
+    const bad = structuredClone(saved);
+    bad.edges[1].to='KeyExperience';
+    await assert.rejects(page.evaluate(data=>importGraph(JSON.stringify(data)),bad),/回应需要/);
+    bad.edges[1].type='FUTURE_RELATION';
+    await assert.rejects(page.evaluate(data=>importGraph(JSON.stringify(data)),bad),/未知/);
+    const replaceNeed = {...saved.nodes[1],subtype:'CoreValue'};
+    await page.evaluate(n=>importGraph(JSON.stringify({nodes:[n],edges:[]})),replaceNeed);
+    await page.click('#imp-merge');
+    assert.match(await page.innerText('#modal'),/回应需要/);
+    assert.deepEqual(await page.evaluate(()=>graph),saved);
+  } finally { await browser.close(); }
+});
+
+test('curriculum relation edits preserve the ID and narrow screens can filter goals', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({viewport:{width:920,height:770}});
+    page.setDefaultTimeout(2500);
+    await page.goto(URL_);
+    await page.evaluate(()=>importGraph(JSON.stringify({
+      nodes:['DevelopmentGoal','DevelopmentNeed'].map(subtype=>({
+        id:subtype,label:'Philosophy',subtype,props:{name:subtype,statement:'示例'}
+      })),
+      edges:[{id:'legacy',type:'PART_OF',from:'DevelopmentGoal',to:'DevelopmentNeed'}]
+    })));
+    await page.click('#imp-replace');
+    await page.evaluate(()=>select('DevelopmentGoal'));
+    assert.ok(await page.isVisible('#goal-domain'));
+    await page.click('[data-edit-edge="legacy"]');
+    await page.selectOption('#e_type','RESPONDS_TO:out');
+    await page.click('#m-save');
+    assert.deepEqual(await page.evaluate(()=>graph.edges),[
+      {id:'legacy',type:'RESPONDS_TO',from:'DevelopmentGoal',to:'DevelopmentNeed',props:{}}
+    ]);
+    await page.click('[data-add-rel=""]');
+    await page.selectOption('#e_type','SUPPORTS_GOAL:in');
+    await page.selectOption('#e_other','NEW:Philosophy');
+    await page.click('#m-save');
+    assert.equal(await page.inputValue('#f__subtype'),'KeyExperience');
+    assert.equal(await page.isDisabled('#f__subtype'),true);
+    await page.fill('#f_name','对照方案');
+    await page.fill('#f_statement','比较不同方案');
+    await page.click('#m-save');
+    assert.equal(await page.evaluate(()=>graph.edges[1].to),'DevelopmentGoal');
+  } finally { await browser.close(); }
 });

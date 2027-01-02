@@ -87,7 +87,7 @@ MCP 默认只开放三项查询。管理员在指定环境开启投稿后，刷�
 
 ## 先查字段再录入
 
-调用 `get_ontology`，参数为 `{}` 或 `{"label":"Activity"}`。查看 `labels` 下的 `properties`、`subtypes` 和 `revision_fields`。属性的 `key` 是写入键名，`required` 表示发布必填，`multi` 表示以数组提交，枚举值按 `options` 原样填写。关系请按 `relationships` 的 `from`、`to`、`sameLabel` 和属性定义填写。
+调用 `get_ontology`，参数为 `{}` 或 `{"label":"Activity"}`。查看 `labels` 下的 `properties`、`subtypes` 和 `revision_fields`。属性的 `key` 是写入键名，`required` 表示发布必填，`multi` 表示以数组提交，枚举值按 `options` 原样填写。关系请按 `relationships` 的 `from`、`to`、`sameLabel` 和属性定义填写。另核对 `fromSubtype`、`toSubtype` 和字段的 `subtype` 限制。见[课程关系与跨稿预检](curriculum.md)。
 
 例如，一次参访的目标、准备、过程和反思可分段写入 `Activity.props.content`，探究问题填 `question`，组织形式可选「个别」「小组」「集体」「亲子」。活动顺序可填在 `HAS_ACTIVITY.props.sequence`。资源由案例通过 `USES_RESOURCE` 引用。以原始资料为准，未记载的细节不要猜测。遇到字段错误先查本体，向教师说明无法保存的内容，避免为通过校验而只留下名称。
 
@@ -141,7 +141,7 @@ GRANT SELECT (id,author,draft_id,graph,revision,status,updated_at),
       UPDATE (status,reviewer,decided_at) ON public.kg_mcp_draft TO kg_demo_web;
 ```
 
-   **已开通投稿的站点升级 #126** 也要先在目标库单事务重跑同版本的 `db/mcp_drafts.sql` 并追加上面的视图 SELECT 权限。视图仅匹配已批准新增稿和当前同 ID 同类型节点，输出 author、id、label。MCP 服务按认证账号和请求中的 ID 取交集，不授予 kg_node 读取权。缺少视图或权限时，依赖历史引用的预检与保存将失败，禁止回退到只查旧稿。原有稿件和历史不改写。本次 SQL 文件变动会改变 Portable 的架构摘要，旧备份先用匹配版本恢复至空库再迁移。DEMO 需人工更新可信交付基线，独立 MCP 和网页同步升级。
+   **已开通投稿的站点升级 #126** 也要先在目标库单事务重跑同版本的 `db/mcp_drafts.sql` 并追加上面的视图 SELECT 权限。视图仅匹配已批准新增稿和当前同 ID 同类型节点，输出 author、id、label。#128 起追加 subtype，仅在办园理念的当前子类型与原新增稿一致时返回。MCP 服务按认证账号和请求中的 ID 取交集，不授予 kg_node 读取权。缺少视图或权限时，依赖历史引用的预检与保存将失败，禁止回退到只查旧稿。原有稿件和历史不改写。本次 SQL 文件变动会改变 Portable 的架构摘要，旧备份先用匹配版本恢复至空库再迁移。DEMO 需人工更新可信交付基线，独立 MCP 和网页同步升级。
 
    隔离验收用同账号已批准且仅园内的节点补关系，撤销或删除后分别验证预检、创建及修改待审稿都被阻止，原稿保持不变，恢复后重查。核对其他账号无权引用，未共享正文不可查询。线上只读核查现有稿件，回退先停投稿并保留历史、原稿和视图。
 

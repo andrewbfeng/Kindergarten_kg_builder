@@ -10,6 +10,8 @@ It is stored in **PostgreSQL + pgvector** today and modelled as a property graph
 The authenticated [teacher website](docs/deploy-teachers.md) uses the shared PostgreSQL database.
 Teachers have individual codes for a shared graph. The demo code opens a separate database with sample data. Keep children's personal information out of the graph.
 
+[课程关系使用与升级](docs/curriculum.md) · 在办园理念中区分发展需要、发展目标、关键经验和园本育人愿景，按发展领域筛选目标。旧离线版需更新后才能读取新关系。
+
 ## School AI integration (MCP)
 [Windows 与 macOS 快速接入](docs/mcp-clients.md) · Codex, Claude Code, VS Code Copilot and a [runnable Python agent example](scripts/kg_mcp_example.py).
 

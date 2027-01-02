@@ -69,6 +69,7 @@ def initialize(db, scope):
     def run(name):
         db.execute((ROOT / "db" / (name + ".sql")).read_text(encoding="utf-8"))
     run("schema")
+    run("curriculum")
     kg.register_ontology(db.cursor())
     run("ai_search")
     db.execute("INSERT INTO kg_ai_scope(scope) VALUES (%s)", (scope,))

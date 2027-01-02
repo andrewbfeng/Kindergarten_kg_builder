@@ -30,6 +30,9 @@
   #search-results div { margin: 8px 0 4px; }
   #search-results button { display: block; width: 100%; text-align: left; overflow: hidden; text-overflow: ellipsis; margin: 3px 0; }
   #left { border-right: 1px solid var(--line); }
+  #domain-filter:not([hidden]) { display:block; margin:8px 0; padding:8px; background:#f3f6fb; border-radius:6px; }
+  #goal-domain { margin-top:4px; font-size:14px; background:#fff; }
+  .legend-item span { overflow-wrap:anywhere; }
   #right { border-left: 1px solid var(--line); }
   h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 16px 0 8px; }
   h3:first-child { margin-top: 0; }
@@ -306,6 +309,9 @@
     </div>
     <h3>节点类型 Node types</h3>
     <div id="legend"></div>
+    <label id="domain-filter" hidden style="font-size:12px;color:var(--muted)">按领域筛选儿童发展目标
+      <select id="goal-domain"><option value="">全部节点</option></select>
+    </label>
     <h3>关系 Relationships</h3>
     <div id="rel-legend"></div>
     <h3>待完善案例 Cases with gaps</h3>
@@ -530,13 +536,13 @@
  * data/sample_graph.json by scripts/sync_builder.py. Edit those files,
  * then run the script – do not edit between the markers by hand.
  * =================================================================== */
-const ONTOLOGY = /*ONTOLOGY_START*/{"version":"0.2.0","description":"Kindergarten knowledge graph ontology. Labels = node classes (Neo4j labels), subtypes = sub-nodes / categories, properties = attributes, relationships = typed edges with allowed source/target labels.","labels":{"Case":{"zh":"案例","color":"#F2994A","definition":"记录案例从何而来、计划探索什么，以及活动后的发现与反思。","subtypes":{"ChildGrowthTheme":"幼儿成长主题活动","CubeSpaceInquiry":"魔方空间探究活动","SeasonalFestival":"四季节气节庆活动","InterestClub":"兴趣培育社团活动"},"legacySubtypes":{"DailyCare":"生活照料 – arrival, meals, nap, toileting, hand-washing, dressing, departure","LearningActivity":"教学活动 – planned group/individual learning activity","Play":"游戏活动 – area/corner play, role play, block play, free play","Outdoor":"户外活动 – outdoor sports, nature exploration","HealthSafety":"健康安全 – health checks, safety drills, illness handling","Transition":"过渡环节 – moving between activities, settling-in, entering primary school","HomeSchool":"家园共育 – parent communication, parent activities","Festival":"节日/主题活动 – festivals, themed events"},"properties":[{"key":"name","zh":"案例名称","type":"text","required":true},{"key":"case_format","zh":"形式","type":"enum","options":["主题式活动","项目式学习"]},{"key":"origin","zh":"案例缘起","type":"longtext","hint":"孩子的哪个问题、兴趣或生活经历引发了这次活动？"},{"key":"purpose","zh":"目的/目标","type":"longtext","required":true,"hint":"Why do we do this? What should children gain?"},{"key":"age_group","zh":"适用年龄段","type":"enum","options":["小班 3-4","中班 4-5","大班 5-6","托班 2-3","混龄"],"multi":true},{"key":"domain","zh":"发展领域","type":"enum","options":["健康","语言","社会","科学","艺术"],"multi":true},{"key":"theme_network","zh":"主题网络","type":"mindmap","branches":["主要活动","活动形式","关键问题"]},{"key":"summary_reflection","zh":"案例总结与反思","type":"longtext","hint":"孩子有哪些发现？下次会如何调整？"},{"key":"teacher","zh":"提供教师","type":"text"},{"key":"maturity","zh":"成熟度","type":"enum","options":["草稿","试行","结项","获奖"],"default":"草稿"}]},"Activity":{"zh":"活动","color":"#00857A","definition":"一次具体活动。主题式活动可包含不同类目的活动，项目式学习可按问题逐次深入。","subtypes":{},"properties":[{"key":"name","zh":"活动名称","type":"text","required":true},{"key":"category","zh":"活动类目","type":"text","hint":"老师自填，如参访、饲养、搭建"},{"key":"time","zh":"活动时间","type":"text","hint":"如 2026-05-08 09:30–10:00"},{"key":"location","zh":"活动地点","type":"text"},{"key":"organization","zh":"组织形式","type":"enum","options":["个别","小组","集体","亲子"]},{"key":"question","zh":"探究问题","type":"longtext","hint":"这次想解决什么问题？"},{"key":"content","zh":"活动内容","type":"longtext"},{"key":"photos","zh":"活动记录 · 照片地址","type":"references","multi":true},{"key":"videos","zh":"活动记录 · 录像地址","type":"references","multi":true},{"key":"audio","zh":"活动记录 · 音频地址","type":"references","multi":true},{"key":"dialogue","zh":"语言表征 · 师幼对话","type":"longtext","hint":"请隐去姓名等个人信息"},{"key":"work_description","zh":"作品表征 · 作品说明","type":"longtext","hint":"如绘画、泥塑等创作"},{"key":"works","zh":"作品表征 · 作品地址","type":"references","multi":true}]},"Resource":{"zh":"资源","color":"#27AE60","definition":"按用途选择资源类型，再标明资源来自园内还是园外。","subtypes":{"Space":"空间场地 – classroom, nap room, special-light room, playground, garden","Facility":"设施设备 – lighting, sinks, air purifier, projector, piano","Material":"材料/教玩具 – toys, blocks, picture books, art supplies","Tool":"工具 – timers, picture cards, checklists, songs/routines used as tools","Digital":"数字资源 – videos, audio, apps, courseware","Human":"人力资源 – staff with special skills, nurses, parent volunteers"},"properties":[{"key":"name","zh":"资源名称","type":"text","required":true},{"key":"is_community","zh":"社区资源","type":"boolean","default":false},{"key":"description","zh":"描述","type":"longtext"},{"key":"location","zh":"位置","type":"text"},{"key":"quantity","zh":"数量","type":"text"},{"key":"specs","zh":"规格/特性","type":"longtext","hint":"e.g. dimmable warm light 2700K, 40 m²"},{"key":"age_suitability","zh":"适用年龄","type":"enum","options":["小班 3-4","中班 4-5","大班 5-6","托班 2-3","全园"],"multi":true},{"key":"safety_notes","zh":"安全注意","type":"longtext"},{"key":"availability","zh":"可用性/预约方式","type":"text"},{"key":"condition","zh":"状态","type":"enum","options":["良好","需维护","缺少/待采购"],"default":"良好"},{"key":"owner","zh":"负责人","type":"text"},{"key":"tags","zh":"标签","type":"tags"}]},"Philosophy":{"zh":"办园理念","color":"#9B51E0","definition":"Experience summarised by the principal that leads the kindergarten to decide what to do and how to do it.","subtypes":{"CoreValue":"核心价值 – top-level belief (e.g. 'Children first')","EducationView":"教育观/儿童观 – how we see children and learning","PracticeRule":"实践准则 – principal's rule of thumb for daily practice","CurriculumView":"课程观 – what our curriculum emphasises","DevelopmentNeed":"儿童发展需要 – 儿童成长中需要什么机会或支持？","DevelopmentGoal":"儿童发展目标 – 希望儿童逐渐能做到什么？","KeyExperience":"关键经验 – 儿童能在新情境里继续运用什么理解或方法？"},"properties":[{"key":"name","zh":"理念名称","type":"text","required":true},{"key":"statement","zh":"理念表述","type":"longtext","required":true},{"key":"explanation","zh":"内涵解读","type":"longtext"},{"key":"do","zh":"应该这样做","type":"longtext"},{"key":"dont","zh":"不应该这样做","type":"longtext"},{"key":"origin","zh":"来源/提出人","type":"text","hint":"principal, year, story behind it"}]},"TheorySupport":{"zh":"理论支撑","color":"#2D9CDB","definition":"Evidence that justifies an activity: academic theory, papers, other kindergartens' best practice, colleagues' expert knowledge.","subtypes":{"Theory":"经典理论 – Piaget, Vygotsky, Montessori, Maslow …","Paper":"论文/研究 – journal articles, research reports","Book":"书籍/文章","ExternalPractice":"外园经验 – other kindergartens' best practice","ExpertKnowledge":"同事/专家经验 – knowledge from workmates, trainings","WebSource":"网络资料"},"properties":[{"key":"name","zh":"名称/标题","type":"text","required":true},{"key":"author","zh":"作者/提出者","type":"text"},{"key":"key_points","zh":"核心观点","type":"longtext","required":true},{"key":"citation","zh":"出处/引用","type":"text"},{"key":"url","zh":"链接","type":"text"},{"key":"year","zh":"年份","type":"text"},{"key":"credibility","zh":"可信度","type":"enum","options":["高(学术/官方)","中(同行经验)","低(待验证)"],"default":"中(同行经验)"},{"key":"contributor","zh":"提供人","type":"text"},{"key":"tags","zh":"标签","type":"tags"}]},"GuidingPrinciple":{"zh":"指导原则","color":"#EB5757","definition":"Requirements from government or upper management. Mostly bottom-line rules the kindergarten must meet, sometimes goals to reach.","subtypes":{"Law":"法律法规","NationalGuideline":"国家指南/规程 – e.g. 3-6岁儿童学习与发展指南, 幼儿园工作规程","LocalPolicy":"地方政策 – provincial / city / district","GroupRequirement":"集团/上级要求","InternalRule":"园内制度","Clause":"条款 – a single clause/target inside a document (link with PART_OF)"},"properties":[{"key":"name","zh":"名称","type":"text","required":true},{"key":"issuer","zh":"发布机构","type":"text"},{"key":"level","zh":"层级","type":"enum","options":["国家","省市","区县","集团","园所"]},{"key":"doc_number","zh":"文号/条款号","type":"text"},{"key":"requirement","zh":"要求原文","type":"longtext","required":true},{"key":"strength","zh":"约束力","type":"enum","options":["底线(必须)","目标(应当)","建议(可以)"],"default":"底线(必须)"},{"key":"check_method","zh":"检查/达标方式","type":"longtext"},{"key":"effective_date","zh":"生效日期","type":"date"},{"key":"url","zh":"链接","type":"text"},{"key":"tags","zh":"标签","type":"tags"}]}},"relationships":{"HAS_ACTIVITY":{"zh":"包含活动","from":["Case"],"to":["Activity"],"meaning":"一个案例可以包含多次活动，按开展顺序记录。","properties":[{"key":"sequence","zh":"活动次序","type":"text","hint":"第几次活动，如 1、2、3"}]},"USES_RESOURCE":{"zh":"使用资源","from":["Case"],"to":["Resource"],"meaning":"The case needs / is supported by this resource.","properties":[{"key":"usage","zh":"如何使用","type":"text"},{"key":"necessity","zh":"必要性","type":"enum","options":["必需","可选","可替代"],"default":"必需"}]},"GOVERNED_BY":{"zh":"遵循","from":["Case","Resource","Philosophy"],"to":["GuidingPrinciple"],"meaning":"Must comply with / is governed by this principle (bottom line).","properties":[{"key":"how","zh":"如何落实","type":"text"}]},"ALIGNS_WITH":{"zh":"体现理念","from":["Case","Resource"],"to":["Philosophy"],"meaning":"Is within the scope of / embodies this philosophy.","properties":[{"key":"how","zh":"如何体现","type":"text"}]},"SUPPORTED_BY":{"zh":"理论支撑","from":["Case","Philosophy","Resource"],"to":["TheorySupport"],"meaning":"This theory justifies the case (or a specific step of it).","properties":[{"key":"step","zh":"支撑哪个环节","type":"text"},{"key":"rationale","zh":"理由","type":"text"}]},"PART_OF":{"zh":"属于/子项","from":["Case","Resource","Philosophy","TheorySupport","GuidingPrinciple"],"to":["Case","Resource","Philosophy","TheorySupport","GuidingPrinciple"],"sameLabel":true,"meaning":"Hierarchy inside one class: clause PART_OF document, sub-belief PART_OF core value, sub-case PART_OF a day routine.","properties":[]},"RELATED_TO":{"zh":"相关","from":["Case"],"to":["Case"],"meaning":"Cases that are variants, follow-ups or alternatives of each other.","properties":[{"key":"relation","zh":"关系说明","type":"enum","options":["变式","前置","后续","替代"]}]}}}/*ONTOLOGY_END*/;
+const ONTOLOGY = /*ONTOLOGY_START*/{"version":"0.3.0","description":"Kindergarten knowledge graph ontology. Labels = node classes (Neo4j labels), subtypes = sub-nodes / categories, properties = attributes, relationships = typed edges with allowed source/target labels.","labels":{"Case":{"zh":"案例","color":"#F2994A","definition":"记录案例从何而来、计划探索什么，以及活动后的发现与反思。","subtypes":{"ChildGrowthTheme":"幼儿成长主题活动","CubeSpaceInquiry":"魔方空间探究活动","SeasonalFestival":"四季节气节庆活动","InterestClub":"兴趣培育社团活动"},"legacySubtypes":{"DailyCare":"生活照料 – arrival, meals, nap, toileting, hand-washing, dressing, departure","LearningActivity":"教学活动 – planned group/individual learning activity","Play":"游戏活动 – area/corner play, role play, block play, free play","Outdoor":"户外活动 – outdoor sports, nature exploration","HealthSafety":"健康安全 – health checks, safety drills, illness handling","Transition":"过渡环节 – moving between activities, settling-in, entering primary school","HomeSchool":"家园共育 – parent communication, parent activities","Festival":"节日/主题活动 – festivals, themed events"},"properties":[{"key":"name","zh":"案例名称","type":"text","required":true},{"key":"case_format","zh":"形式","type":"enum","options":["主题式活动","项目式学习"]},{"key":"origin","zh":"案例缘起","type":"longtext","hint":"孩子的哪个问题、兴趣或生活经历引发了这次活动？"},{"key":"purpose","zh":"目的/目标","type":"longtext","required":true,"hint":"Why do we do this? What should children gain?"},{"key":"age_group","zh":"适用年龄段","type":"enum","options":["小班 3-4","中班 4-5","大班 5-6","托班 2-3","混龄"],"multi":true},{"key":"domain","zh":"发展领域","type":"enum","options":["健康","语言","社会","科学","艺术"],"multi":true},{"key":"theme_network","zh":"主题网络","type":"mindmap","branches":["主要活动","活动形式","关键问题"]},{"key":"summary_reflection","zh":"案例总结与反思","type":"longtext","hint":"孩子有哪些发现？下次会如何调整？"},{"key":"teacher","zh":"提供教师","type":"text"},{"key":"maturity","zh":"成熟度","type":"enum","options":["草稿","试行","结项","获奖"],"default":"草稿"}]},"Activity":{"zh":"活动","color":"#00857A","definition":"一次具体活动。主题式活动可包含不同类目的活动，项目式学习可按问题逐次深入。","subtypes":{},"properties":[{"key":"name","zh":"活动名称","type":"text","required":true},{"key":"category","zh":"活动类目","type":"text","hint":"老师自填，如参访、饲养、搭建"},{"key":"time","zh":"活动时间","type":"text","hint":"如 2026-05-08 09:30–10:00"},{"key":"location","zh":"活动地点","type":"text"},{"key":"organization","zh":"组织形式","type":"enum","options":["个别","小组","集体","亲子"]},{"key":"question","zh":"探究问题","type":"longtext","hint":"这次想解决什么问题？"},{"key":"content","zh":"活动内容","type":"longtext"},{"key":"photos","zh":"活动记录 · 照片地址","type":"references","multi":true},{"key":"videos","zh":"活动记录 · 录像地址","type":"references","multi":true},{"key":"audio","zh":"活动记录 · 音频地址","type":"references","multi":true},{"key":"dialogue","zh":"语言表征 · 师幼对话","type":"longtext","hint":"请隐去姓名等个人信息"},{"key":"work_description","zh":"作品表征 · 作品说明","type":"longtext","hint":"如绘画、泥塑等创作"},{"key":"works","zh":"作品表征 · 作品地址","type":"references","multi":true}]},"Resource":{"zh":"资源","color":"#27AE60","definition":"按用途选择资源类型，再标明资源来自园内还是园外。","subtypes":{"Space":"空间场地 – classroom, nap room, special-light room, playground, garden","Facility":"设施设备 – lighting, sinks, air purifier, projector, piano","Material":"材料/教玩具 – toys, blocks, picture books, art supplies","Tool":"工具 – timers, picture cards, checklists, songs/routines used as tools","Digital":"数字资源 – videos, audio, apps, courseware","Human":"人力资源 – staff with special skills, nurses, parent volunteers"},"properties":[{"key":"name","zh":"资源名称","type":"text","required":true},{"key":"is_community","zh":"社区资源","type":"boolean","default":false},{"key":"description","zh":"描述","type":"longtext"},{"key":"location","zh":"位置","type":"text"},{"key":"quantity","zh":"数量","type":"text"},{"key":"specs","zh":"规格/特性","type":"longtext","hint":"e.g. dimmable warm light 2700K, 40 m²"},{"key":"age_suitability","zh":"适用年龄","type":"enum","options":["小班 3-4","中班 4-5","大班 5-6","托班 2-3","全园"],"multi":true},{"key":"safety_notes","zh":"安全注意","type":"longtext"},{"key":"availability","zh":"可用性/预约方式","type":"text"},{"key":"condition","zh":"状态","type":"enum","options":["良好","需维护","缺少/待采购"],"default":"良好"},{"key":"owner","zh":"负责人","type":"text"},{"key":"tags","zh":"标签","type":"tags"}]},"Philosophy":{"zh":"办园理念","color":"#9B51E0","definition":"Experience summarised by the principal that leads the kindergarten to decide what to do and how to do it.","subtypes":{"CoreValue":"核心价值 – top-level belief (e.g. 'Children first')","EducationView":"教育观/儿童观 – how we see children and learning","PracticeRule":"实践准则 – principal's rule of thumb for daily practice","CurriculumView":"课程观 – what our curriculum emphasises","DevelopmentNeed":"儿童发展需要 – 儿童成长中需要什么机会或支持？","DevelopmentGoal":"儿童发展目标 – 希望儿童逐渐能做到什么？","KeyExperience":"关键经验 – 儿童能在新情境里继续运用什么理解或方法？","EducationVision":"园本育人愿景 – 园所希望儿童逐步形成什么品质？"},"properties":[{"key":"name","zh":"理念名称","type":"text","required":true},{"key":"statement","zh":"理念表述","type":"longtext","required":true},{"key":"explanation","zh":"内涵解读","type":"longtext"},{"key":"do","zh":"应该这样做","type":"longtext"},{"key":"dont","zh":"不应该这样做","type":"longtext"},{"key":"origin","zh":"来源/提出人","type":"text","hint":"principal, year, story behind it"},{"key":"domain","zh":"发展领域","type":"enum","subtype":"DevelopmentGoal","options":["健康","语言","社会","科学","艺术"],"multi":true}]},"TheorySupport":{"zh":"理论支撑","color":"#2D9CDB","definition":"Evidence that justifies an activity: academic theory, papers, other kindergartens' best practice, colleagues' expert knowledge.","subtypes":{"Theory":"经典理论 – Piaget, Vygotsky, Montessori, Maslow …","Paper":"论文/研究 – journal articles, research reports","Book":"书籍/文章","ExternalPractice":"外园经验 – other kindergartens' best practice","ExpertKnowledge":"同事/专家经验 – knowledge from workmates, trainings","WebSource":"网络资料"},"properties":[{"key":"name","zh":"名称/标题","type":"text","required":true},{"key":"author","zh":"作者/提出者","type":"text"},{"key":"key_points","zh":"核心观点","type":"longtext","required":true},{"key":"citation","zh":"出处/引用","type":"text"},{"key":"url","zh":"链接","type":"text"},{"key":"year","zh":"年份","type":"text"},{"key":"credibility","zh":"可信度","type":"enum","options":["高(学术/官方)","中(同行经验)","低(待验证)"],"default":"中(同行经验)"},{"key":"contributor","zh":"提供人","type":"text"},{"key":"tags","zh":"标签","type":"tags"}]},"GuidingPrinciple":{"zh":"指导原则","color":"#EB5757","definition":"Requirements from government or upper management. Mostly bottom-line rules the kindergarten must meet, sometimes goals to reach.","subtypes":{"Law":"法律法规","NationalGuideline":"国家指南/规程 – e.g. 3-6岁儿童学习与发展指南, 幼儿园工作规程","LocalPolicy":"地方政策 – provincial / city / district","GroupRequirement":"集团/上级要求","InternalRule":"园内制度","Clause":"条款 – a single clause/target inside a document (link with PART_OF)"},"properties":[{"key":"name","zh":"名称","type":"text","required":true},{"key":"issuer","zh":"发布机构","type":"text"},{"key":"level","zh":"层级","type":"enum","options":["国家","省市","区县","集团","园所"]},{"key":"doc_number","zh":"文号/条款号","type":"text"},{"key":"requirement","zh":"要求原文","type":"longtext","required":true},{"key":"strength","zh":"约束力","type":"enum","options":["底线(必须)","目标(应当)","建议(可以)"],"default":"底线(必须)"},{"key":"check_method","zh":"检查/达标方式","type":"longtext"},{"key":"effective_date","zh":"生效日期","type":"date"},{"key":"url","zh":"链接","type":"text"},{"key":"tags","zh":"标签","type":"tags"}]}},"relationships":{"HAS_ACTIVITY":{"zh":"包含活动","from":["Case"],"to":["Activity"],"meaning":"一个案例可以包含多次活动，按开展顺序记录。","properties":[{"key":"sequence","zh":"活动次序","type":"text","hint":"第几次活动，如 1、2、3"}]},"USES_RESOURCE":{"zh":"使用资源","from":["Case"],"to":["Resource"],"meaning":"The case needs / is supported by this resource.","properties":[{"key":"usage","zh":"如何使用","type":"text"},{"key":"necessity","zh":"必要性","type":"enum","options":["必需","可选","可替代"],"default":"必需"}]},"GOVERNED_BY":{"zh":"遵循","from":["Case","Resource","Philosophy"],"to":["GuidingPrinciple"],"meaning":"Must comply with / is governed by this principle (bottom line).","properties":[{"key":"how","zh":"如何落实","type":"text"}]},"ALIGNS_WITH":{"zh":"体现理念","from":["Case","Resource"],"to":["Philosophy"],"meaning":"Is within the scope of / embodies this philosophy.","properties":[{"key":"how","zh":"如何体现","type":"text"}]},"SUPPORTED_BY":{"zh":"理论支撑","from":["Case","Philosophy","Resource"],"to":["TheorySupport"],"meaning":"This theory justifies the case (or a specific step of it).","properties":[{"key":"step","zh":"支撑哪个环节","type":"text"},{"key":"rationale","zh":"理由","type":"text"}]},"RESPONDS_TO":{"zh":"回应需要","inverse":"由这些目标回应","from":["Philosophy"],"fromSubtype":"DevelopmentGoal","to":["Philosophy"],"toSubtype":"DevelopmentNeed","meaning":"儿童发展目标回应儿童需要的机会或支持。例如，分工协商回应交往与参与的需要。","properties":[]},"SUPPORTS_GOAL":{"zh":"支撑目标","inverse":"由这些经验支撑","from":["Philosophy"],"fromSubtype":"KeyExperience","to":["Philosophy"],"toSubtype":"DevelopmentGoal","meaning":"关键经验有助于目标达成。例如，比较不同方案有助于协商。是否达成还需观察证据。","properties":[]},"FULFILLS_VISION":{"zh":"落实愿景","inverse":"由这些目标落实","from":["Philosophy"],"fromSubtype":"DevelopmentGoal","to":["Philosophy"],"toSubtype":"EducationVision","meaning":"儿童发展目标落实园所的育人方向。例如，分工协商落实乐于合作的愿景。","properties":[]},"PART_OF":{"zh":"属于/子项","from":["Case","Resource","Philosophy","TheorySupport","GuidingPrinciple"],"to":["Case","Resource","Philosophy","TheorySupport","GuidingPrinciple"],"sameLabel":true,"meaning":"Hierarchy inside one class: clause PART_OF document, sub-belief PART_OF core value, sub-case PART_OF a day routine.","properties":[]},"RELATED_TO":{"zh":"相关","from":["Case"],"to":["Case"],"meaning":"Cases that are variants, follow-ups or alternatives of each other.","properties":[{"key":"relation","zh":"关系说明","type":"enum","options":["变式","前置","后续","替代"]}]}}}/*ONTOLOGY_END*/;
 const SAMPLE = /*SAMPLE_START*/{"nodes":[{"id":"gp-guide","label":"GuidingPrinciple","subtype":"NationalGuideline","props":{"name":"3-6岁儿童学习与发展指南","issuer":"教育部","level":"国家","requirement":"从健康、语言、社会、科学、艺术五个领域描述幼儿学习与发展目标，强调尊重幼儿发展的个体差异、重视幼儿学习品质。","strength":"目标(应当)","effective_date":"2012-10-09"}},{"id":"gp-guide-health-habit","label":"GuidingPrinciple","subtype":"Clause","props":{"name":"健康领域·具有良好的生活与卫生习惯","issuer":"教育部","level":"国家","doc_number":"健康 · 生活习惯与生活能力 · 目标1","requirement":"幼儿养成良好的作息、饮食、盥洗等生活与卫生习惯。(示例摘录，请与原文核对)","strength":"目标(应当)"}},{"id":"gp-regulation","label":"GuidingPrinciple","subtype":"NationalGuideline","props":{"name":"幼儿园工作规程","issuer":"教育部","level":"国家","requirement":"幼儿园应当制定合理的一日生活作息制度，保证幼儿充足的睡眠和户外活动时间。(示例摘录，请与原文核对)","strength":"底线(必须)"}},{"id":"gp-internal-safety","label":"GuidingPrinciple","subtype":"InternalRule","props":{"name":"午睡巡视制度","level":"园所","requirement":"午睡期间保教人员不得离开睡眠室，每15分钟巡视一次并记录。","strength":"底线(必须)","check_method":"巡视记录表每日检查"}},{"id":"ph-child-first","label":"Philosophy","subtype":"CoreValue","props":{"name":"儿童为本","statement":"一切从儿童的需要出发。","origin":"园长"}},{"id":"ph-rhythm","label":"Philosophy","subtype":"PracticeRule","props":{"name":"尊重每个孩子的节奏","statement":"生活环节不催促、不比较，允许孩子按自己的节奏完成。","do":"提前提醒、给予等待时间、个别引导","dont":"集体催促、公开比较快慢","origin":"园长"}},{"id":"ph-environment","label":"Philosophy","subtype":"EducationView","props":{"name":"环境是第三位老师","statement":"通过精心准备的环境支持孩子自主学习，而不是靠教师的反复说教。","origin":"园长"}},{"id":"th-montessori","label":"TheorySupport","subtype":"Theory","props":{"name":"有准备的环境 (Prepared Environment)","author":"Maria Montessori","key_points":"环境应有序、美观、适合儿童尺度，使儿童能独立操作、自主选择。","credibility":"高(学术/官方)"}},{"id":"th-sleep","label":"TheorySupport","subtype":"Paper","props":{"name":"光线与褪黑素分泌","author":"睡眠医学相关研究","key_points":"暗光与暖色光有利于褪黑素分泌，帮助入睡；强光会抑制入睡。","credibility":"中(同行经验)","citation":"待补充具体文献"}},{"id":"th-scaffold","label":"TheorySupport","subtype":"Theory","props":{"name":"最近发展区与支架","author":"Lev Vygotsky","key_points":"在成人或同伴的适度支持(支架)下，儿童能完成独立完成不了的任务；支持应逐步撤除。","credibility":"高(学术/官方)"}},{"id":"th-colleague-song","label":"TheorySupport","subtype":"ExpertKnowledge","props":{"name":"用儿歌提示步骤的经验","contributor":"王老师","key_points":"把步骤编进儿歌，孩子边唱边做，比口头提醒更有效，且时长稳定约20秒。","credibility":"中(同行经验)"}},{"id":"rs-nap-room","label":"Resource","subtype":"Space","props":{"is_community":false,"name":"午睡室(可调光)","location":"二楼东侧","specs":"可调光暖色灯 2700K，遮光窗帘","age_suitability":["全园"],"condition":"良好"}},{"id":"rs-music","label":"Resource","subtype":"Digital","props":{"is_community":true,"name":"轻音乐/白噪音曲库","description":"社区图书馆提供的午睡、安静环节音乐清单","condition":"良好"}},{"id":"rs-sink","label":"Resource","subtype":"Facility","props":{"is_community":false,"name":"儿童洗手池","location":"各班盥洗室","specs":"高度 50-55cm，配感应水龙头","condition":"良好"}},{"id":"rs-steps-chart","label":"Resource","subtype":"Tool","props":{"is_community":false,"name":"七步洗手图示","location":"洗手池上方","description":"图文并茂的步骤卡","condition":"良好"}},{"id":"rs-blocks","label":"Resource","subtype":"Material","props":{"is_community":false,"name":"单元积木","location":"建构区","quantity":"约400块","age_suitability":["中班 4-5","大班 5-6"],"condition":"需维护"}},{"id":"cs-daily","label":"Case","subtype":"ChildGrowthTheme","props":{"name":"一日生活环节","purpose":"保证一日生活有序、科学，培养幼儿生活自理能力","origin":"孩子开始尝试独立完成一日生活中的小事。","theme_network":[{"title":"主要活动","ideas":["餐前准备","午睡过渡"]},{"title":"活动形式","ideas":["生活实践"]},{"title":"关键问题","ideas":["哪些事情可以自己完成？"]}],"maturity":"试行"}},{"id":"cs-nap","label":"Case","subtype":"ChildGrowthTheme","props":{"name":"午睡前的“渐暗”过渡","purpose":"帮助幼儿平稳入睡，养成良好的作息习惯","age_group":["小班 3-4","中班 4-5"],"domain":["健康"],"teacher":"李老师","origin":"午饭后孩子还很兴奋，难以立刻安静入睡。","theme_network":[{"title":"主要活动","ideas":["餐后散步","渐暗灯光","播放轻音乐","讲睡前故事"]},{"title":"活动形式","ideas":["全班过渡","个别陪伴"]},{"title":"关键问题","ideas":["灯光怎样变化更舒服？","还不困时能做什么？"]}],"summary_reflection":"试行两周，平均入睡时间由约30分钟降至约15分钟。灯光要慢慢调暗，允许暂时睡不着的孩子安静看书。","maturity":"结项"}},{"id":"cs-handwash","label":"Case","subtype":"ChildGrowthTheme","props":{"name":"唱着儿歌洗手","case_format":"主题式活动","purpose":"掌握七步洗手法，养成饭前便后洗手的习惯","age_group":["小班 3-4"],"domain":["健康"],"teacher":"王老师","origin":"孩子洗手时容易漏掉指缝和指尖。","theme_network":[{"title":"主要活动","ideas":["看七步洗手图示","唱儿歌练习洗手"]},{"title":"活动形式","ideas":["同伴示范","自主练习"]},{"title":"关键问题","ideas":["哪里最容易没洗到？"]}],"summary_reflection":"儿歌能提示洗手步骤。下次请孩子互相检查指缝是否洗净。","maturity":"结项"}},{"id":"cs-blocks","label":"Case","subtype":"CubeSpaceInquiry","props":{"name":"建构区：搭建我们的幼儿园","case_format":"项目式学习","purpose":"发展空间认知、合作能力与表征能力","age_group":["大班 5-6"],"domain":["科学","社会"],"teacher":"张老师","origin":"孩子观察幼儿园建筑后，想用单元积木合作搭建。","theme_network":[{"title":"主要活动","ideas":["观察建筑","尝试搭建","检验稳定性"]},{"title":"活动形式","ideas":["小组合作","集体讨论"]},{"title":"关键问题","ideas":["怎样让搭好的建筑更稳？"]}],"maturity":"草稿"}}],"edges":[{"id":"e1","type":"PART_OF","from":"gp-guide-health-habit","to":"gp-guide","props":{}},{"id":"e2","type":"PART_OF","from":"ph-rhythm","to":"ph-child-first","props":{}},{"id":"e3","type":"PART_OF","from":"ph-environment","to":"ph-child-first","props":{}},{"id":"e4","type":"PART_OF","from":"cs-nap","to":"cs-daily","props":{}},{"id":"e5","type":"PART_OF","from":"cs-handwash","to":"cs-daily","props":{}},{"id":"e10","type":"USES_RESOURCE","from":"cs-nap","to":"rs-nap-room","props":{"usage":"逐步调暗灯光","necessity":"必需"}},{"id":"e11","type":"USES_RESOURCE","from":"cs-nap","to":"rs-music","props":{"usage":"睡前轻音乐","necessity":"可选"}},{"id":"e12","type":"GOVERNED_BY","from":"cs-nap","to":"gp-regulation","props":{"how":"保证午睡时长"}},{"id":"e13","type":"GOVERNED_BY","from":"cs-nap","to":"gp-internal-safety","props":{"how":"关灯后教师留在午睡室巡视"}},{"id":"e14","type":"GOVERNED_BY","from":"cs-nap","to":"gp-guide-health-habit","props":{"how":"养成规律作息"}},{"id":"e15","type":"ALIGNS_WITH","from":"cs-nap","to":"ph-rhythm","props":{"how":"入睡困难的孩子允许安静躺着看书"}},{"id":"e16","type":"SUPPORTED_BY","from":"cs-nap","to":"th-sleep","props":{"step":"步骤2-4 灯光渐暗","rationale":"暗光促进褪黑素分泌"}},{"id":"e20","type":"USES_RESOURCE","from":"cs-handwash","to":"rs-sink","props":{"necessity":"必需"}},{"id":"e21","type":"USES_RESOURCE","from":"cs-handwash","to":"rs-steps-chart","props":{"usage":"视觉提示","necessity":"必需"}},{"id":"e22","type":"GOVERNED_BY","from":"cs-handwash","to":"gp-guide-health-habit","props":{"how":"饭前便后洗手"}},{"id":"e23","type":"SUPPORTED_BY","from":"cs-handwash","to":"th-scaffold","props":{"step":"图示+儿歌","rationale":"视觉与听觉支架，熟练后逐步撤除"}},{"id":"e24","type":"SUPPORTED_BY","from":"cs-handwash","to":"th-colleague-song","props":{"step":"唱儿歌","rationale":"儿歌保证洗手时长"}},{"id":"e25","type":"ALIGNS_WITH","from":"cs-handwash","to":"ph-environment","props":{"how":"靠图示环境提示而非反复说教"}},{"id":"e30","type":"USES_RESOURCE","from":"cs-blocks","to":"rs-blocks","props":{"necessity":"必需"}},{"id":"e31","type":"ALIGNS_WITH","from":"cs-blocks","to":"ph-environment","props":{}},{"id":"e32","type":"SUPPORTED_BY","from":"cs-blocks","to":"th-montessori","props":{}},{"id":"e33","type":"GOVERNED_BY","from":"cs-blocks","to":"gp-guide","props":{}},{"id":"e34","type":"ALIGNS_WITH","from":"rs-steps-chart","to":"ph-environment","props":{}},{"id":"e35","type":"SUPPORTED_BY","from":"ph-environment","to":"th-montessori","props":{}}]}/*SAMPLE_END*/;
 
 const APP_VERSION = '0.2.0';   // bump for each release; the git tag is v + this
 const STORE_KEY = 'kg-builder-graph-v1';
 const LABELS = ONTOLOGY.labels, RELS = ONTOLOGY.relationships;
-const REL_COLORS = { HAS_ACTIVITY: LABELS.Activity.color, USES_RESOURCE: '#27AE60', GOVERNED_BY: '#EB5757', ALIGNS_WITH: '#9B51E0', SUPPORTED_BY: '#2D9CDB', PART_OF: '#8a94a0', RELATED_TO: '#F2994A' };
+const REL_COLORS = { HAS_ACTIVITY: LABELS.Activity.color, USES_RESOURCE: '#27AE60', GOVERNED_BY: '#EB5757', ALIGNS_WITH: '#9B51E0', SUPPORTED_BY: '#2D9CDB', RESPONDS_TO: '#087F8C', SUPPORTS_GOAL: '#4263EB', FULFILLS_VISION: '#AC4675', PART_OF: '#8a94a0', RELATED_TO: '#F2994A' };
 const CASE_CHECKS = [
   ['USES_RESOURCE', 'Resource', '支撑资源'],
   ['GOVERNED_BY', 'GuidingPrinciple', '遵循的指导原则'],
@@ -552,6 +558,20 @@ const accountHeaders = {'X-KG-Account': account};
 let graph = cloud ? {nodes:[], edges:[]} : loadGraph();
 let selectedId = null, searchTerm = '', hiddenLabels = new Set(), hiddenRels = new Set();
 let schemaMode = false;
+const goalDomain = document.getElementById('goal-domain');
+const domainField = LABELS.Philosophy.properties.find(p => p.key === 'domain');
+const courseSubtypes = new Set(Object.values(RELS).filter(r => r.fromSubtype)
+  .flatMap(r => [r.fromSubtype, r.toSubtype]));
+for (const name of domainField.options) goalDomain.add(new Option(name, name));
+const compactGoals = matchMedia('(max-width:1000px)');
+function placeGoalFilter() {
+  const filter = document.getElementById('domain-filter');
+  if (compactGoals.matches) document.getElementById('right').prepend(filter);
+  else document.getElementById('legend').after(filter);
+}
+compactGoals.addEventListener('change', placeGoalFilter);
+placeGoalFilter();
+goalDomain.onchange = () => { selectedId = null; refresh(); reheat(0.5); fit(); };
 
 function normalizeGraph(g) {
   for (const node of g.nodes) {
@@ -603,7 +623,7 @@ async function saveCloud() {
       syncNote('正在保存…');
       const snapshot = JSON.stringify(graph);
       const res = await fetch('/api/graph', {
-        method:'PUT', headers:{...accountHeaders, 'Content-Type':'application/json'},
+        method:'PUT', headers:{...accountHeaders, 'Content-Type':'application/json', 'X-KG-Ontology':ONTOLOGY.version},
         body:JSON.stringify({version:revision, graph, ...(importPending ? {source:'import'} : {})}), signal:AbortSignal.timeout(20000)
       });
       if (!res.ok) return syncFailed(res.status);
@@ -669,7 +689,7 @@ function currentData() {
     props: { name: `${s.zh} ${l}`, definition: s.definition, subtypes: Object.keys(s.subtypes).join(', '), properties: s.properties.map(p => p.zh + (p.required ? '*' : '')).join('、') } }));
   const edges = [];
   for (const [t, r] of Object.entries(RELS)) for (const f of r.from) for (const to of r.to) {
-    if (r.sameLabel && f !== to) continue;
+    if (r.fromSubtype || (r.sameLabel && f !== to)) continue; // subtype links appear in class details
     edges.push({ id: `S:${t}:${f}:${to}`, type: t, from: 'L:' + f, to: 'L:' + to, props: {} });
   }
   return { nodes, edges };
@@ -677,7 +697,9 @@ function currentData() {
 
 function visible() {
   const d = currentData();
-  const nodes = d.nodes.filter(n => !hiddenLabels.has(n.label));
+  const domain = schemaMode ? '' : goalDomain.value;
+  const nodes = d.nodes.filter(n => !hiddenLabels.has(n.label) && (!domain ||
+    (n.subtype === domainField.subtype && n.props.domain?.includes(domain))));
   const ids = new Set(nodes.map(n => n.id));
   const edges = d.edges.filter(e => ids.has(e.from) && ids.has(e.to) && !hiddenRels.has(e.type));
   return { nodes, edges };
@@ -803,7 +825,9 @@ function draw() {
     // label inside (class) and name below
     ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.font = `600 ${schemaMode ? 15 : 10}px sans-serif`;
-    ctx.fillText(schemaMode ? LABELS[n.label].zh : LABELS[n.label]?.zh?.slice(0, 2) || '', p.x, p.y);
+    const mark = courseSubtypes.has(n.subtype) ? subtypeName(LABELS.Philosophy, n.subtype).slice(-2)
+      : LABELS[n.label]?.zh?.slice(0, 2) || '';
+    ctx.fillText(schemaMode ? LABELS[n.label].zh : mark, p.x, p.y);
     if (view.k > 0.35 || n.id === sel) {
       const marker = n.label === 'Resource' && n.props.is_community ? '〔园外〕' : '';
       const name = schemaMode ? n.label : marker + nameOf(n);
@@ -901,6 +925,9 @@ function openCitation() {
 
 /* ------------------------------------------------------------ side panels */
 function renderLegend() {
+  const hasGoals = graph.nodes.some(n => n.subtype === domainField.subtype);
+  if (!hasGoals) goalDomain.value = '';
+  document.getElementById('domain-filter').hidden = schemaMode || !hasGoals;
   const d = currentData();
   document.getElementById('legend').innerHTML = Object.entries(LABELS).map(([l, s]) => `
     <div class="legend-item ${hiddenLabels.has(l) ? 'off' : ''}" data-label="${l}" title="${esc(s.definition)}">
@@ -928,6 +955,27 @@ function subtypeName(spec, key) {
   if (Object.hasOwn(spec.subtypes, key)) return spec.subtypes[key].split(' – ')[0];
   if (Object.hasOwn(spec.legacySubtypes || {}, key)) return '旧分类 · ' + spec.legacySubtypes[key].split(' – ')[0];
   return '';
+}
+
+function relationshipHint(edge, find = nodeById) {
+  if (edge.type !== 'PART_OF') return '';
+  const src = find(edge.from), dst = find(edge.to);
+  const preferred = Object.values(RELS).find(r => r.fromSubtype &&
+    r.fromSubtype === src?.subtype && r.toSubtype === dst?.subtype);
+  if (preferred) return '建议复核层级，可能更适合用「' + preferred.zh + '」。';
+  if (src?.subtype === 'KeyExperience' && dst?.subtype === 'DevelopmentNeed')
+    return '建议先经发展目标追溯需要，核对是否确有子项关系。';
+  return '';
+}
+
+function courseConflict(edge, find) {
+  const rule = RELS[edge.type];
+  if (!rule?.fromSubtype) return '';
+  const src = find(edge.from), dst = find(edge.to);
+  if (src?.label === 'Philosophy' && dst?.label === 'Philosophy' &&
+      src.subtype === rule.fromSubtype && dst.subtype === rule.toSubtype) return '';
+  const name = key => subtypeName(LABELS.Philosophy, key);
+  return '关系 ' + edge.id + '「' + rule.zh + '」需要 ' + name(rule.fromSubtype) + ' → ' + name(rule.toSubtype);
 }
 
 function renderDetail() {
@@ -1000,7 +1048,7 @@ function renderDetail() {
   const others = graph.edges.filter(e => (e.from === n.id || e.to === n.id) && !used.has(e.id));
   sections += `<div class="section"><div class="section-head">${n.label === 'Case' ? '其他关系' : '关系'} <span class="count">${others.length}</span>
       <button class="small" data-add-rel="" data-dir="">＋ 添加</button></div>
-      ${others.map(e => { const out = e.from === n.id; return `<div class="rel" style="font-size:11px;color:var(--muted);margin-top:4px">${RELS[e.type]?.zh} ${e.type}</div>` + linkRow(e, nodeById(out ? e.to : e.from), out ? 'out' : 'in'); }).join('')}</div>`;
+      ${others.map(e => { const out = e.from === n.id; return `<div class="rel" style="font-size:11px;color:var(--muted);margin-top:4px">${(!out && RELS[e.type]?.inverse) || RELS[e.type]?.zh} ${esc(e.type)} ${relationshipHint(e)}</div>` + linkRow(e, nodeById(out ? e.to : e.from), out ? 'out' : 'in'); }).join('')}</div>`;
 
   el.innerHTML = `
     <span class="tag-label" style="background:${spec.color}">${spec.zh} · ${n.label}</span>
@@ -1151,7 +1199,7 @@ function invalidReferences(spec, props) {
 }
 
 /** When linking a new node, let the edge form save both changes together. */
-function openNodeForm(node, presetLabel, linkNewNode, recheck) {
+function openNodeForm(node, presetLabel, linkNewNode, recheck, requiredSubtype) {
   const editing = !!node;
   let label = node?.label || presetLabel || 'Case';
   const render = () => {
@@ -1182,12 +1230,31 @@ function openNodeForm(node, presetLabel, linkNewNode, recheck) {
       old.disabled = true;
       st.add(old);
     }
-    const showHint = () => { sh.textContent = spec.subtypes[st.value] || ''; };
+    if (requiredSubtype) { st.value = requiredSubtype; st.disabled = true; }
+    const showHint = () => {
+      sh.textContent = spec.subtypes[st.value] || '';
+      for (const p of spec.properties) {
+        if (p.subtype) document.getElementById('f_' + p.key).closest('.field').hidden = p.subtype !== st.value;
+      }
+    };
     st.onchange = showHint; showHint();
     document.getElementById('f__label').onchange = e => { label = e.target.value; render(); };
     document.getElementById('m-cancel').onclick = closeModal;
     document.getElementById('m-save').onclick = async () => {
-      const props = readFields(spec.properties);
+      const props = readFields(spec.properties.filter(p => !p.subtype || p.subtype === st.value));
+      if (editing && node.subtype !== st.value) {
+        const find = key => key === node.id ? {...node, subtype:st.value} : nodeById(key);
+        for (const e of graph.edges) {
+          if (e.from !== node.id && e.to !== node.id) continue;
+          const conflict = courseConflict(e, find);
+          if (conflict) {
+            document.getElementById('form-err').textContent = conflict + '。请先调整关联。';
+            return;
+          }
+        }
+        if (node.subtype === domainField.subtype && node.props.domain?.length &&
+            !confirm('改为其他子类型将移除发展领域，确定继续？')) return;
+      }
       if (props.theme_network?.some(branch => !branch.title)) {
         document.getElementById('form-err').textContent = '请为有想法的分支填写分支名称。';
         return;
@@ -1232,31 +1299,38 @@ function openNodeForm(node, presetLabel, linkNewNode, recheck) {
 /** Link `node` to another node. preset = {type, dir} ; existing = edge to edit. */
 function openEdgeForm(node, preset, existing) {
   // options: every relationship this node may take part in, as source (out) or target (in)
+  const editCourse = existing && node.label === 'Philosophy' &&
+    (existing.type === 'PART_OF' || RELS[existing.type].fromSubtype);
+  const locked = existing && !editCourse;
   const opts = [];
   for (const [t, r] of Object.entries(RELS)) {
-    if (r.from.includes(node.label)) opts.push({ type: t, dir: 'out', targets: r.sameLabel ? [node.label] : r.to });
-    if (r.to.includes(node.label) && !(r.sameLabel)) opts.push({ type: t, dir: 'in', targets: r.from });
-    else if (r.sameLabel && r.to.includes(node.label)) opts.push({ type: t, dir: 'in', targets: [node.label] });
+    if (editCourse && !r.fromSubtype && t !== 'PART_OF') continue;
+    if (r.from.includes(node.label) && (!r.fromSubtype || r.fromSubtype === node.subtype))
+      opts.push({ type:t, dir:'out', targets:r.sameLabel ? [node.label] : r.to, subtype:r.toSubtype });
+    if (r.to.includes(node.label) && (!r.toSubtype || r.toSubtype === node.subtype))
+      opts.push({ type:t, dir:'in', targets:r.sameLabel ? [node.label] : r.from, subtype:r.fromSubtype });
   }
+  opts.sort((a,b) => Number(!!b.subtype) - Number(!!a.subtype));
+  const targetName = x => x.subtype ? subtypeName(LABELS.Philosophy, x.subtype) : x.targets.map(l => LABELS[l].zh).join('/');
   let cur = existing ? { type: existing.type, dir: existing.from === node.id ? 'out' : 'in' } : (preset || opts[0]);
   const keyOf = o => o.type + ':' + o.dir;
   const render = () => {
     const o = opts.find(x => keyOf(x) === keyOf(cur)) || opts[0]; cur = o;
     const r = RELS[o.type];
-    const candidates = graph.nodes.filter(x => o.targets.includes(x.label) && x.id !== node.id)
+    const candidates = graph.nodes.filter(x => o.targets.includes(x.label) && x.id !== node.id && (!o.subtype || x.subtype === o.subtype))
       .sort((a, b) => a.label.localeCompare(b.label) || nameOf(a).localeCompare(nameOf(b), 'zh'));
-    const currentOther = existing ? (o.dir === 'out' ? existing.to : existing.from) : '';
+    const currentOther = existing ? (existing.from === node.id ? existing.to : existing.from) : '';
     openModal(`
       <div class="m-head">${existing ? '编辑关系' : '添加关系'} · ${esc(nameOf(node))}</div>
       <div class="m-body">
         <div class="field"><label class="fl">关系类型 <span class="en">relationship</span></label>
-          <select id="e_type" ${existing ? 'disabled' : ''}>${opts.map(x => `<option value="${keyOf(x)}" ${keyOf(x) === keyOf(o) ? 'selected' : ''}>
-            ${x.dir === 'out' ? `本节点 → ${RELS[x.type].zh} → ${x.targets.map(l => LABELS[l].zh).join('/')}` : `${x.targets.map(l => LABELS[l].zh).join('/')} → ${RELS[x.type].zh} → 本节点`} (${x.type})</option>`).join('')}</select>
+          <select id="e_type" ${locked ? 'disabled' : ''}>${opts.map(x => `<option value="${keyOf(x)}" ${keyOf(x) === keyOf(o) ? 'selected' : ''}>
+            ${x.dir === 'out' ? `本节点 → ${RELS[x.type].zh} → ${targetName(x)}` : `${targetName(x)} → ${RELS[x.type].zh} → 本节点`} (${x.type})</option>`).join('')}</select>
           <div style="font-size:12px;color:var(--muted);margin-top:3px">${esc(r.meaning)}</div></div>
         <div class="field"><label class="fl">${o.dir === 'out' ? '目标节点' : '来源节点'} <span class="en">${o.dir === 'out' ? 'target' : 'source'}</span></label>
-          <input type="search" id="e_filter" placeholder="筛选…" style="margin-bottom:4px" ${existing ? 'disabled' : ''}>
-          <select id="e_other" size="8" ${existing ? 'disabled' : ''}>
-            ${o.targets.map(l => `<option value="NEW:${l}" style="color:${LABELS[l].color};font-weight:600">＋ 新建${LABELS[l].zh}…</option>`).join('')}
+          <input type="search" id="e_filter" placeholder="筛选…" style="margin-bottom:4px" ${locked ? 'disabled' : ''}>
+          <select id="e_other" size="8" ${locked ? 'disabled' : ''}>
+            ${(editCourse ? [] : o.targets).map(l => `<option value="NEW:${l}" style="color:${LABELS[l].color};font-weight:600">＋ 新建${o.subtype ? targetName(o) : LABELS[l].zh}…</option>`).join('')}
             ${candidates.map(x => `<option value="${x.id}" ${x.id === currentOther ? 'selected' : ''}>${LABELS[x.label].zh} · ${esc(displayName(x))}</option>`).join('')}
           </select></div>
         ${r.properties.map(p => fieldHtml(p, existing?.props?.[p.key])).join('')}
@@ -1270,6 +1344,17 @@ function openEdgeForm(node, preset, existing) {
     }
     document.getElementById('e_type').onchange = e => { const [type, dir] = e.target.value.split(':'); cur = { type, dir }; render(); };
     const sel = document.getElementById('e_other');
+    if (editCourse && !candidates.some(n => n.id === currentOther)) sel.selectedIndex = -1;
+    if (o.type === 'PART_OF') {
+      const hint = document.createElement('div');
+      hint.style.color = '#945000';
+      sel.after(hint);
+      sel.onchange = () => {
+        const [from,to] = o.dir === 'out' ? [node.id,sel.value] : [sel.value,node.id];
+        hint.textContent = relationshipHint({type:o.type,from,to});
+      };
+      sel.onchange();
+    }
     document.getElementById('e_filter').oninput = e => {
       const q = e.target.value.toLowerCase();
       [...sel.options].forEach(op => { op.hidden = q && !op.value.startsWith('NEW:') && !op.textContent.toLowerCase().includes(q); });
@@ -1277,17 +1362,22 @@ function openEdgeForm(node, preset, existing) {
     document.getElementById('m-cancel').onclick = closeModal;
     document.getElementById('m-save').onclick = () => {
       const props = readFields(r.properties);
-      if (existing) { existing.props = props; closeModal(); changed(); return; }
+      if (locked) { existing.props = props; closeModal(); changed(); return; }
       const v = sel.value;
       if (!v) { document.getElementById('form-err').textContent = '请选择一个节点 / pick a node'; return; }
       const link = otherId => {
         const [from, to] = o.dir === 'out' ? [node.id, otherId] : [otherId, node.id];
-        if (graph.edges.some(e => e.type === o.type && e.from === from && e.to === to)) { alert('该关系已存在'); return; }
-        graph.edges.push({ id: uid('e'), type: o.type, from, to, props });
+        if (graph.edges.some(e => e !== existing && e.type === o.type && e.from === from && e.to === to)) {
+          document.getElementById('form-err').textContent = '该关系已存在';
+          return;
+        }
+        if (existing) Object.assign(existing, {type:o.type, from, to, props});
+        else graph.edges.push({ id: uid('e'), type: o.type, from, to, props });
+        closeModal();
         changed(); select(node.id);
       };
-      if (v.startsWith('NEW:')) { closeModal(); openNodeForm(null, v.slice(4), link); }
-      else { closeModal(); link(v); }
+      if (v.startsWith('NEW:')) { closeModal(); openNodeForm(null, v.slice(4), link, null, o.subtype); }
+      else link(v);
     };
   };
   render();
@@ -1354,6 +1444,22 @@ function validMindmap(branches) {
   return Array.isArray(branches) && branches.every(b => b && text(b.title) &&
     Array.isArray(b.ideas) && b.ideas.every(text) && Object.keys(b).length === 2);
 }
+const edgeKey = e => JSON.stringify([e.type,e.from,e.to]);
+function checkImportedRelations(g) {
+  const nodes = new Map(g.nodes.map(n => [n.id,n]));
+  if (nodes.size !== g.nodes.length) throw new Error('节点 ID 重复');
+  const ids = new Set(), triples = new Set();
+  for (const [i, edge] of g.edges.entries()) {
+    if (!Object.hasOwn(RELS,edge.type)) throw new Error('未知关系类型，请使用支持该关系的新版工具');
+    if (!nodes.has(edge.from) || !nodes.has(edge.to) || edge.from === edge.to)
+      throw new Error('第 ' + (i+1) + ' 条关系的端点缺失或相同');
+    const key = edgeKey(edge);
+    if (ids.has(edge.id) || triples.has(key)) throw new Error('重复的关系或关系 ID');
+    ids.add(edge.id); triples.add(key);
+    const conflict = courseConflict(edge, id => nodes.get(id));
+    if (conflict) throw new Error(conflict);
+  }
+}
 function importGraph(text) {
   const g = JSON.parse(text);
   if (!Array.isArray(g.nodes) || !Array.isArray(g.edges)) throw new Error('需要 {nodes:[], edges:[]}');
@@ -1375,12 +1481,18 @@ function importGraph(text) {
         typeof node.props.is_community !== 'boolean') throw new Error('社区资源标记必须为 true 或 false');
     if (node.label === 'Case' && node.props && Object.hasOwn(node.props, 'theme_network') &&
         !validMindmap(node.props.theme_network)) throw new Error('主题网络需要分支名称和想法列表');
+    if (node.label === 'Philosophy' && Object.hasOwn(node.props, 'domain')) {
+      const values = node.props.domain;
+      if (node.subtype !== domainField.subtype || !Array.isArray(values) ||
+          values.some(v => !domainField.options.includes(v)) || new Set(values).size !== values.length)
+        throw new Error('发展领域仅供儿童发展目标多选，请核对领域名称及重复项');
+    }
     if (node.label !== 'Activity') continue;
     const invalid = invalidReferences(LABELS.Activity, node.props);
     if (invalid) throw new Error(invalid.zh + '应为完整地址列表');
   }
-  const unknown = g.nodes.filter(n => !LABELS[n.label]).length + g.edges.filter(e => !RELS[e.type]).length;
-  if (unknown && !confirm(`${unknown} 个节点/关系的类型不在本体中，仍导入？`)) return;
+  if (g.nodes.some(n => !Object.hasOwn(LABELS,n.label))) throw new Error('未知节点类型，请使用新版工具');
+  checkImportedRelations(g);
   if (!graph.nodes.length) return applyImport(g, false);
   // own dialog, not confirm(): its button labels differ by browser (Safari "好", Chrome "确定"), issue #11
   openModal(`
@@ -1390,15 +1502,25 @@ function importGraph(text) {
     <div class="m-foot"><button id="imp-cancel">取消</button><button id="imp-replace">替换</button><button class="primary" id="imp-merge">合并</button></div>`);
   document.getElementById('imp-cancel').onclick = closeModal;
   document.getElementById('imp-replace').onclick = () => applyImport(g, false);
-  document.getElementById('imp-merge').onclick = () => applyImport(g, true);
+  document.getElementById('imp-merge').onclick = () => {
+    try { applyImport(g, true); }
+    catch (err) { modal.querySelector('.m-body').textContent = '未合并。' + err.message; }
+  };
 }
 function applyImport(g, merge) {
   normalizeGraph(g);
   if (merge) {
-    const ids = new Map(graph.nodes.map((n, i) => [n.id, i]));
-    for (const n of g.nodes) ids.has(n.id) ? graph.nodes[ids.get(n.id)] = n : graph.nodes.push(n);
-    const keys = new Set(graph.edges.map(e => e.type + e.from + e.to));
-    for (const e of g.edges) if (!keys.has(e.type + e.from + e.to)) graph.edges.push(e);
+    const nodes = new Map(graph.nodes.map(n => [n.id,n]));
+    for (const n of g.nodes) nodes.set(n.id,n);
+    const existing = new Map(graph.edges.map(e => [edgeKey(e),e.id]));
+    const edges = [...graph.edges];
+    for (const e of g.edges) {
+      if (!existing.has(edgeKey(e))) edges.push(e);
+      else if (existing.get(edgeKey(e)) !== e.id) throw new Error('相同关系使用了不同 ID，请核对文件');
+    }
+    const merged = {nodes:[...nodes.values()],edges};
+    checkImportedRelations(merged);
+    graph = merged;
   } else { graph = g; pos.clear(); }
   importPending = cloud;
   selectedId = null; closeModal(); changed(); setTimeout(fit, 900);
@@ -1488,7 +1610,8 @@ function refreshSearch() {
       const data = res.ok && await res.json();
       if (generation !== searchGeneration) return;
       if (!data.available) return showMatches('仅显示关键词结果', []);
-      const related = data.ids.map(nodeById).filter(n => n && !hiddenLabels.has(n.label) && !keywordMatch(n));
+      const candidates = new Set(visible().nodes);
+      const related = data.ids.map(nodeById).filter(n => candidates.has(n) && !keywordMatch(n));
       if (related.length) showMatches('相近内容 · 供参考', related);
       else if (!matches.length) showMatches('暂无匹配内容', []);
     } catch {
@@ -2422,7 +2545,7 @@ function setupReviews() {
           ${esc(spec.subtypes[n.subtype] || n.subtype || '')}${fields(n,spec)}</section>`;
       }).join('')}
       ${edges.map(e => `<section>${esc(endpoint(e.from))} → <b>${esc(RELS[e.type].zh)}</b> →
-        ${esc(endpoint(e.to))} (${esc(e.id)})${fields(e,RELS[e.type])}</section>`).join('')}`;
+        ${esc(endpoint(e.to))} (${esc(e.id)})${fields(e,RELS[e.type])} ${relationshipHint(e, id => nodes.find(n => n.id === id) || nodeById(id))}</section>`).join('')}`;
     if (independent) {
       const impact = document.createElement('p');
       impact.textContent = row.graph.updates
