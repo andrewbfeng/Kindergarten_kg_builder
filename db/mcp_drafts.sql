@@ -16,3 +16,13 @@ CREATE TABLE IF NOT EXISTS public.kg_mcp_draft (
 CREATE INDEX IF NOT EXISTS kg_draft_pending ON public.kg_mcp_draft (id) WHERE status = 'pending';
 CREATE INDEX IF NOT EXISTS kg_draft_author ON public.kg_mcp_draft (author, status, id);
 REVOKE ALL ON public.kg_mcp_draft FROM PUBLIC;
+
+-- Narrow reference check for the MCP service. Never expose node fields or
+-- infer ownership from an edge, a revision or a draft that was not approved.
+CREATE OR REPLACE VIEW public.kg_mcp_current_additions WITH (security_barrier=true) AS
+SELECT d.author, n.id, n.label
+FROM public.kg_mcp_draft d
+CROSS JOIN LATERAL jsonb_array_elements(d.graph->'nodes') item
+JOIN public.kg_node n ON n.id = item->>'id' AND n.label = item->>'label'
+WHERE d.status='approved' AND NOT (d.graph ? 'updates');
+REVOKE ALL ON public.kg_mcp_current_additions FROM PUBLIC;

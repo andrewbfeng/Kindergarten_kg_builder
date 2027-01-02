@@ -209,6 +209,8 @@
   #review-list section div { white-space:pre-wrap }
   #review-list .previous { color:#566477; margin-top:4px }
   #review-list .proposed { color:#126b56; background:#e8f6ee; border-radius:5px; padding:4px 7px; margin:4px 0 8px }
+  #review-list .endpoint-warning { margin-top:10px; padding:12px; background:#fff6e9; border-left:4px solid #c8751e; border-radius:6px; color:#80420e; line-height:1.6 }
+  #review-list .endpoint-warning summary { margin-top:6px; cursor:pointer; font-weight:600 }
   #review-status { color:#526579 }
   #mcp-open { color:#205ebd; border-color:#cadaf5 }
   #mcp-dialog { width:min(420px,92vw); padding:22px; color:var(--text); border:0; border-radius:14px; box-shadow:0 16px 60px #14263b30 }
@@ -2391,7 +2393,21 @@ function setupReviews() {
             <div class="proposed">建议　${esc(value(v))}</div>`).join('')}</section>`;
       }).join('');
   }
-  function render(row, reviewer, independent) {
+  function endpointWarning(edges, missing) {
+    if (!missing.length) return '';
+    const lost = new Set(missing), lines = [];
+    edges.forEach((e,index)=>{
+      const ends = [];
+      if (lost.has(e.from)) ends.push('起点 '+esc(e.from));
+      if (lost.has(e.to)) ends.push('终点 '+esc(e.to));
+      if (ends.length) lines.push('<div>第 '+(index+1)+' 条 · '+esc(e.id)+' · '+ends.join('、')+'</div>');
+    });
+    return `<div class="endpoint-warning"><b>缺少 ${lost.size} 个端点，影响 ${lines.length} 条关系</b>
+      <div>当前图谱缺少关联节点，稿件已保留。请核对节点是否被撤销或删除，修正引用或找回节点后刷新。</div>
+      <details><summary>查看缺失 ID 和关系序号</summary>
+        <p>${missing.map(esc).join('、')}</p>${lines.join('')}</details></div>`;
+  }
+  function render(row, reviewer, independent, missing=[]) {
     const item = document.createElement('article'), {nodes, edges} = row.graph;
     const endpoint = id => {
       const n = nodes.find(n => n.id === id) || nodeById(id);
@@ -2399,6 +2415,7 @@ function setupReviews() {
     };
     item.innerHTML = `<strong>${esc(row.draft_id)}</strong> · ${esc(row.author)} · 第 ${esc(row.revision)} 版
       ${revisionPreview(row)}
+      ${endpointWarning(edges, missing)}
       ${nodes.map(n => {
         const spec = LABELS[n.label];
         return `<section><b>${esc(spec.zh)} · ${esc(nameOf(n))}</b> (${esc(n.id)})
@@ -2418,7 +2435,7 @@ function setupReviews() {
       if (ownerSelfReview) item.append('本人投稿 · 通过或驳回前需再次确认。');
       const actions = document.createElement('footer');
       actions.innerHTML = '<button data-decision="reject" class="danger">驳回</button><button data-decision="approve" class="primary">通过并发布</button>';
-      if (row.graph.updates && !row.diff) actions.querySelector('[data-decision=approve]').remove();
+      if (missing.length || (row.graph.updates && !row.diff)) actions.querySelector('[data-decision=approve]').remove();
       for (const btn of actions.children) btn.onclick = () => {
         const question = btn.textContent + '「' + row.draft_id + '」第 ' + row.revision + ' 版？';
         if (busy || !confirm('确认' + question)) return;
@@ -2466,12 +2483,15 @@ function setupReviews() {
       }
       const res = await fetch('/api/reviews?after='+after, {headers:accountHeaders, signal:AbortSignal.timeout(10000)});
       if (!res.ok) throw Error();
-      const {drafts, reviewer, more, independent_links} = await res.json();
+      const {drafts, reviewer, more, independent_links, missing_endpoints={}} = await res.json();
       list.replaceChildren();
-      for (const row of drafts) render(row, reviewer, independent_links);
+      for (const row of drafts) render(row, reviewer, independent_links, missing_endpoints[row.id]);
       next.hidden = !more;
       next.onclick = () => update(drafts.at(-1).id);
-      status.textContent = message + (drafts.length ? (reviewer ? '请核对内容和关联方向后再发布。' : '仅显示自己的稿件。') : '没有待审核的稿件。');
+      const blocked = Object.keys(missing_endpoints).length;
+      status.textContent = !drafts.length ? message + '没有待审核的稿件。'
+        : message || (blocked ? '本页有 '+blocked+' 份稿件缺少关联节点，暂不能发布。'
+          : reviewer ? '请核对内容和关联方向后再发布。' : '仅显示自己的稿件。');
       dialog.scrollTop = 0;
     } catch {
       list.replaceChildren();
@@ -2539,7 +2559,7 @@ function setupAgentGuide() {
   const history = [
     '确认原账号和环境一致，仅在 check_connection 返回 summary_only=true 且有 list_drafts 时继续。',
     '只读调用 list_drafts，传 summary_only=true，分别查 approved、pending、rejected，按 next_after 传给 after 翻页至结束。',
-    '按稿号、版本、节点 ID 和类型、关系 ID 和方向核对计划。已通过不重建，待审不覆盖，驳回或版本冲突请我核对。未查到或状态不明标为未确认，不要自动重投。',
+    '按稿号、版本、节点 ID 和类型、关系 ID 和方向核对计划。已通过不重建，待审不覆盖，驳回或版本冲突请我核对。历史节点可能已被撤销或删除，端点不可用时请我核实，不自动删关系或重建。未查到或状态不明标为未确认，不要自动重投。',
     '401 核对安全存储的授权，权限不足请停止。413 核实未保存后只缩小失败批次。429 或 503 稍后再查。超时、断线先停止写入并重新核对进度。'
   ].join('\n');
   resume.textContent = [check.textContent, '请先问我要续建的案例 ID 和已有分批清单。没有清单可以只查历史。', history,

@@ -302,7 +302,7 @@ def grant(db, scope, web, mcp):
         "UPDATE(status,reviewer,decided_at) ON public.kg_mcp_draft",
     ])
     allow(mcp, [
-        "SELECT ON public.kg_ai_current, public.kg_ai_link",
+        "SELECT ON public.kg_ai_current, public.kg_ai_link, public.kg_mcp_current_additions",
         "SELECT(account,digest) ON public.kg_mcp_token",
         "SELECT(account,id,access,digest,expires_at) ON public.kg_agent_client",
         "SELECT(id,author,draft_id,graph,revision,status), INSERT(author,draft_id,graph), "

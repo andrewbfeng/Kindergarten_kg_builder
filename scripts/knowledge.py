@@ -317,15 +317,11 @@ class KnowledgeService:
         labels = dict(await refs.fetchall())
         missing = set(endpoints).difference(node_ids, labels)
         if missing:
-            # A reference is not a graph read. Use only the author's original
-            # additions, never fields from private nodes or prior edge targets.
+            # Approved drafts outlive undo and deletion. Only the current
+            # intersection can supply a reference, never private node content.
             own = await conn.execute("""
-                SELECT DISTINCT ON (n->>'id') n->>'id', n->>'label'
-                FROM public.kg_mcp_draft d
-                CROSS JOIN LATERAL jsonb_array_elements(d.graph->'nodes') n
-                WHERE d.author=%s AND d.status='approved' AND NOT (d.graph ? 'updates')
-                  AND n->>'id' = ANY(%s)
-                ORDER BY n->>'id', d.id DESC
+                SELECT id, label FROM public.kg_mcp_current_additions
+                WHERE author=%s AND id=ANY(%s)
             """, (author, list(missing)))
             labels.update(await own.fetchall())
         triples = await conn.execute("""

@@ -2327,3 +2327,52 @@ test('DEMO backup tab shares manager verification, clears model secret and shows
     assert.ok(await page.isHidden('#models-profile-tab'));
   } finally {await browser.close();}
 });
+
+test('pending drafts show lost endpoints and precise relation positions before publication', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({viewport:{width:360,height:760}});
+    page.setDefaultTimeout(2500);
+    const html = await readFile(join(ROOT,'builder/index.html'),'utf8');
+    const missing = Array.from({length:9},(_,i)=>'prior-'+(i+1));
+    const nodes = [{id:'new',label:'Philosophy',props:{name:'新目标'}}];
+    const edges = Array.from({length:30},(_,i)=>({id:'e'+i,type:'PART_OF',
+      from:i===29?'prior-1':'new',to:missing[i%9]}));
+    const draft = {id:20,draft_id:'new-goals',revision:1,author:'T01',graph:{nodes,edges}};
+    const calls=[];
+    let lost=true;
+    await page.route('https://kg.test/',r=>r.fulfill({contentType:'text/html',
+      body:html.replace('<body>','<body data-cloud="true" data-account="OWNER" data-reviews="true">')}));
+    await page.route('**/api/graph',r=>r.fulfill({json:{version:'1',graph:{nodes:[],edges:[]}}}));
+    await page.route('**/api/reviews**',r=>{
+      if(r.request().method()==='POST'){
+        calls.push(r.request().postDataJSON());
+        lost=true;
+        return r.fulfill({status:409,json:{error:'9 个关系端点不可用，暂未发布。'}});
+      }
+      return r.fulfill({json:{drafts:[draft],reviewer:true,more:false,missing_endpoints:lost?{20:missing}:{}}});
+    });
+    await page.goto('https://kg.test/');
+    await page.click('#review-open');
+    const dialog=page.locator('#review-dialog'), alert=dialog.locator('.endpoint-warning');
+    await alert.waitFor();
+    assert.match(await alert.innerText(),/9 个端点.*30 条关系/);
+    assert.equal(await dialog.locator('[data-decision=approve]').count(),0);
+    assert.equal(await dialog.locator('[data-decision=reject]').count(),1);
+    await alert.locator('summary').click();
+    const detail=await alert.innerText();
+    for(const id of missing) assert.ok(detail.includes(id));
+    assert.match(detail,/第 30 条.*起点.*prior-1.*终点.*prior-3/);
+    assert.ok(await dialog.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+    assert.deepEqual(calls,[]);
+    lost=false;
+    await page.click('#review-refresh');
+    page.on('dialog',d=>d.accept());
+    await dialog.locator('[data-decision=approve]').click();
+    await alert.waitFor();
+    const status=await page.innerText('#review-status');
+    assert.match(status,/暂未发布/);
+    assert.doesNotMatch(status,/关联方向/);
+    assert.deepEqual(calls,[{action:'approve',id:20,revision:1}]);
+  } finally {await browser.close();}
+});

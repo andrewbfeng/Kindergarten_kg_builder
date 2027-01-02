@@ -230,6 +230,8 @@ def test_approved_link_guidance_explains_why_get_node_may_miss_published_nodes(s
     assert "共享" in tools["get_node"]
     guidance = mcp(token, "get_ontology")["structuredContent"]["guidance"]
     assert "list_drafts" in guidance and "approved" in guidance
+    for hint in (guidance, tools["list_drafts"], tools["save_draft"]):
+        assert "撤销" in hint and "删除" in hint and "validate_draft" in hint
 
 
 def test_validate_draft_reports_each_bad_edge_without_writes_or_hidden_data(school, caplog):
@@ -722,3 +724,50 @@ def test_development_philosophies_are_reusable_and_private_after_review(school):
         share(conn, *expected)
     for nid, key in expected.items():
         assert mcp(token, "get_node", node_id=nid)["structuredContent"]["subtype"] == key
+
+def test_approved_link_cannot_use_deleted_or_retyped_private_id(school):
+    reviewer = login(school, "T03")
+    token = issue(login(school, "T01"))
+    assert not mcp(token, "save_draft", **dict(DRAFT, edges=[]))["isError"]
+    [draft] = reviewer.get(PATH).json["drafts"]
+    assert reviewer.post(PATH, json=decision(draft)).status_code == 200
+    link = dict(draft_id="missing", nodes=[], edges=[EDGE])
+    with kg.connect() as conn:
+        conn.execute("DELETE FROM kg_node WHERE id='rain'")
+    result = mcp(token, "save_draft", **link)
+    assert result["isError"] and "端点" in result["content"][0]["text"]
+    with kg.connect() as conn:
+        conn.execute("INSERT INTO kg_node(id,label,name) VALUES ('rain','Activity','内部资料')")
+    report = mcp(token, "validate_draft", **link)["structuredContent"]
+    assert not report["valid"] and "内部资料" not in str(report)
+    assert mcp(token, "save_draft", **link)["content"] == result["content"]
+    assert mcp(token, "list_drafts")["structuredContent"]["drafts"] == []
+
+
+def test_pending_page_marks_all_missing_external_ids_and_refreshes(school):
+    owner = login(school, "OWNER")
+    teacher = login(school, "T01")
+    other = login(school, "T02")
+    graph = dict(nodes=[dict(CASE, id="local")], edges=[
+        {"id":f"part-{i}", "from":"local", "to":f"old-{i}", "type":"PART_OF"} for i in range(9)
+    ] + [{"id":"two", "from":"old-0", "to":"old-1", "type":"RELATED_TO"}])
+    from psycopg.types.json import Jsonb
+    with kg.connect() as conn:
+        with conn.cursor() as cur:
+            cur.executemany("INSERT INTO kg_mcp_draft(author,draft_id,graph) VALUES ('T01',%s,%s)",
+                            [(f"batch-{i}", Jsonb(graph)) for i in range(14)])
+    page = owner.get(PATH).json
+    assert len(page["drafts"]) == 10 and page["more"]
+    expected = [f"old-{i}" for i in range(9)]
+    assert page["missing_endpoints"] == {str(row["id"]):expected for row in page["drafts"]}
+    assert teacher.get(PATH).json["missing_endpoints"] == page["missing_endpoints"]
+    assert other.get(PATH).json["missing_endpoints"] == {}
+    after = page["drafts"][-1]["id"]
+    assert len(owner.get(PATH, query_string={"after":after}).json["missing_endpoints"]) == 4
+    result = owner.post(PATH, json=decision(page["drafts"][0]))
+    assert result.status_code == 409 and "9 个关系端点" in result.json["error"]
+    with kg.connect() as conn:
+        conn.execute("""INSERT INTO kg_node(id,label,name)
+                        SELECT 'old-'||i,'Case','内部资料' FROM generate_series(0,8) i""")
+    assert owner.get(PATH).json["missing_endpoints"] == {}
+    assert owner.get(PATH).json["drafts"] == page["drafts"]

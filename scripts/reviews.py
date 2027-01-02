@@ -55,7 +55,7 @@ def draft_ontology(label, revisions):
                      "活动目标和过程写入 Activity.content，探究问题写入 question，勿只保留名称或猜测字段。"
                      "资源从 Case 关联，按 from → to 方向提交。HAS_ACTIVITY 的 sequence 用字符串。"
                      "分批补关系可引用本稿节点、AI 可查节点或同账号 list_drafts(status='approved') "
-                     "中 graph.nodes 的 ID。勿填写个人信息。"
+                     "中 graph.nodes 仍在园内且类型一致的 ID。历史节点可能已撤销或删除，先用 validate_draft 核对。勿填写个人信息。"
                      "补录先用 get_node 核对当前库 ID，或用 search_nodes 按核心名称查 Case。未找到或多项匹配请老师核对，勿另建主节点。"
                      "完整 MCP 请求体上限 16384 字节，发送前按 UTF-8 分批，无法精确计量时预留封装空间。"
                      "跨批引用等端点通过审核，413 缩小失败批次，写入超时先查稿号，勿自动重投。"),
@@ -180,8 +180,8 @@ def validate_additions(graph, existing, triples, *, publish=False):
         links.add(link)
         missing.update(key for key in link[1:] if key not in labels)
     if missing:
-        hint = ("请在园内图谱核对端点后修改稿件" if publish else
-                "请核对 ID、本稿节点、同账号 list_drafts(status='approved') 的新增节点或 AI 共享范围")
+        hint = ("暂未发布，原稿已保留。请核对节点是否被撤销或删除，修正引用后刷新。" if publish else
+                "请核对 ID、本稿节点、同账号 list_drafts(status='approved') 的新增节点或 AI 共享范围。历史节点可能已撤销或删除，请老师核实，勿自动重建。")
         examples = "、".join(sorted(missing)[:5]) + ("…" if len(missing) > 5 else "")
         raise ValueError(f"{len(missing)} 个关系端点不可用（{examples}）。{hint}")
     refs = [{"id": key, "label": label, "props": {"name": key}} for key, label in existing.items()]

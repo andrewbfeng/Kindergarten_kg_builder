@@ -36,9 +36,9 @@ MCP 默认只开放三项查询。管理员在指定环境开启投稿后，刷�
 
 ### 分批投稿后补关系
 
-关系的两端可分别来自本稿新节点、AI 当前可查的节点，或**同一库、同一账号已通过的新增稿**。例如案例和活动分两次投稿并通过后，可以直接提交关系稿，无需先共享正文或等待向量。
+关系的两端可分别来自本稿新节点、AI 当前可查的节点，或**同一库、同一账号已通过的新增稿中，目前仍在园内且 ID 和节点类型一致的节点**。例如案例和活动分两次投稿并通过后，可以直接提交关系稿，无需先共享正文或等待向量。
 
-1. 用 `list_drafts(status="approved")` 翻页核对 `graph.nodes` 中的 ID 和类型。`approved` 表示稿件已发布到园内。`get_node` 只查 AI 可见的当前版本，查不到时不要重复建节点。旧关系中的端点、修订对象、待审稿和驳回稿不能作为本人新增节点的依据。
+1. 用 `list_drafts(status="approved")` 翻页核对 `graph.nodes` 中的 ID 和类型。`approved` 表示当时已发布到园内。后续撤销或删除不会改写审批记录。使用 `validate_draft` 预检，`save_draft` 保存前也会重查。`get_node` 只查 AI 可见的当前版本，查不到时不要重复建节点。旧关系中的端点、修订对象、待审稿和驳回稿不能作为本人新增节点的依据。
 2. 用 `get_ontology` 核对方向和字段。例如 `HAS_ACTIVITY` 从案例指向活动，次序写成字符串。`SUPPORTED_BY` 可从案例、理念或资源指向理论。请老师确认后，用新稿号提交。下面示例假设两个 ID 已在之前的新增稿中通过，尚未建立这条关系。
 
 ```json
@@ -54,7 +54,11 @@ MCP 默认只开放三项查询。管理员在指定环境开启投稿后，刷�
 3. 提示端点不可用时，先核对账号、环境、ID 和稿件状态。其他账号创建的未共享节点可由老师在 Builder 中直接关联。系统不会向 Agent 确认不可用 ID 是否存在于园内。
 4. 关系稿仍须人工审核。历史稿不反映当前图谱，请在 Builder 核对两端的实际节点。已删除端点或重复关系会阻止发布。启用[独立关系授权](ai-access.md#从已有共享管理升级关系授权)后，新增关系不改变两端授权。审核后点击「查看 AI 共享」，按需先共享资料，再切换到「② 关系」授权。修改资料后还需复核其相关关系。
 
-已开通投稿的站点同步更新 MCP 和 Web 程序及 Builder，重启相应服务并刷新工具列表。原有已通过的新增稿可直接引用。仅升级程序不会启用独立关系授权，请按上面的迁移说明单独升级目标库。
+### 存量稿件引用失效时
+
+- 在「待审核稿件」翻页查看每份稿件的缺失 ID、关系序号、起点和终点。同一节点可影响多条关系。页面按当前库和本稿节点核对，不把另一份待审稿的节点算进来。缺失时保留原稿，暂停发布。发布前仍在事务内重新校验。
+- 先确认旧节点的教学含义和移除原因。若是有意调整课程结构，请教师决定替代节点，确认后用原账号、原稿号和当前 revision 修改待审稿，保留其余节点及关系。若需补建基础知识，先完成审核，再重新预检关联稿。不要自动重建、删边、驳回或恢复整库。ID 和类型相同仍须由教师核对含义。
+- 修正后刷新审核列表，再做完整预检。端点可用并不保证通过其他发布检查。无需为修正引用扩大 AI 共享。
 
 ## 只读预检和续建
 
@@ -132,9 +136,14 @@ MCP 默认只开放三项查询。管理员在指定环境开启投稿后，刷�
 GRANT SELECT (id,author,draft_id,graph,revision,status),
       INSERT (author,draft_id,graph), UPDATE (graph,revision,updated_at)
     ON public.kg_mcp_draft TO kg_mcp_reader;
+GRANT SELECT ON public.kg_mcp_current_additions TO kg_mcp_reader;
 GRANT SELECT (id,author,draft_id,graph,revision,status,updated_at),
       UPDATE (status,reviewer,decided_at) ON public.kg_mcp_draft TO kg_demo_web;
 ```
+
+   **已开通投稿的站点升级 #126** 也要先在目标库单事务重跑同版本的 `db/mcp_drafts.sql` 并追加上面的视图 SELECT 权限。视图仅匹配已批准新增稿和当前同 ID 同类型节点，输出 author、id、label。MCP 服务按认证账号和请求中的 ID 取交集，不授予 kg_node 读取权。缺少视图或权限时，依赖历史引用的预检与保存将失败，禁止回退到只查旧稿。原有稿件和历史不改写。本次 SQL 文件变动会改变 Portable 的架构摘要，旧备份先用匹配版本恢复至空库再迁移。DEMO 需人工更新可信交付基线，独立 MCP 和网页同步升级。
+
+   隔离验收用同账号已批准且仅园内的节点补关系，撤销或删除后分别验证预检、创建及修改待审稿都被阻止，原稿保持不变，恢复后重查。核对其他账号无权引用，未共享正文不可查询。线上只读核查现有稿件，回退先停投稿并保留历史、原稿和视图。
 
 2. Web 和 MCP 都需要同版本的 `scripts/kg.py`、`scripts/reviews.py`、`scripts/service_guard.py` 和 `ontology/ontology.json`。MCP 还需要同步同版本的 `scripts/knowledge.py`。同步 Builder、Web 和 MCP 主程序，并在 MCP 虚拟环境重新安装 `requirements-mcp.txt`。独立 DEMO 需要同步 `deploy/demo/demo_gate.py`、`demo_ops.py`，确保分流允许 `/api/reviews` 并备份新增模块。
 3. 先在 Web 再在 MCP 的服务环境设置 `KG_MCP_DRAFTS=demo` 或 `live`，必须与该实例 `KG_MCP_SCOPE`、目标数据库一致。正式 Web 单独设置 `KG_REVIEWERS=T02,T03`（举例），只填写已授权教研员的账号编号，留空则正式环境仅 OWNER 可审核。重启对应服务，刷新客户端。人员变更时同步调整授权并撤销旧令牌。

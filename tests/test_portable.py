@@ -40,6 +40,7 @@ def pair():
 
 
 def test_install_and_restore_into_new_database_only(pair, sample, tmp_path):
+    # Use an account that cannot match the ISO time separator and UTC hour (e.g. T01).
     src, dest = pair
     key = Fernet.generate_key()
     out = tmp_path / "school.kgb"
@@ -48,11 +49,11 @@ def test_install_and_restore_into_new_database_only(pair, sample, tmp_path):
         assert kg.read_graph(db.cursor()) == dict(nodes=[], edges=[])
         kg.upsert_graph(db.cursor(), sample)
         db.execute("UPDATE kg_ai_access SET audience='agent', scope='live'")
-        db.execute("INSERT INTO kg_mcp_draft(author,draft_id,graph) VALUES ('T01','draft','{}')")
+        db.execute("INSERT INTO kg_mcp_draft(author,draft_id,graph) VALUES ('T0173429','draft','{}')")
         db.execute("""INSERT INTO kg_mcp_token(account,digest,suffix)
-                      VALUES ('T01',repeat('a',64),'abcd')""")
+                      VALUES ('T0173429',repeat('a',64),'abcd')""")
         db.execute("""INSERT INTO kg_agent_client(account,name,access,digest,suffix,expires_at)
-                      VALUES ('T01','Device','read',repeat('b',64),'abcd',now()+interval '1 day')""")
+                      VALUES ('T0173429','Device','read',repeat('b',64),'abcd',now()+interval '1 day')""")
         db.execute("UPDATE kg_node SET embedding=array_fill(1.0,ARRAY[1024])::vector")
         before = kg.read_graph(db.cursor())
         access = db.execute("SELECT * FROM kg_ai_access ORDER BY id").fetchall()
@@ -65,10 +66,10 @@ def test_install_and_restore_into_new_database_only(pair, sample, tmp_path):
     assert base64.urlsafe_b64encode(base64.urlsafe_b64decode(encrypted)) == encrypted
     payload = Fernet(key).decrypt(encrypted)
     tables = json.loads(payload)["tables"]
-    assert "T01" in tables["kg_mcp_draft"]
+    assert "T0173429" in tables["kg_mcp_draft"]
     assert "kg_mcp_token" not in tables and "kg_agent_client" not in tables
     assert b"Device" not in payload
-    assert "T01" not in json.dumps(report)
+    assert "T0173429" not in json.dumps(report)
     with pytest.raises(FileExistsError):
         portable.backup(src, "live", out, key)
     with pytest.raises(ValueError):
@@ -89,8 +90,8 @@ def test_install_and_restore_into_new_database_only(pair, sample, tmp_path):
         assert db.execute("SELECT count(embedding) FROM kg_node").fetchone()[0] == len(before["nodes"])
         for table in ("kg_mcp_token","kg_agent_client"):
             assert db.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
-        assert db.execute("SELECT author,draft_id FROM kg_mcp_draft").fetchall() == [("T01","draft")]
-        db.execute("INSERT INTO kg_mcp_draft(author,draft_id,graph) VALUES ('T01','next','{}')")
+        assert db.execute("SELECT author,draft_id FROM kg_mcp_draft").fetchall() == [("T0173429","draft")]
+        db.execute("INSERT INTO kg_mcp_draft(author,draft_id,graph) VALUES ('T0173429','next','{}')")
     with pytest.raises(ValueError):
         portable.install(dest, "live")
 
@@ -192,7 +193,11 @@ def test_receiver_role_boundary_and_history_transfer(pair, tmp_path):
             assert db.execute("""INSERT INTO kg_graph_version(actor,author,source,counts,affected,changes)
                              VALUES ('T02','T02','web','{}','{}','{}') RETURNING id""").fetchone() == (2,)
         db.execute("RESET ROLE")
+        db.execute("""INSERT INTO kg_mcp_draft(author,draft_id,status,graph,reviewer,decided_at)
+                      VALUES ('T01','only','approved','{"nodes":[{"id":"n","label":"Activity"},
+                      {"id":"absent","label":"Activity"}],"edges":[]}', 'OWNER', now())""")
         db.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(mcp)))
+        assert db.execute("SELECT * FROM kg_mcp_current_additions").fetchall() == [("T01","n","Activity")]
         assert db.execute("SELECT count(*) FROM kg_ai_current").fetchone() == (0,)
         assert not db.execute("SELECT has_table_privilege('kg_node','SELECT')").fetchone()[0]
         assert not db.execute("SELECT has_table_privilege('kg_node','DELETE')").fetchone()[0]
